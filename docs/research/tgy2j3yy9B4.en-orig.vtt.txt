@@ -1,0 +1,216 @@
+[00:00:05] hi
+[00:00:05] everyone here we have a 2d rig
+[00:00:08] that simulates a 3d head tone in blender
+[00:00:11] grease pencil
+[00:00:13] rigged puppet-like characters like this
+[00:00:15] can save a lot of time when animating in
+[00:00:18] 2d
+[00:00:18] while still giving a wide range of
+[00:00:20] flexibility
+[00:00:21] and a highly polished end result this
+[00:00:24] tutorial
+[00:00:25] does rely on some basic knowledge of
+[00:00:27] blender
+[00:00:28] so i have added some links to some
+[00:00:30] excellent tutorials for beginners in the
+[00:00:33] description
+[00:00:34] i'm also a bit of a beginner and i'm new
+[00:00:37] to making tutorials
+[00:00:39] so if i'm moving too fast using keyboard
+[00:00:41] shortcuts or doing things that are a bit
+[00:00:44] unclear
+[00:00:45] please feel free to ask for help in the
+[00:00:47] comments section
+[00:00:48] and i'll do my best to respond i've also
+[00:00:52] included
+[00:00:52] a link to the final character blend file
+[00:00:55] so you can have a play
+[00:00:57] this video is one of four detailing the
+[00:01:00] character's creation
+[00:01:01] from sketch to model to rig and finally
+[00:01:04] covering my animation workflow
+[00:01:06] in this video we will see how to
+[00:01:08] construct the basic objects required for
+[00:01:11] the rig
+[00:01:12] from sketch to a fully rendered grease
+[00:01:14] pencil drawing
+[00:01:16] so here we go first
+[00:01:19] we add a mirror modifier this copies
+[00:01:22] each stroke
+[00:01:23] from one side to the other that's going
+[00:01:25] to help keep the sketch and the final
+[00:01:27] image from being skewed
+[00:01:30] it's at this stage that we want to
+[00:01:31] experiment and edit the design
+[00:01:34] while it's still easy to change however
+[00:01:37] you'll notice they change things and
+[00:01:39] modify them as we go from sketch to
+[00:01:41] final drawing so no worries either way
+[00:01:45] [Music]
+[00:01:48] using proportional editing by pressing o
+[00:01:51] while in edit mode
+[00:01:53] we'll move the eyebrows down to give the
+[00:01:55] character a bigger forehead
+[00:02:06] at this point we'll stop reflecting our
+[00:02:09] strokes
+[00:02:10] by applying the mirror modifier that
+[00:02:13] allows us to add some
+[00:02:14] asymmetric parts
+[00:02:22] you can see that i experimented with a
+[00:02:24] beard and a mustache
+[00:02:26] though ultimately i decided against both
+[00:02:34] throughout the project you'll see that
+[00:02:36] it's important to stay
+[00:02:37] organized naming your objects and using
+[00:02:40] collections in the outliner
+[00:02:42] placing the sketch in a sketch
+[00:02:45] collection
+[00:02:46] really helps i end up with just the one
+[00:02:48] sketch but you could have several
+[00:02:51] we'll also need to create a grease
+[00:02:53] pencil collection
+[00:02:54] for the final versions of each object
+[00:02:58] in this collection we add a grease
+[00:03:00] pencil object
+[00:03:01] called head base
+[00:03:09] here we create a new material called
+[00:03:11] line
+[00:03:13] i chose a brush that i liked ink pen
+[00:03:16] rough
+[00:03:17] we could also change the settings
+[00:03:18] manually but this brush is
+[00:03:20] perfect for what i want i love its
+[00:03:23] irregular line worth
+[00:03:26] after setting the line material to a
+[00:03:28] muddy brown
+[00:03:29] i scale the sketch to take up more
+[00:03:32] screen space
+[00:03:37] before drawing we need to add layers for
+[00:03:40] the
+[00:03:41] line and color then tracing the sketch
+[00:03:44] we make the shape of the base
+[00:03:46] of the face
+[00:03:56] a cool trick that we can use to check
+[00:03:58] the drawing is to
+[00:04:00] flip it by scaling it on the x-axis
+[00:04:03] we can do this by pressing s for scale
+[00:04:06] x for the x-axis and typing negative 1
+[00:04:10] to flip it
+[00:04:11] this will help us see imperfections and
+[00:04:14] it's easily undone
+[00:04:16] now that we've ensured that our drawings
+[00:04:18] are reasonably balanced
+[00:04:20] we can add a new material for the skin
+[00:04:23] on the color layer we fill the lines
+[00:04:26] with this new material
+[00:04:30] with that done we add a new layer for
+[00:04:32] the mouth
+[00:04:33] and start drawing the smile lines
+[00:04:36] running down from the nose
+[00:04:37] to your mouth however because we'll be
+[00:04:40] rigging
+[00:04:40] and animating this we'll draw this
+[00:04:42] through where the nose will be
+[00:04:44] and past the edges of the face this will
+[00:04:46] be important for the head turn
+[00:04:48] action so obviously we don't want this
+[00:04:51] rendered
+[00:04:51] so selecting the mouth layer we can
+[00:04:54] check the mask
+[00:04:55] option under the layer panel and select
+[00:04:58] the base color layer
+[00:04:59] as a mask this will clip the mouth
+[00:05:02] to the edges of the face also
+[00:05:06] on the same layer we'll draw the actual
+[00:05:08] mouth then we add a new object and
+[00:05:11] assign the existing materials
+[00:05:19] we move it in front of the head and add
+[00:05:22] a line and color layer
+[00:05:40] while i colored the nose it was
+[00:05:42] difficult to see
+[00:05:43] until the color covered the smile lines
+[00:05:47] to avoid this you can hide the main face
+[00:05:50] object by selecting it by pressing h to
+[00:05:53] hide and alt h to unhide
+[00:05:56] i do this later for the ears
+[00:06:05] for the eyebrows we create a new
+[00:06:07] material called hair
+[00:06:18] for the other eyebrow we can flip it
+[00:06:21] using the technique from before
+[00:06:22] and then apply the scale by pressing
+[00:06:25] ctrl a
+[00:06:26] and selecting scale in edit mode we can
+[00:06:30] flip it vertically
+[00:06:31] and edit it with proportional editing
+[00:06:48] we then add a new material for the eyes
+[00:06:51] even though it's identical to the hair
+[00:06:53] material
+[00:06:54] it's important to keep them separate in
+[00:06:56] case we want to change the hair color
+[00:07:05] going back to the head base we add eye
+[00:07:08] bags
+[00:07:08] on a new layer
+[00:07:22] to add some extra detail i'll create a
+[00:07:25] tint material this is a blushy pink
+[00:07:28] color
+[00:07:28] and we'll add it to the cheeks nose and
+[00:07:31] ears
+[00:07:39] for this we'll use a softer thicker
+[00:07:41] brush
+[00:07:42] also we move the layer down below the
+[00:07:45] line layers
+[00:07:56] we then add a new layer just above the
+[00:07:59] color layer
+[00:08:00] called shade
+[00:08:10] the material for this is a dark blue
+[00:08:12] that i draw under the character's eyes
+[00:08:15] and past the sides of the face
+[00:08:18] so we should also mask this in the same
+[00:08:20] way as the mouth
+[00:08:22] check the box and add the color layer to
+[00:08:24] the list
+[00:08:31] ultimately we will repeat these steps
+[00:08:33] until we're done
+[00:08:35] create a new object place in front or
+[00:08:37] behind add materials and layers and then
+[00:08:40] draw away
+[00:08:56] also i hid the base head object by
+[00:08:59] pressing h with it selected
+[00:09:01] so that i could see the covered section
+[00:09:03] of the ear
+[00:09:05] you'll see the ear design will have
+[00:09:07] changed by the end
+[00:09:08] but the principles are the same
+[00:09:37] once we flip the ear we can delete the
+[00:09:39] tent in edit mode
+[00:09:41] and redraw it this is useful to provide
+[00:09:44] some variance when duplicating objects
+[00:09:59] we're nearing the end so let's add the
+[00:10:02] hair
+[00:10:13] after placing it behind the head we can
+[00:10:15] draw and redraw it until we're happy
+[00:10:17] with it
+[00:10:29] so let's do the same for the right side
+[00:10:31] and another one
+[00:10:32] on top
+[00:10:38] so that's it we're finished with the
+[00:10:40] drawing stage
+[00:10:42] you'll notice that i have changed the
+[00:10:43] ear design and i added some
+[00:10:46] forehead or frown lines these are
+[00:10:48] actually called the
+[00:10:50] glabella lines so if you've learned
+[00:10:52] nothing else today
+[00:10:53] there you go with that done we have all
+[00:10:57] the objects required to rig and animate
+[00:10:59] our character's face
+[00:11:01] in the next video we'll be using an
+[00:11:03] armature
+[00:11:04] lattices and basic constraints to apply
+[00:11:07] a basic grease pencil rig to our model
+[00:11:11] please feel free to ask any questions
+[00:11:13] down in the comments and i'll do my best
+[00:11:15] to answer them
+[00:11:16] thanks for watching and i'll hopefully
+[00:11:18] see you soon
+[00:11:41] you

@@ -1,0 +1,11 @@
+[00:00:00] Hi there, I recently released a Blender Addon, and I made a video about how to use it.
+[00:00:06] As part of that I created this character,
+[00:00:08] and though I showed how to use the addon,
+[00:00:10] the process of making this character wasn’t really touched on,
+[00:00:15] so this video is an 8 hour long real time process of how I made this character.
+[00:00:20] This is not a tutorial. You'll see me make mistakes and have to go back to fix them.
+[00:00:26] This video is probably not for everyone,
+[00:00:29] but if you’re interested,
+[00:00:31] I hope that you find it useful.
+[00:00:32] Let me know in the comments if you have any questions,
+[00:00:35] and I hope you enjoy it.
