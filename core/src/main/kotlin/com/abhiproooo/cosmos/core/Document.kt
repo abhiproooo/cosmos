@@ -96,7 +96,7 @@ data class Document(
     fun insertOpacityKey(layerId: Long, frame: Int): Document =
         updateLayer(layerId) { layer ->
             val keys = layer.opacityKeys.filterNot { it.frame == frame } +
-                OpacityKey(frame, layer.opacity)
+                OpacityKey(frame, layer.opacityAt(frame))
             layer.copy(opacityKeys = keys.sortedBy { it.frame })
         }
 

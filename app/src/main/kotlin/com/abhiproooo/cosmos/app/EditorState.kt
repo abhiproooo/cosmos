@@ -136,7 +136,15 @@ class EditorState {
         activeTool = tool
         editMode = tool.isSelect
         selectedStrokeIds = emptySet()
-        notice = null
+        notice = when (tool) {
+            Tool.SHAPE_POLYLINE -> "Tap points · tap the first point to close · double-tap to finish"
+            Tool.SHAPE_ARC -> "Drag from one end of the arc to the other"
+            Tool.SELECT_TWEAK -> "Tap a stroke to select it"
+            Tool.SELECT_BOX -> "Drag a box around strokes"
+            Tool.SELECT_CIRCLE -> "Drag a circle around strokes"
+            Tool.SELECT_LASSO -> "Drag a loop around strokes"
+            else -> null
+        }
     }
 
     fun setEditorMode(edit: Boolean) {
@@ -310,6 +318,10 @@ class EditorState {
             notice = "Layer is locked"
             return
         }
+        if (document.material(stroke.materialId)?.locked == true) {
+            notice = "Material is locked"
+            return
+        }
         mutate { it.addStroke(stroke, layer.id) }
     }
 
@@ -410,6 +422,10 @@ class EditorState {
             return false
         }
         val material = activeMaterial() ?: return false
+        if (material.locked) {
+            notice = "Material is locked"
+            return false
+        }
         val fill = Stroke(
             id = newStrokeId(),
             points = boundary.points,
