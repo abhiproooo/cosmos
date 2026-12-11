@@ -43,10 +43,8 @@ class EditorState {
         private set
 
     var activeSelectTool by mutableStateOf(Tool.SELECT_TWEAK)
-        private set
 
     var activeShapeTool by mutableStateOf(Tool.SHAPE_BOX)
-        private set
 
     var activeMaterialId by mutableLongStateOf(1L)
         private set
