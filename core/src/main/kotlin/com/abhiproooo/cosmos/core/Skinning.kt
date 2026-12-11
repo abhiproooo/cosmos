@@ -19,6 +19,9 @@ object Skinning {
      * @param boneIndices bone index per influence
      * @param weights weight per influence (need not sum to 1)
      * @param palette skinning matrix per bone
+     *
+     * Influences that reference a missing bone are dropped and the remaining weights
+     * are renormalised, so a bad index never drags a vertex toward the origin.
      */
     fun skin(
         position: Vec3,

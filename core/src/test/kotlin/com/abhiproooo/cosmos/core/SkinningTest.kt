@@ -47,13 +47,15 @@ class SkinningTest {
     @Test
     fun `out of range bone indices are ignored`() {
         val palette = listOf(Mat4.translation(10f, 0f))
+        // The 0.5 weight on the missing bone is dropped, so bone 0 takes the full
+        // influence instead of the point collapsing toward the origin.
         val out = Skinning.skin(
             Vec3(0f, 0f, 0f),
             intArrayOf(0, 99, 0, 0),
             floatArrayOf(0.5f, 0.5f, 0f, 0f),
             palette,
         )
-        assertEquals(5f, out.x, 0.001f)
+        assertEquals(10f, out.x, 0.001f)
     }
 
     @Test
