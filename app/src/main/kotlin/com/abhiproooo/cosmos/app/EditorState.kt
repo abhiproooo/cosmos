@@ -3,15 +3,27 @@ package com.abhiproooo.cosmos.app
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.abhiproooo.cosmos.core.Document
+import com.abhiproooo.cosmos.core.Layer
+import com.abhiproooo.cosmos.core.Material
+import com.abhiproooo.cosmos.core.OpacityKey
+import com.abhiproooo.cosmos.core.Stroke
+import com.abhiproooo.cosmos.core.StrokePoint
+import com.abhiproooo.cosmos.core.Vec2
+import com.abhiproooo.cosmos.core.Vec3
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.sin
+import kotlin.math.sqrt
 
 /**
- * Holds the document plus undo history.
+ * Holds the document plus editor state (active tool, material, frame, panels).
  *
- * [revision] is bumped on every change so Compose can observe the otherwise
- * immutable document without diffing it.
+ * [revision] is bumped on every document change so Compose can observe the
+ * otherwise immutable document without diffing it.
  */
 class EditorState {
 
@@ -21,18 +33,80 @@ class EditorState {
     var revision by mutableIntStateOf(0)
         private set
 
+    var activeLayerId by mutableLongStateOf(1L)
+        private set
+
+    var activeTool by mutableStateOf(Tool.BRUSH)
+        private set
+
+    var editMode by mutableStateOf(false)
+        private set
+
+    var activeSelectTool by mutableStateOf(Tool.SELECT_TWEAK)
+        private set
+
+    var activeShapeTool by mutableStateOf(Tool.SHAPE_BOX)
+        private set
+
+    var activeMaterialId by mutableLongStateOf(1L)
+        private set
+
+    var activeBrushName by mutableStateOf("Pencil")
+        private set
+
     /** Stroke width in world units (px at zoom 1). */
-    var strokeWidth by mutableFloatStateOf(6f)
+    var brushSize by mutableFloatStateOf(6f)
+
+    /** 0..1 alpha multiplier for new strokes. */
+    var brushStrength by mutableFloatStateOf(1f)
+
+    var pressureEnabled by mutableStateOf(true)
+
+    var selectedStrokeIds by mutableStateOf<Set<Long>>(emptySet())
+        private set
+
+    var currentFrame by mutableIntStateOf(1)
+    var startFrame by mutableIntStateOf(1)
+    var endFrame by mutableIntStateOf(250)
+    var playing by mutableStateOf(false)
+
+    var propertiesTab by mutableStateOf(PropertiesTab.LAYER)
+    var propertiesVisible by mutableStateOf(true)
+    var timelineHeightDp by mutableFloatStateOf(58f)
+    var fullCanvas by mutableStateOf(false)
+    var cursorWorld by mutableStateOf<Vec2?>(null)
+    var notice by mutableStateOf<String?>(null)
+
+    /** Live screen-space marquee for box/circle/lasso selection. */
+    var marquee by mutableStateOf<List<Vec2>?>(null)
+    var marqueeClosed by mutableStateOf(false)
 
     private val undoStack = ArrayDeque<Document>()
     private val redoStack = ArrayDeque<Document>()
     private var nextStrokeId = 1L
+    private var nextLayerId = 2L
+    private var nextMaterialId = 5L
+
+    val canUndo: Boolean get() = undoStack.isNotEmpty()
+    val canRedo: Boolean get() = redoStack.isNotEmpty()
+
+    val brushes: List<Pair<String, Float>> = listOf(
+        "Pencil" to 6f,
+        "Ink" to 3f,
+        "Marker" to 14f,
+    )
+
+    fun activeLayer(): Layer? =
+        document.layer(activeLayerId) ?: document.activeLayer
+
+    fun activeMaterial(): Material? =
+        document.material(activeMaterialId) ?: document.materials.firstOrNull()
 
     fun newStrokeId(): Long = nextStrokeId++
 
     fun mutate(block: (Document) -> Document) {
         undoStack.addLast(document)
-        while (undoStack.size > MAX_UNDO) undoStack.removeFirst()
+        while (undoStack.size > 60) undoStack.removeFirst()
         redoStack.clear()
         document = block(document)
         revision++
@@ -43,6 +117,7 @@ class EditorState {
         redoStack.addLast(document)
         document = previous
         revision++
+        ensureValidRefs()
     }
 
     fun redo() {
@@ -50,16 +125,486 @@ class EditorState {
         undoStack.addLast(document)
         document = next
         revision++
+        ensureValidRefs()
     }
 
-    fun clearLayer() {
-        mutate { it.clearLayer() }
+    // ---------------------------------------------------------------- tools
+
+    fun selectTool(tool: Tool) {
+        when {
+            tool.isSelect -> activeSelectTool = tool
+            tool.isShape -> activeShapeTool = tool
+        }
+        activeTool = tool
+        editMode = tool.isSelect
+        selectedStrokeIds = emptySet()
+        notice = null
     }
 
-    val canUndo: Boolean get() = undoStack.isNotEmpty()
-    val canRedo: Boolean get() = redoStack.isNotEmpty()
+    fun setEditMode(edit: Boolean) {
+        selectTool(if (edit) activeSelectTool else Tool.BRUSH)
+    }
 
-    private companion object {
-        const val MAX_UNDO = 64
+    fun newDocument() {
+        mutate { Document() }
+        activeLayerId = 1L
+        activeMaterialId = 1L
+        selectedStrokeIds = emptySet()
+        currentFrame = 1
+        playing = false
+        notice = "New document"
+    }
+
+    fun activateGroupFace(tool: Tool) {
+        activeTool = tool
+        selectedStrokeIds = emptySet()
+    }
+
+    fun setBrush(name: String) {
+        activeBrushName = name
+        brushSize = brushes.firstOrNull { it.first == name }?.second ?: brushSize
+    }
+
+    fun cycleBrush() {
+        val names = brushes.map { it.first }
+        val index = names.indexOf(activeBrushName)
+        setBrush(names[(index + 1) % names.size])
+    }
+
+    // ------------------------------------------------------------ materials
+
+    fun setActiveMaterial(id: Long) {
+        if (document.material(id) != null) activeMaterialId = id
+    }
+
+    fun cycleMaterial(delta: Int) {
+        val list = document.materials
+        if (list.isEmpty()) return
+        val index = list.indexOfFirst { it.id == activeMaterialId }.coerceAtLeast(0)
+        val target = ((index + delta) % list.size + list.size) % list.size
+        activeMaterialId = list[target].id
+    }
+
+    fun updateActiveMaterial(block: (Material) -> Material) {
+        val material = activeMaterial() ?: return
+        mutate { it.updateMaterial(material.id, block) }
+    }
+
+    fun addMaterial() {
+        val base = activeMaterial() ?: return
+        val id = nextMaterialId++
+        val copy = base.copy(id = id, name = "Material $id")
+        mutate { it.addMaterial(copy) }
+        activeMaterialId = id
+        notice = "Created ${copy.name}"
+    }
+
+    fun removeActiveMaterial() {
+        val material = activeMaterial() ?: return
+        if (document.materials.size <= 1) {
+            notice = "A document needs at least one material"
+            return
+        }
+        mutate { it.removeMaterial(material.id) }
+        activeMaterialId = document.materials.first().id
+    }
+
+    fun moveMaterial(delta: Int) {
+        val material = activeMaterial() ?: return
+        val list = document.materials.toMutableList()
+        val index = list.indexOfFirst { it.id == material.id }
+        if (index < 0) return
+        val target = (index + delta).coerceIn(0, list.size - 1)
+        if (target == index) return
+        val moved = list.removeAt(index)
+        list.add(target, moved)
+        mutate { it.copy(materials = list) }
+    }
+
+    /** New strokes inherit the active material's colour and pressure settings. */
+    fun strokeSettings(): com.abhiproooo.cosmos.core.StrokeSettings {
+        val material = activeMaterial()
+        val alpha = brushStrength.coerceIn(0f, 1f)
+        return com.abhiproooo.cosmos.core.StrokeSettings(
+            width = brushSize,
+            colorArgb = material?.strokeColorArgb ?: 0xFF141414.toInt(),
+            minPressureScale = if (pressureEnabled) 0.2f else 1f,
+            opacity = alpha,
+        )
+    }
+
+    // --------------------------------------------------------------- layers
+
+    fun selectLayer(id: Long) {
+        if (document.layer(id) != null) {
+            activeLayerId = id
+            selectedStrokeIds = emptySet()
+        }
+    }
+
+    fun addLayer() {
+        val id = nextLayerId++
+        val name = "Layer $id"
+        mutate { it.addLayer(name, id) }
+        activeLayerId = id
+    }
+
+    fun removeActiveLayer() {
+        val layer = activeLayer() ?: return
+        if (document.layers.size <= 1) {
+            notice = "A document needs at least one layer"
+            return
+        }
+        mutate { it.removeLayer(layer.id) }
+        activeLayerId = document.layers.last().id
+    }
+
+    fun moveActiveLayer(delta: Int) {
+        val layer = activeLayer() ?: return
+        mutate { it.moveLayer(layer.id, delta) }
+    }
+
+    fun setActiveLayerVisible(visible: Boolean) {
+        val layer = activeLayer() ?: return
+        mutate { it.updateLayer(layer.id) { l -> l.copy(visible = visible) } }
+    }
+
+    fun setActiveLayerLocked(locked: Boolean) {
+        val layer = activeLayer() ?: return
+        mutate { it.updateLayer(layer.id) { l -> l.copy(locked = locked) } }
+    }
+
+    fun setActiveLayerOpacity(value: Float) {
+        val layer = activeLayer() ?: return
+        val v = value.coerceIn(0f, 1f)
+        mutate {
+            it.updateLayer(layer.id) { l ->
+                if (l.opacityKeys.isEmpty()) {
+                    l.copy(opacity = v)
+                } else {
+                    l.copy(
+                        opacity = v,
+                        opacityKeys = (l.opacityKeys.filterNot { k -> k.frame == currentFrame } +
+                            OpacityKey(currentFrame, v)).sortedBy { k -> k.frame },
+                    )
+                }
+            }
+        }
+    }
+
+    fun setActiveLayerLineOpacity(value: Float) {
+        val layer = activeLayer() ?: return
+        val v = value.coerceIn(0f, 1f)
+        mutate { it.updateLayer(layer.id) { l -> l.copy(lineOpacity = v) } }
+    }
+
+    fun setActiveLayerFillOpacity(value: Float) {
+        val layer = activeLayer() ?: return
+        val v = value.coerceIn(0f, 1f)
+        mutate { it.updateLayer(layer.id) { l -> l.copy(fillOpacity = v) } }
+    }
+
+    // --------------------------------------------------------------- strokes
+
+    fun addStroke(stroke: Stroke) {
+        val layer = activeLayer() ?: return
+        if (layer.locked) {
+            notice = "Layer is locked"
+            return
+        }
+        mutate { it.addStroke(stroke, layer.id) }
+    }
+
+    fun clearActiveLayer() {
+        val layer = activeLayer() ?: return
+        mutate { it.clearLayer(layer.id) }
+        selectedStrokeIds = emptySet()
+    }
+
+    fun deleteSelected() {
+        val layer = activeLayer() ?: return
+        if (selectedStrokeIds.isEmpty()) return
+        val ids = selectedStrokeIds.filter { id ->
+            val stroke = layer.strokes.firstOrNull { it.id == id }
+            val material = stroke?.let { document.material(it.materialId) }
+            material?.locked != true
+        }.toSet()
+        if (ids.isEmpty()) {
+            notice = "Selected strokes are material-locked"
+            return
+        }
+        mutate { it.removeStrokes(ids, layer.id) }
+        selectedStrokeIds = emptySet()
+        notice = "Deleted ${ids.size} stroke(s)"
+    }
+
+    fun selectAll() {
+        val layer = activeLayer() ?: return
+        selectedStrokeIds = layer.strokes.map { it.id }.toSet()
+        notice = "${selectedStrokeIds.size} stroke(s) selected"
+    }
+
+    fun deselectAll() {
+        selectedStrokeIds = emptySet()
+    }
+
+    /** Point-level erase: removes samples under the eraser and splits the rest. */
+    fun eraseAt(world: Vec2, radius: Float) {
+        val layer = activeLayer() ?: return
+        if (layer.locked) {
+            notice = "Layer is locked"
+            return
+        }
+        var changed = false
+        val rebuilt = ArrayList<Stroke>(layer.strokes.size)
+
+        fun emitRun(source: Stroke, run: List<StrokePoint>) {
+            if (run.size >= 2) {
+                rebuilt.add(source.copy(id = newStrokeId(), points = run, closed = false))
+            }
+        }
+
+        for (stroke in layer.strokes) {
+            val material = document.material(stroke.materialId)
+            if (material?.locked == true) {
+                rebuilt.add(stroke)
+                continue
+            }
+            val keep = stroke.points.map { p ->
+                val dx = p.position.x - world.x
+                val dy = p.position.y - world.y
+                dx * dx + dy * dy > radius * radius
+            }
+            if (keep.all { it }) {
+                rebuilt.add(stroke)
+                continue
+            }
+            changed = true
+            var run = ArrayList<StrokePoint>()
+            for (i in stroke.points.indices) {
+                if (keep[i]) {
+                    run.add(stroke.points[i])
+                } else if (run.isNotEmpty()) {
+                    emitRun(stroke, run)
+                    run = ArrayList()
+                }
+            }
+            emitRun(stroke, run)
+        }
+
+        if (changed) {
+            mutate { it.updateLayer(layer.id) { l -> l.copy(strokes = rebuilt) } }
+        }
+    }
+
+    /** Fill tool: creates a fill object inside the topmost closed stroke at [world]. */
+    fun fillAt(world: Vec2): Boolean {
+        val layer = activeLayer() ?: return false
+        if (layer.locked) {
+            notice = "Layer is locked"
+            return false
+        }
+        val boundary = layer.strokes.asReversed().firstOrNull { stroke ->
+            stroke.closed && stroke.points.size >= 3 && containsPoint(stroke.points, world)
+        }
+        if (boundary == null) {
+            notice = "No closed stroke under cursor"
+            return false
+        }
+        val material = activeMaterial() ?: return false
+        val fill = Stroke(
+            id = newStrokeId(),
+            points = boundary.points,
+            settings = com.abhiproooo.cosmos.core.StrokeSettings(width = 0f, colorArgb = material.fillColorArgb),
+            materialId = material.id,
+            closed = true,
+            fillOnly = true,
+        )
+        val index = layer.strokes.indexOf(boundary).coerceAtLeast(0)
+        mutate { doc ->
+            doc.updateLayer(layer.id) { l ->
+                val list = l.strokes.toMutableList()
+                list.add(index, fill)
+                l.copy(strokes = list)
+            }
+        }
+        notice = "Filled with ${material.name}"
+        return true
+    }
+
+    /** Eyedropper: adopts the material of the topmost stroke near [world]. */
+    fun pickMaterialAt(world: Vec2, radius: Float): Boolean {
+        val layer = activeLayer() ?: return false
+        val hit = layer.strokes.asReversed().firstOrNull { stroke ->
+            stroke.points.any { p ->
+                val dx = p.position.x - world.x
+                val dy = p.position.y - world.y
+                dx * dx + dy * dy <= radius * radius
+            }
+        }
+        if (hit == null) {
+            notice = "No stroke under cursor"
+            return false
+        }
+        activeMaterialId = hit.materialId
+        notice = "Picked ${document.material(hit.materialId)?.name ?: "material"}"
+        return true
+    }
+
+    fun selectInBox(a: Vec2, b: Vec2): Set<Long> {
+        val layer = activeLayer() ?: return emptySet()
+        val minX = minOf(a.x, b.x)
+        val maxX = maxOf(a.x, b.x)
+        val minY = minOf(a.y, b.y)
+        val maxY = maxOf(a.y, b.y)
+        val ids = layer.strokes.filter { stroke ->
+            stroke.points.any { it.position.x in minX..maxX && it.position.y in minY..maxY }
+        }.map { it.id }.toSet()
+        selectedStrokeIds = ids
+        notice = "${ids.size} stroke(s) selected"
+        return ids
+    }
+
+    fun selectInCircle(center: Vec2, radius: Float): Set<Long> {
+        val layer = activeLayer() ?: return emptySet()
+        val ids = layer.strokes.filter { stroke ->
+            stroke.points.any { p ->
+                val dx = p.position.x - center.x
+                val dy = p.position.y - center.y
+                dx * dx + dy * dy <= radius * radius
+            }
+        }.map { it.id }.toSet()
+        selectedStrokeIds = ids
+        notice = "${ids.size} stroke(s) selected"
+        return ids
+    }
+
+    fun selectInPolygon(polygon: List<Vec2>): Set<Long> {
+        val layer = activeLayer() ?: return emptySet()
+        if (polygon.size < 3) return emptySet()
+        val ids = layer.strokes.filter { stroke ->
+            stroke.points.any { p -> pointInPolygon(polygon, p.position.x, p.position.y) }
+        }.map { it.id }.toSet()
+        selectedStrokeIds = ids
+        notice = "${ids.size} stroke(s) selected"
+        return ids
+    }
+
+    fun selectTweakAt(world: Vec2, radius: Float) {
+        val layer = activeLayer() ?: return
+        var best: Long? = null
+        var bestDist = radius * radius
+        for (stroke in layer.strokes.asReversed()) {
+            for (p in stroke.points) {
+                val dx = p.position.x - world.x
+                val dy = p.position.y - world.y
+                val d = dx * dx + dy * dy
+                if (d <= bestDist) {
+                    bestDist = d
+                    best = stroke.id
+                }
+            }
+        }
+        selectedStrokeIds = best?.let { setOf(it) } ?: emptySet()
+        if (best == null) notice = "Nothing selected"
+    }
+
+    // --------------------------------------------------------------- frames
+
+    fun insertKeyframe() {
+        val layer = activeLayer() ?: return
+        mutate { it.insertOpacityKey(layer.id, currentFrame) }
+        notice = "Opacity key at frame $currentFrame"
+    }
+
+    fun deleteKeyframe() {
+        val layer = activeLayer() ?: return
+        mutate { it.deleteOpacityKey(layer.id, currentFrame) }
+        notice = "Removed key at frame $currentFrame"
+    }
+
+    fun stepFrame(delta: Int) {
+        currentFrame = (currentFrame + delta).coerceIn(startFrame, endFrame)
+        playing = false
+    }
+
+    fun goToFrame(frame: Int) {
+        currentFrame = frame.coerceIn(startFrame, endFrame)
+    }
+
+    fun togglePlayback() {
+        playing = !playing
+    }
+
+    fun clearNotice() {
+        notice = null
+    }
+
+    private fun ensureValidRefs() {
+        if (document.layer(activeLayerId) == null) {
+            activeLayerId = document.layers.lastOrNull()?.id ?: 1L
+        }
+        if (document.material(activeMaterialId) == null) {
+            activeMaterialId = document.materials.firstOrNull()?.id ?: 1L
+        }
+        val live = document.layers.flatMap { it.strokes }.map { it.id }.toSet()
+        selectedStrokeIds = selectedStrokeIds.intersect(live)
+    }
+
+    companion object {
+
+        fun containsPoint(points: List<StrokePoint>, world: Vec2): Boolean {
+            if (points.size < 3) return false
+            val polygon = points.map { Vec2(it.position.x, it.position.y) }
+            return pointInPolygon(polygon, world.x, world.y)
+        }
+
+        fun pointInPolygon(polygon: List<Vec2>, x: Float, y: Float): Boolean {
+            var inside = false
+            var j = polygon.size - 1
+            for (i in polygon.indices) {
+                val xi = polygon[i].x
+                val yi = polygon[i].y
+                val xj = polygon[j].x
+                val yj = polygon[j].y
+                val intersect = (yi > y) != (yj > y) &&
+                    x < (xj - xi) * (y - yi) / ((yj - yi).let { if (it == 0f) 1e-6f else it }) + xi
+                if (intersect) inside = !inside
+                j = i
+            }
+            return inside
+        }
+
+        /** Builds a sampled ellipse loop in world space. */
+        fun ellipsePoints(center: Vec2, radiusX: Float, radiusY: Float, segments: Int = 40): List<Vec3> =
+            (0 until segments).map { i ->
+                val a = (i.toFloat() / segments) * (Math.PI * 2).toFloat()
+                Vec3(center.x + cos(a) * radiusX, center.y + sin(a) * radiusY, 0f)
+            }
+
+        /** Builds an arc bulging above the chord from [a] to [b]. */
+        fun arcPoints(a: Vec2, b: Vec2, segments: Int = 32): List<Vec3> {
+            val dx = b.x - a.x
+            val dy = b.y - a.y
+            val length = sqrt(dx * dx + dy * dy)
+            if (length < 1e-4f) return listOf(Vec3(a.x, a.y, 0f))
+            val nx = -dy / length
+            val ny = dx / length
+            val bulge = length * 0.28f
+            val cx = (a.x + b.x) * 0.5f + nx * bulge
+            val cy = (a.y + b.y) * 0.5f + ny * bulge
+            // Quadratic Bezier through the control point, sampled uniformly.
+            return (0..segments).map { i ->
+                val t = i.toFloat() / segments
+                val u = 1f - t
+                Vec3(
+                    u * u * a.x + 2f * u * t * cx + t * t * b.x,
+                    u * u * a.y + 2f * u * t * cy + t * t * b.y,
+                    0f,
+                )
+            }
+        }
+
+        fun distance(a: Vec3, b: Vec2): Float = abs(sqrt((a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y)))
     }
 }

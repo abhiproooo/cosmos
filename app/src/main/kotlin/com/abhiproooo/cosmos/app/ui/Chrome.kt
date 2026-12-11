@@ -1,0 +1,674 @@
+package com.abhiproooo.cosmos.app.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.DpOffset
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.PopupProperties
+import com.abhiproooo.cosmos.app.CanvasView
+import com.abhiproooo.cosmos.app.EditorState
+import com.abhiproooo.cosmos.app.Tool
+
+@Composable
+fun TopBar(
+    state: EditorState,
+    canvas: () -> CanvasView?,
+    onAbout: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(30.dp)
+            .background(Blender.header),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(width = 36.dp, height = 30.dp)
+                .clickable(onClick = onAbout),
+            contentAlignment = Alignment.Center,
+        ) {
+            CosmosIcon(Glyph.COSMOS_LOGO, modifier = Modifier.size(19.dp), tint = Blender.text)
+        }
+
+        MenubarMenu("File") { close ->
+            MenuRow("New Document", onClick = { close(); state.newDocument() })
+            MenuRow("New Layer", onClick = { close(); state.addLayer() })
+            MenuRow("New Material", onClick = { close(); state.addMaterial() })
+            MenuSeparator()
+            MenuRow("Clear Layer", onClick = { close(); state.clearActiveLayer() })
+        }
+        MenubarMenu("Edit") { close ->
+            MenuRow("Undo", shortcut = "Ctrl+Z", enabled = state.canUndo, onClick = { close(); state.undo() })
+            MenuRow("Redo", shortcut = "Ctrl+Shift+Z", enabled = state.canRedo, onClick = { close(); state.redo() })
+            MenuSeparator()
+            MenuRow("Select All", onClick = { close(); state.selectAll() })
+            MenuRow("Deselect All", onClick = { close(); state.deselectAll() })
+            MenuRow("Delete Selected", enabled = state.selectedStrokeIds.isNotEmpty(), onClick = { close(); state.deleteSelected() })
+        }
+        MenubarMenu("Render") { close ->
+            MenuRow("Frame All", onClick = { close(); canvas()?.frameAll() })
+            MenuRow("Zoom In", onClick = { close(); canvas()?.zoomBy(1.25f) })
+            MenuRow("Zoom Out", onClick = { close(); canvas()?.zoomBy(0.8f) })
+            MenuRow("Reset View", onClick = { close(); canvas()?.resetView() })
+        }
+        MenubarMenu("Window") { close ->
+            MenuRow(
+                "Properties",
+                checked = state.propertiesVisible,
+                onClick = { close(); state.propertiesVisible = !state.propertiesVisible },
+            )
+            MenuRow(
+                "Timeline",
+                checked = state.timelineHeightDp > 80f,
+                onClick = {
+                    close()
+                    state.timelineHeightDp = if (state.timelineHeightDp > 80f) 34f else 172f
+                },
+            )
+            MenuRow(
+                "Full Canvas",
+                checked = state.fullCanvas,
+                onClick = { close(); state.fullCanvas = !state.fullCanvas },
+            )
+        }
+        MenubarMenu("Help") { close ->
+            MenuRow("About Cosmos", onClick = { close(); onAbout() })
+            MenuRow("Drawing Help", onClick = {
+                close()
+                state.notice = "One finger draws · two fingers pan and zoom"
+            })
+        }
+
+        Spacer(modifier = Modifier.weight(1f))
+
+        WorkspaceTab("2D Animation", active = !state.fullCanvas) { state.fullCanvas = false }
+        WorkspaceTab("2D Full Canvas", active = state.fullCanvas) { state.fullCanvas = true }
+        Spacer(modifier = Modifier.width(8.dp))
+    }
+}
+
+@Composable
+private fun WorkspaceTab(label: String, active: Boolean, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .height(28.dp)
+            .padding(horizontal = 2.dp)
+            .background(if (active) Blender.headerLight else Color.Transparent, RoundedCornerShape(4.dp))
+            .border(
+                width = 1.dp,
+                color = if (active) Blender.line else Color.Transparent,
+                shape = RoundedCornerShape(4.dp),
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(text = label, fontSize = 12.sp, color = if (active) Blender.text else Blender.textDim)
+    }
+}
+
+@Composable
+private fun MenubarMenu(
+    label: String,
+    content: @Composable (close: () -> Unit) -> Unit,
+) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        ChromeTextButton(label, active = open) { open = true }
+        CosmosDropdown(
+            expanded = open,
+            onDismissRequest = { open = false },
+            width = 220,
+        ) {
+            content { open = false }
+        }
+    }
+}
+
+@Composable
+fun ViewportHeader(
+    state: EditorState,
+    canvas: () -> CanvasView?,
+) {
+    var modeOpen by remember { mutableStateOf(false) }
+    var originOpen by remember { mutableStateOf(false) }
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(35.dp)
+            .background(Blender.header),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        Box {
+            HeaderDropdownButton(
+                glyph = Glyph.BRUSH,
+                label = if (state.editMode) "Edit Mode" else "Draw Mode",
+                open = modeOpen,
+                onClick = { modeOpen = true },
+            )
+            CosmosDropdown(
+                expanded = modeOpen,
+                onDismissRequest = { modeOpen = false },
+                width = 190,
+                offset = DpOffset(0.dp, 2.dp),
+            ) {
+                MenuRow("Draw Mode", checked = !state.editMode, onClick = {
+                    modeOpen = false
+                    state.setEditMode(false)
+                })
+                MenuRow("Edit Mode", checked = state.editMode, onClick = {
+                    modeOpen = false
+                    state.setEditMode(true)
+                })
+            }
+        }
+
+        MenubarMenu("View") { close ->
+            MenuRow("Frame All", onClick = { close(); canvas()?.frameAll() })
+            MenuRow("Reset View", onClick = { close(); canvas()?.resetView() })
+            MenuRow("Zoom In", onClick = { close(); canvas()?.zoomBy(1.25f) })
+            MenuRow("Zoom Out", onClick = { close(); canvas()?.zoomBy(0.8f) })
+            MenuSeparator()
+            MenuRow(
+                "Properties",
+                checked = state.propertiesVisible,
+                onClick = { close(); state.propertiesVisible = !state.propertiesVisible },
+            )
+            MenuRow(
+                "Full Canvas",
+                checked = state.fullCanvas,
+                onClick = { close(); state.fullCanvas = !state.fullCanvas },
+            )
+        }
+        MenubarMenu("Select") { close ->
+            MenuRow("Select All", onClick = { close(); state.selectAll() })
+            MenuRow("Deselect All", onClick = { close(); state.deselectAll() })
+            MenuRow("Delete Selected", enabled = state.selectedStrokeIds.isNotEmpty(), onClick = {
+                close()
+                state.deleteSelected()
+            })
+            MenuSeparator()
+            MenuRow("Tweak", onClick = { close(); state.selectTool(Tool.SELECT_TWEAK) })
+            MenuRow("Box", onClick = { close(); state.selectTool(Tool.SELECT_BOX) })
+            MenuRow("Circle", onClick = { close(); state.selectTool(Tool.SELECT_CIRCLE) })
+            MenuRow("Lasso", onClick = { close(); state.selectTool(Tool.SELECT_LASSO) })
+        }
+        MenubarMenu("Draw") { close ->
+            MenuRow("Brush", onClick = { close(); state.selectTool(Tool.BRUSH) })
+            MenuRow("Erase", onClick = { close(); state.selectTool(Tool.ERASE) })
+            MenuRow("Fill", onClick = { close(); state.selectTool(Tool.FILL) })
+            MenuSeparator()
+            MenuRow("Clear Layer", onClick = { close(); state.clearActiveLayer() })
+            MenuRow("Undo", enabled = state.canUndo, onClick = { close(); state.undo() })
+        }
+        MenubarMenu("Stroke") { close ->
+            MenuRow("Increase Size", onClick = { close(); state.brushSize = (state.brushSize + 1f).coerceAtMost(48f) })
+            MenuRow("Decrease Size", onClick = { close(); state.brushSize = (state.brushSize - 1f).coerceAtLeast(1f) })
+            MenuRow(
+                "Pressure",
+                checked = state.pressureEnabled,
+                onClick = { close(); state.pressureEnabled = !state.pressureEnabled },
+            )
+            MenuRow("Next Material", onClick = { close(); state.cycleMaterial(1) })
+        }
+
+        Spacer(modifier = Modifier.weight(1f))
+
+        Box {
+            HeaderDropdownButton(
+                glyph = Glyph.SHAPE_CIRCLE,
+                label = "Origin",
+                open = originOpen,
+                onClick = { originOpen = true },
+            )
+            CosmosDropdown(
+                expanded = originOpen,
+                onDismissRequest = { originOpen = false },
+                width = 200,
+            ) {
+                MenuRow("World Origin", onClick = {
+                    originOpen = false
+                    canvas()?.resetView()
+                })
+                MenuRow("Drawing Extents", onClick = {
+                    originOpen = false
+                    canvas()?.frameAll()
+                })
+            }
+        }
+        Spacer(modifier = Modifier.width(4.dp))
+    }
+}
+
+@Composable
+fun DatablockHeader(state: EditorState, canvas: () -> CanvasView?) {
+    var brushOpen by remember { mutableStateOf(false) }
+    var materialOpen by remember { mutableStateOf(false) }
+    val material = state.activeMaterial()
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(38.dp)
+            .background(Blender.header),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Spacer(modifier = Modifier.width(4.dp))
+
+        Box {
+            DatablockButton(
+                glyph = Glyph.BRUSH,
+                label = "* ${state.activeBrushName}",
+                width = 150.dp,
+                open = brushOpen,
+                onClick = { brushOpen = true },
+            )
+            CosmosDropdown(
+                expanded = brushOpen,
+                onDismissRequest = { brushOpen = false },
+                width = 190,
+            ) {
+                for (brush in state.brushes) {
+                    MenuRow(
+                        label = brush.first,
+                        shortcut = "${brush.second.toInt()} px",
+                        checked = state.activeBrushName == brush.first,
+                        onClick = {
+                            state.setBrush(brush.first)
+                            brushOpen = false
+                        },
+                    )
+                }
+            }
+        }
+
+        Box {
+            DatablockButton(
+                glyph = Glyph.MATERIAL,
+                label = material?.name ?: "No Material",
+                width = 182.dp,
+                open = materialOpen,
+                onClick = { materialOpen = true },
+                swatch = material?.let {
+                    if (it.strokeEnabled) it.strokeColorArgb else it.fillColorArgb
+                },
+            )
+            MaterialPopup(state, expanded = materialOpen, onDismiss = { materialOpen = false })
+        }
+
+        Spacer(modifier = Modifier.width(4.dp))
+
+        IconToggle(
+            glyph = Glyph.BRUSH,
+            active = material?.strokeEnabled == true,
+            onClick = {
+                state.updateActiveMaterial { it.copy(strokeEnabled = !it.strokeEnabled) }
+            },
+        )
+        IconToggle(
+            glyph = Glyph.FILL,
+            active = material?.fillEnabled == true,
+            onClick = {
+                state.updateActiveMaterial { it.copy(fillEnabled = !it.fillEnabled) }
+            },
+        )
+        IconToggle(
+            glyph = if (material?.visible == true) Glyph.EYE else Glyph.EYE_OFF,
+            active = material?.visible == true,
+            onClick = {
+                state.updateActiveMaterial { it.copy(visible = !it.visible) }
+            },
+        )
+
+        Spacer(modifier = Modifier.weight(1f))
+
+        Text(text = "Size", fontSize = 11.sp, color = Blender.textDim)
+        NumberField(
+            value = state.brushSize,
+            onChange = { state.brushSize = it },
+            modifier = Modifier.width(112.dp),
+            min = 1f,
+            max = 48f,
+            step = 1f,
+            decimals = 1,
+        )
+        Spacer(modifier = Modifier.width(6.dp))
+    }
+}
+
+@Composable
+private fun HeaderDropdownButton(
+    glyph: Glyph,
+    label: String,
+    open: Boolean,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .height(28.dp)
+            .background(if (open) Blender.fieldHover else Blender.headerLight, RoundedCornerShape(4.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 7.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        CosmosIcon(glyph, modifier = Modifier.size(15.dp), tint = Blender.text)
+        Text(text = label, fontSize = 12.sp, color = Blender.text)
+        CosmosIcon(Glyph.CHEVRON_DOWN, modifier = Modifier.size(10.dp), tint = Blender.textDim)
+    }
+}
+
+@Composable
+private fun DatablockButton(
+    glyph: Glyph,
+    label: String,
+    width: androidx.compose.ui.unit.Dp,
+    open: Boolean,
+    onClick: () -> Unit,
+    swatch: Int? = null,
+) {
+    Row(
+        modifier = Modifier
+            .width(width)
+            .height(30.dp)
+            .background(if (open) Blender.fieldHover else Blender.field, RoundedCornerShape(4.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 7.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        if (swatch != null) {
+            Box(
+                modifier = Modifier
+                    .size(14.dp)
+                    .background(Color(swatch), CircleShape)
+                    .border(1.dp, Blender.border, CircleShape),
+            )
+        } else {
+            CosmosIcon(glyph, modifier = Modifier.size(15.dp), tint = Blender.textDim)
+        }
+        Text(
+            text = label,
+            fontSize = 12.sp,
+            color = Blender.text,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        CosmosIcon(Glyph.CHEVRON_DOWN, modifier = Modifier.size(11.dp), tint = Blender.textDim)
+    }
+}
+
+@Composable
+private fun IconToggle(glyph: Glyph, active: Boolean, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .size(26.dp)
+            .background(if (active) Blender.field else Color.Transparent, RoundedCornerShape(4.dp))
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        CosmosIcon(
+            glyph = glyph,
+            modifier = Modifier.size(15.dp),
+            tint = if (active) Blender.text else Blender.textFaint,
+        )
+    }
+}
+
+@Composable
+private fun MaterialPopup(
+    state: EditorState,
+    expanded: Boolean,
+    onDismiss: () -> Unit,
+) {
+    val material = state.activeMaterial()
+    DropdownMenu(
+        expanded = expanded,
+        onDismissRequest = onDismiss,
+        modifier = Modifier
+            .width(392.dp)
+            .background(Blender.popup),
+        properties = PopupProperties(focusable = true),
+    ) {
+        Column(
+            modifier = Modifier
+                .padding(8.dp)
+                .heightIn(max = 286.dp)
+                .verticalScroll(rememberScrollState()),
+        ) {
+            Row {
+                Column(modifier = Modifier.weight(1f)) {
+                    for (m in state.document.materials) {
+                        MaterialRow(
+                            name = m.name,
+                            preview = if (m.strokeEnabled) m.strokeColorArgb else m.fillColorArgb,
+                            selected = m.id == state.activeMaterialId,
+                            visible = m.visible,
+                            locked = m.locked,
+                            onSelect = { state.setActiveMaterial(m.id) },
+                            onToggleVisible = {
+                                state.setActiveMaterial(m.id)
+                                state.updateActiveMaterial { it.copy(visible = !it.visible) }
+                            },
+                            onToggleLock = {
+                                state.setActiveMaterial(m.id)
+                                state.updateActiveMaterial { it.copy(locked = !it.locked) }
+                            },
+                        )
+                    }
+                }
+                Column(
+                    modifier = Modifier.width(34.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(30.dp)
+                            .background(Blender.field, RoundedCornerShape(3.dp))
+                            .clickable { onDismiss() },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        CosmosIcon(Glyph.CHEVRON_DOWN, modifier = Modifier.size(12.dp), tint = Blender.textDim)
+                    }
+                    Box(
+                        modifier = Modifier
+                            .size(30.dp)
+                            .background(Blender.field, RoundedCornerShape(3.dp))
+                            .clickable { state.moveMaterial(-1) },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        CosmosIcon(Glyph.ARROW_UP, modifier = Modifier.size(13.dp), tint = Blender.textDim)
+                    }
+                    Box(
+                        modifier = Modifier
+                            .size(30.dp)
+                            .background(Blender.field, RoundedCornerShape(3.dp))
+                            .clickable { state.moveMaterial(1) },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        CosmosIcon(Glyph.ARROW_DOWN, modifier = Modifier.size(13.dp), tint = Blender.textDim)
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(6.dp))
+            Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(Blender.line))
+            Spacer(modifier = Modifier.height(6.dp))
+
+            if (material != null) {
+                ColorField(
+                    label = "Stroke Color:",
+                    color = material.strokeColorArgb,
+                    onChange = { c ->
+                        state.updateActiveMaterial { it.copy(strokeColorArgb = c) }
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                ColorField(
+                    label = "Fill Color:",
+                    color = material.fillColorArgb,
+                    onChange = { c ->
+                        state.updateActiveMaterial { it.copy(fillColorArgb = c) }
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    ChromeTextButton("New", active = true) { state.addMaterial() }
+                    ChromeTextButton("Duplicate") {
+                        val base = state.activeMaterial() ?: return@ChromeTextButton
+                        state.addMaterial()
+                        val created = state.activeMaterial()
+                        if (created != null) {
+                            state.updateActiveMaterial {
+                                it.copy(
+                                    strokeColorArgb = base.strokeColorArgb,
+                                    fillColorArgb = base.fillColorArgb,
+                                    lineType = base.lineType,
+                                    strokeEnabled = base.strokeEnabled,
+                                    fillEnabled = base.fillEnabled,
+                                )
+                            }
+                        }
+                    }
+                    ChromeTextButton("Delete") { state.removeActiveMaterial() }
+                    Spacer(modifier = Modifier.weight(1f))
+                    Text(
+                        text = "${state.document.materials.size} materials",
+                        fontSize = 10.sp,
+                        color = Blender.textFaint,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun MaterialRow(
+    name: String,
+    preview: Int,
+    selected: Boolean,
+    visible: Boolean,
+    locked: Boolean,
+    onSelect: () -> Unit,
+    onToggleVisible: () -> Unit,
+    onToggleLock: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(30.dp)
+            .background(if (selected) Blender.accent else Color.Transparent, RoundedCornerShape(3.dp))
+            .clickable(onClick = onSelect)
+            .padding(horizontal = 5.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .size(18.dp)
+                .background(Color(preview), CircleShape)
+                .border(1.dp, Blender.border, CircleShape),
+        )
+        Text(
+            text = name,
+            fontSize = 12.sp,
+            color = if (selected) Blender.accentText else Blender.text,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        Box(
+            modifier = Modifier.size(22.dp).clickable(onClick = onToggleVisible),
+            contentAlignment = Alignment.Center,
+        ) {
+            CosmosIcon(
+                glyph = if (visible) Glyph.EYE else Glyph.EYE_OFF,
+                modifier = Modifier.size(14.dp),
+                tint = if (selected) Blender.accentText else Blender.textDim,
+            )
+        }
+        Box(
+            modifier = Modifier.size(22.dp).clickable(onClick = onToggleLock),
+            contentAlignment = Alignment.Center,
+        ) {
+            CosmosIcon(
+                glyph = if (locked) Glyph.LOCK else Glyph.UNLOCK,
+                modifier = Modifier.size(13.dp),
+                tint = if (selected) Blender.accentText else Blender.textDim,
+            )
+        }
+    }
+}
+
+@Composable
+fun AboutDialog(onDismiss: () -> Unit) {
+    Dialog(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .width(340.dp)
+                .background(Blender.popup, RoundedCornerShape(8.dp))
+                .border(1.dp, Blender.border, RoundedCornerShape(8.dp))
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(text = "Cosmos", fontSize = 18.sp, color = Blender.text)
+            Text(
+                text = "2.5D grease-pencil drawing and armature rigging for Android.",
+                fontSize = 12.sp,
+                color = Blender.textDim,
+            )
+            Text(
+                text = "Clean-room implementation. Behaviour and maths are recreated from the public Blender 5.3 manual; no Blender or Moho code or assets are used. All icons are drawn by Cosmos.",
+                fontSize = 11.sp,
+                color = Blender.textDim,
+            )
+            Text(text = "Version 0.2 · UI shell, materials, 15 tools", fontSize = 10.sp, color = Blender.textFaint)
+            Spacer(modifier = Modifier.height(4.dp))
+            Row(horizontalArrangement = Arrangement.End) {
+                ChromeTextButton("Close", active = true, onClick = onDismiss)
+            }
+        }
+    }
+}

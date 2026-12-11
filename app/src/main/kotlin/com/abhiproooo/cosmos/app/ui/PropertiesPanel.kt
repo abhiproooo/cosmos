@@ -1,0 +1,489 @@
+package com.abhiproooo.cosmos.app.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.DpOffset
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.abhiproooo.cosmos.app.EditorState
+import com.abhiproooo.cosmos.app.PropertiesTab
+import com.abhiproooo.cosmos.core.LineType
+
+@Composable
+fun PropertiesPanel(state: EditorState, modifier: Modifier = Modifier) {
+    Row(
+        modifier = modifier
+            .width(292.dp)
+            .fillMaxHeight()
+            .background(Blender.panel),
+    ) {
+        Column(modifier = Modifier.weight(1f).fillMaxHeight()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(28.dp)
+                    .padding(horizontal = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = state.propertiesTab.label,
+                    fontSize = 12.sp,
+                    color = Blender.text,
+                    modifier = Modifier.weight(1f),
+                )
+                Box(
+                    modifier = Modifier.size(20.dp).clickable { state.propertiesVisible = false },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    CosmosIcon(Glyph.CHEVRON_RIGHT, modifier = Modifier.size(11.dp), tint = Blender.textDim)
+                }
+            }
+
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 8.dp, vertical = 2.dp),
+            ) {
+                when (state.propertiesTab) {
+                    PropertiesTab.LAYER -> LayerTab(state)
+                    PropertiesTab.MATERIAL -> MaterialTab(state)
+                    PropertiesTab.BRUSH -> BrushTab(state)
+                }
+                Spacer(modifier = Modifier.height(12.dp))
+            }
+        }
+
+        Column(
+            modifier = Modifier
+                .width(32.dp)
+                .fillMaxHeight()
+                .background(Blender.window),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Spacer(modifier = Modifier.height(4.dp))
+            PropertyTabButton(Glyph.LAYER, state.propertiesTab == PropertiesTab.LAYER) {
+                state.propertiesTab = PropertiesTab.LAYER
+            }
+            PropertyTabButton(Glyph.MATERIAL, state.propertiesTab == PropertiesTab.MATERIAL) {
+                state.propertiesTab = PropertiesTab.MATERIAL
+            }
+            PropertyTabButton(Glyph.SETTINGS, state.propertiesTab == PropertiesTab.BRUSH) {
+                state.propertiesTab = PropertiesTab.BRUSH
+            }
+        }
+    }
+}
+
+@Composable
+private fun PropertyTabButton(glyph: Glyph, active: Boolean, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .padding(vertical = 2.dp)
+            .size(28.dp)
+            .background(if (active) Blender.accent else Color.Transparent, RoundedCornerShape(4.dp))
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        CosmosIcon(
+            glyph = glyph,
+            modifier = Modifier.size(16.dp),
+            tint = if (active) Blender.accentText else Blender.textDim,
+        )
+    }
+}
+
+@Composable
+private fun LayerTab(state: EditorState) {
+    val layer = state.activeLayer() ?: return
+    val frame = state.currentFrame
+
+    SectionHeader("Layers")
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        SmallAction("New") { state.addLayer() }
+        SmallAction("Delete") { state.removeActiveLayer() }
+        SmallAction("Up") { state.moveActiveLayer(1) }
+        SmallAction("Down") { state.moveActiveLayer(-1) }
+    }
+    Spacer(modifier = Modifier.height(4.dp))
+
+    for (l in state.document.layers.asReversed()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(28.dp)
+                .background(
+                    if (l.id == state.activeLayerId) Blender.accent else Color.Transparent,
+                    RoundedCornerShape(3.dp),
+                )
+                .clickable { state.selectLayer(l.id) }
+                .padding(horizontal = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Box(
+                modifier = Modifier.size(20.dp).clickable {
+                    state.mutate { doc -> doc.updateLayer(l.id) { it.copy(visible = !it.visible) } }
+                },
+                contentAlignment = Alignment.Center,
+            ) {
+                CosmosIcon(
+                    glyph = if (l.visible) Glyph.EYE else Glyph.EYE_OFF,
+                    modifier = Modifier.size(13.dp),
+                    tint = if (l.id == state.activeLayerId) Blender.accentText else Blender.textDim,
+                )
+            }
+            Text(
+                text = l.name,
+                fontSize = 12.sp,
+                color = if (l.id == state.activeLayerId) Blender.accentText else Blender.text,
+                modifier = Modifier.weight(1f),
+                maxLines = 1,
+            )
+            Box(
+                modifier = Modifier.size(20.dp).clickable {
+                    state.mutate { doc -> doc.updateLayer(l.id) { it.copy(locked = !it.locked) } }
+                },
+                contentAlignment = Alignment.Center,
+            ) {
+                CosmosIcon(
+                    glyph = if (l.locked) Glyph.LOCK else Glyph.UNLOCK,
+                    modifier = Modifier.size(12.dp),
+                    tint = if (l.id == state.activeLayerId) Blender.accentText else Blender.textDim,
+                )
+            }
+        }
+    }
+
+    Spacer(modifier = Modifier.height(8.dp))
+    SectionHeader("Layer")
+    PropertyRow("Opacity") {
+        NumberField(
+            value = layer.opacityAt(frame),
+            onChange = { state.setActiveLayerOpacity(it) },
+            modifier = Modifier.width(118.dp),
+            min = 0f,
+            max = 1f,
+            step = 0.05f,
+            decimals = 3,
+        )
+    }
+    PropertyRow("Lines") {
+        NumberField(
+            value = layer.lineOpacity,
+            onChange = { state.setActiveLayerLineOpacity(it) },
+            modifier = Modifier.width(118.dp),
+            min = 0f,
+            max = 1f,
+            step = 0.05f,
+            decimals = 2,
+        )
+    }
+    PropertyRow("Fills") {
+        NumberField(
+            value = layer.fillOpacity,
+            onChange = { state.setActiveLayerFillOpacity(it) },
+            modifier = Modifier.width(118.dp),
+            min = 0f,
+            max = 1f,
+            step = 0.05f,
+            decimals = 2,
+        )
+    }
+
+    Spacer(modifier = Modifier.height(8.dp))
+    SectionHeader("Animation")
+    Text(
+        text = "${layer.opacityKeys.size} opacity key(s) · frame $frame",
+        fontSize = 10.sp,
+        color = Blender.textDim,
+        modifier = Modifier.padding(vertical = 2.dp),
+    )
+    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        SmallAction("Insert Key") { state.insertKeyframe() }
+        SmallAction("Delete Key") { state.deleteKeyframe() }
+    }
+}
+
+@Composable
+private fun MaterialTab(state: EditorState) {
+    val material = state.activeMaterial() ?: return
+    var lineOpen by remember { mutableStateOf(false) }
+
+    SectionHeader("Materials")
+    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        SmallAction("New") { state.addMaterial() }
+        SmallAction("Delete") { state.removeActiveMaterial() }
+        SmallAction("Up") { state.moveMaterial(-1) }
+        SmallAction("Down") { state.moveMaterial(1) }
+    }
+    Spacer(modifier = Modifier.height(4.dp))
+
+    for (m in state.document.materials) {
+        MaterialRow(
+            name = m.name,
+            preview = if (m.strokeEnabled) m.strokeColorArgb else m.fillColorArgb,
+            selected = m.id == state.activeMaterialId,
+            visible = m.visible,
+            locked = m.locked,
+            onSelect = { state.setActiveMaterial(m.id) },
+            onToggleVisible = {
+                state.setActiveMaterial(m.id)
+                state.updateActiveMaterial { it.copy(visible = !it.visible) }
+            },
+            onToggleLock = {
+                state.setActiveMaterial(m.id)
+                state.updateActiveMaterial { it.copy(locked = !it.locked) }
+            },
+        )
+    }
+
+    Spacer(modifier = Modifier.height(8.dp))
+    SectionHeader("Stroke")
+    CheckRow("Enable stroke", material.strokeEnabled) {
+        state.updateActiveMaterial { it.copy(strokeEnabled = !it.strokeEnabled) }
+    }
+    PropertyRow("Line Type") {
+        Box {
+            Row(
+                modifier = Modifier
+                    .width(118.dp)
+                    .height(24.dp)
+                    .background(Blender.field, RoundedCornerShape(3.dp))
+                    .clickable { lineOpen = true }
+                    .padding(horizontal = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = when (material.lineType) {
+                        LineType.LINE -> "Line"
+                        LineType.DOTS -> "Dots"
+                        LineType.SQUARES -> "Squares"
+                    },
+                    fontSize = 12.sp,
+                    color = Blender.text,
+                    modifier = Modifier.weight(1f),
+                )
+                CosmosIcon(Glyph.CHEVRON_DOWN, modifier = Modifier.size(10.dp), tint = Blender.textDim)
+            }
+            CosmosDropdown(lineOpen, { lineOpen = false }, width = 150) {
+                LineMenuItem("Line", material.lineType == LineType.LINE) {
+                    state.updateActiveMaterial { it.copy(lineType = LineType.LINE) }
+                    lineOpen = false
+                }
+                LineMenuItem("Dots", material.lineType == LineType.DOTS) {
+                    state.updateActiveMaterial { it.copy(lineType = LineType.DOTS) }
+                    lineOpen = false
+                }
+                LineMenuItem("Squares", material.lineType == LineType.SQUARES) {
+                    state.updateActiveMaterial { it.copy(lineType = LineType.SQUARES) }
+                    lineOpen = false
+                }
+            }
+        }
+    }
+    Spacer(modifier = Modifier.height(4.dp))
+    ColorField(
+        label = "Stroke Color:",
+        color = material.strokeColorArgb,
+        onChange = { c -> state.updateActiveMaterial { it.copy(strokeColorArgb = c) } },
+        modifier = Modifier.fillMaxWidth(),
+    )
+
+    Spacer(modifier = Modifier.height(8.dp))
+    SectionHeader("Fill")
+    CheckRow("Enable fill", material.fillEnabled) {
+        state.updateActiveMaterial { it.copy(fillEnabled = !it.fillEnabled) }
+    }
+    ColorField(
+        label = "Fill Color:",
+        color = material.fillColorArgb,
+        onChange = { c -> state.updateActiveMaterial { it.copy(fillColorArgb = c) } },
+        modifier = Modifier.fillMaxWidth(),
+    )
+    Spacer(modifier = Modifier.height(4.dp))
+    Text(
+        text = "Closed loops fill automatically when fill is enabled.",
+        fontSize = 10.sp,
+        color = Blender.textFaint,
+    )
+}
+
+@Composable
+private fun LineMenuItem(label: String, checked: Boolean, onClick: () -> Unit) {
+    MenuRow(label = label, checked = checked, onClick = onClick)
+}
+
+@Composable
+private fun BrushTab(state: EditorState) {
+    SectionHeader("Brush")
+    for (brush in state.brushes) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(28.dp)
+                .background(
+                    if (brush.first == state.activeBrushName) Blender.accent else Color.Transparent,
+                    RoundedCornerShape(3.dp),
+                )
+                .clickable { state.setBrush(brush.first) }
+                .padding(horizontal = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            CosmosIcon(
+                glyph = Glyph.BRUSH,
+                modifier = Modifier.size(14.dp),
+                tint = if (brush.first == state.activeBrushName) Blender.accentText else Blender.textDim,
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(
+                text = brush.first,
+                fontSize = 12.sp,
+                color = if (brush.first == state.activeBrushName) Blender.accentText else Blender.text,
+                modifier = Modifier.weight(1f),
+            )
+            Text(
+                text = "${brush.second.toInt()} px",
+                fontSize = 10.sp,
+                color = if (brush.first == state.activeBrushName) Blender.accentText else Blender.textFaint,
+            )
+        }
+    }
+
+    Spacer(modifier = Modifier.height(8.dp))
+    SectionHeader("Settings")
+    PropertyRow("Size") {
+        NumberField(
+            value = state.brushSize,
+            onChange = { state.brushSize = it },
+            modifier = Modifier.width(118.dp),
+            min = 1f,
+            max = 48f,
+            step = 1f,
+            decimals = 1,
+        )
+    }
+    PropertyRow("Strength") {
+        NumberField(
+            value = state.brushStrength,
+            onChange = { state.brushStrength = it },
+            modifier = Modifier.width(118.dp),
+            min = 0f,
+            max = 1f,
+            step = 0.05f,
+            decimals = 2,
+        )
+    }
+    CheckRow("Pressure", state.pressureEnabled) { state.pressureEnabled = !state.pressureEnabled }
+
+    Spacer(modifier = Modifier.height(8.dp))
+    SectionHeader("Canvas")
+    Text(
+        text = "Brush: one finger draws, two fingers pan and zoom. Closed freehand loops fill with a fill-enabled material.",
+        fontSize = 10.sp,
+        color = Blender.textFaint,
+    )
+    Spacer(modifier = Modifier.height(4.dp))
+    Text(
+        text = "Selected: ${state.selectedStrokeIds.size} stroke(s)",
+        fontSize = 10.sp,
+        color = Blender.textDim,
+    )
+    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        SmallAction("Select All") { state.selectAll() }
+        SmallAction("Delete") { state.deleteSelected() }
+    }
+}
+
+@Composable
+private fun SectionHeader(text: String) {
+    Text(
+        text = text,
+        fontSize = 11.sp,
+        color = Blender.textDim,
+        modifier = Modifier.padding(top = 4.dp, bottom = 3.dp),
+    )
+}
+
+@Composable
+private fun PropertyRow(label: String, content: @Composable () -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth().height(28.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = label,
+            fontSize = 12.sp,
+            color = Blender.text,
+            modifier = Modifier.weight(1f),
+        )
+        content()
+    }
+}
+
+@Composable
+private fun CheckRow(label: String, checked: Boolean, onClick: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(26.dp)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(14.dp)
+                .background(if (checked) Blender.accent else Blender.field, RoundedCornerShape(2.dp))
+                .border(1.dp, Blender.border, RoundedCornerShape(2.dp)),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (checked) CosmosIcon(Glyph.CHECK, modifier = Modifier.size(10.dp), tint = Blender.accentText)
+        }
+        Spacer(modifier = Modifier.width(6.dp))
+        Text(text = label, fontSize = 12.sp, color = Blender.text)
+    }
+}
+
+@Composable
+private fun SmallAction(label: String, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .height(22.dp)
+            .background(Blender.field, RoundedCornerShape(3.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 7.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(text = label, fontSize = 10.sp, color = Blender.text)
+    }
+}

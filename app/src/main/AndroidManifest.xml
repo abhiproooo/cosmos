@@ -15,6 +15,7 @@
             android:name=".app.MainActivity"
             android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|density|uiMode"
             android:exported="true"
+            android:screenOrientation="sensorLandscape"
             android:theme="@style/Theme.Cosmos">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />

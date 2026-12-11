@@ -9,17 +9,24 @@ import com.abhiproooo.cosmos.core.Mat4
 import com.abhiproooo.cosmos.core.Stroke
 import com.abhiproooo.cosmos.core.StrokePoint
 import com.abhiproooo.cosmos.core.StrokeSettings
+import com.abhiproooo.cosmos.core.Vec2
 import com.abhiproooo.cosmos.core.Vec3
 import com.abhiproooo.cosmos.render.gl.CanvasRenderer
 import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.opengles.GL10
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.sin
+import kotlin.math.sqrt
 
 /**
- * Canvas surface: one finger draws, two fingers pan and zoom.
+ * Canvas surface. One finger runs the active tool; two fingers pan and zoom.
  *
- * The stroke being drawn is published to the GL thread as an immutable snapshot
- * ([activeStroke]); everything already committed lives in the document and is
- * cached on the GPU by [CanvasRenderer].
+ * Every rail tool has a real implementation here: freehand brush, point
+ * eraser, fill object creation, shape tools, four selection modes, eyedropper
+ * and the 2D cursor.
  */
 @SuppressLint("ViewConstructor")
 class CanvasView(
@@ -38,6 +45,19 @@ class CanvasView(
 
     private val activePoints = ArrayList<StrokePoint>(512)
     private var activeStrokeId = 0L
+    private var activeSettings: StrokeSettings? = null
+    private var activeMaterialId = 1L
+
+    private var polylinePoints = ArrayList<StrokePoint>()
+    private var lastPolylineTap = 0L
+
+    private var downScreenX = 0f
+    private var downScreenY = 0f
+    private var lastScreenX = 0f
+    private var lastScreenY = 0f
+    private var downWorld = Vec2.ZERO
+    private var marqueeScreen = ArrayList<Vec2>()
+    private var filledThisTouch = false
 
     private var gesturing = false
     private var lastCentroidX = 0f
@@ -52,20 +72,27 @@ class CanvasView(
         isClickable = true
     }
 
+    // --------------------------------------------------------------- input
+
     override fun onTouchEvent(event: MotionEvent): Boolean {
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 gesturing = false
-                beginStroke(event)
+                downScreenX = event.x
+                downScreenY = event.y
+                lastScreenX = event.x
+                lastScreenY = event.y
+                downWorld = camera.screenToWorld(event.x, event.y)
+                filledThisTouch = false
+                beginTool(event)
             }
 
             MotionEvent.ACTION_MOVE -> {
-                if (gesturing) updateGesture(event) else appendPoints(event)
+                if (gesturing) updateGesture(event) else updateTool(event)
             }
 
             MotionEvent.ACTION_POINTER_DOWN -> {
-                // A second finger means navigation, not drawing.
-                commitStroke()
+                cancelActiveStroke()
                 startGesture(event)
             }
 
@@ -78,64 +105,310 @@ class CanvasView(
             }
 
             MotionEvent.ACTION_UP -> {
-                if (!gesturing) commitStroke()
+                if (!gesturing) endTool(event)
                 gesturing = false
             }
 
             MotionEvent.ACTION_CANCEL -> {
-                cancelStroke()
+                cancelActiveStroke()
+                state.marquee = null
                 gesturing = false
             }
         }
         return true
     }
 
-    private fun beginStroke(event: MotionEvent) {
-        activeStrokeId = state.newStrokeId()
-        activePoints.clear()
-        appendPoints(event)
+    private fun beginTool(event: MotionEvent) {
+        if (state.activeTool != Tool.SHAPE_POLYLINE && polylinePoints.isNotEmpty()) {
+            commitPolyline(closed = false)
+        }
+
+        val world = camera.screenToWorld(event.x, event.y)
+        when (state.activeTool) {
+            Tool.BRUSH, Tool.SHAPE_CURVE -> beginFreehand(event)
+            Tool.ERASE -> state.eraseAt(world, eraseRadius())
+            Tool.FILL -> filledThisTouch = state.fillAt(world)
+            Tool.EYEDROPPER -> state.pickMaterialAt(world, 14f / camera.zoom)
+            Tool.CURSOR -> state.cursorWorld = world
+            Tool.SELECT_TWEAK -> state.selectTweakAt(world, 14f / camera.zoom)
+            Tool.SELECT_BOX, Tool.SELECT_CIRCLE, Tool.SELECT_LASSO -> {
+                marqueeScreen = arrayListOf(Vec2(event.x, event.y))
+                updateMarquee(Vec2(event.x, event.y))
+            }
+            Tool.SHAPE_POLYLINE -> beginPolyline(world)
+            Tool.SHAPE_BOX, Tool.SHAPE_CIRCLE, Tool.SHAPE_LINE, Tool.SHAPE_ARC -> {
+                captureAppearance()
+                activeStrokeId = state.newStrokeId()
+                activePoints.clear()
+                lastScreenX = event.x
+                lastScreenY = event.y
+                activeStroke = previewShape(downWorld, downWorld)
+            }
+        }
     }
 
-    private fun appendPoints(event: MotionEvent) {
-        val channelPressure = event.getPressure(0)
+    private fun updateTool(event: MotionEvent) {
+        val world = camera.screenToWorld(event.x, event.y)
+        lastScreenX = event.x
+        lastScreenY = event.y
+        when (state.activeTool) {
+            Tool.BRUSH, Tool.SHAPE_CURVE -> appendFreehand(event)
+            Tool.ERASE -> state.eraseAt(world, eraseRadius())
+            Tool.CURSOR -> state.cursorWorld = world
+            Tool.SHAPE_BOX, Tool.SHAPE_CIRCLE, Tool.SHAPE_LINE, Tool.SHAPE_ARC ->
+                activeStroke = previewShape(downWorld, world)
+            Tool.SELECT_BOX, Tool.SELECT_CIRCLE -> updateMarquee(Vec2(event.x, event.y))
+            Tool.SELECT_LASSO -> {
+                marqueeScreen.add(Vec2(event.x, event.y))
+                updateMarquee(Vec2(event.x, event.y))
+            }
+            else -> Unit
+        }
+    }
+
+    private fun endTool(event: MotionEvent) {
+        lastScreenX = event.x
+        lastScreenY = event.y
+        when (state.activeTool) {
+            Tool.BRUSH -> commitFreehand(allowClose = true)
+            Tool.SHAPE_CURVE -> commitFreehand(allowClose = true)
+            Tool.SHAPE_BOX, Tool.SHAPE_CIRCLE, Tool.SHAPE_LINE, Tool.SHAPE_ARC ->
+                commitActiveStroke()
+            Tool.SELECT_BOX, Tool.SELECT_CIRCLE, Tool.SELECT_LASSO -> commitMarquee()
+            else -> Unit
+        }
+    }
+
+    // ------------------------------------------------------------- freehand
+
+    private fun captureAppearance() {
+        activeSettings = state.strokeSettings()
+        activeMaterialId = state.activeMaterial()?.id ?: 1L
+    }
+
+    private fun beginFreehand(event: MotionEvent) {
+        captureAppearance()
+        activeStrokeId = state.newStrokeId()
+        activePoints.clear()
+        appendFreehand(event)
+    }
+
+    private fun appendFreehand(event: MotionEvent) {
         for (h in 0 until event.historySize) {
-            addSample(
+            addFreehandSample(
                 event.getHistoricalX(0, h),
                 event.getHistoricalY(0, h),
                 event.getHistoricalPressure(0, h),
             )
         }
-        addSample(event.x, event.y, channelPressure)
+        addFreehandSample(event.x, event.y, event.getPressure(0))
     }
 
-    private fun addSample(screenX: Float, screenY: Float, pressure: Float) {
+    private fun addFreehandSample(screenX: Float, screenY: Float, pressure: Float) {
         val world = camera.screenToWorld(screenX, screenY)
         activePoints.add(
             StrokePoint(
                 position = Vec3(world.x, world.y, 0f),
-                pressure = pressure.coerceIn(0f, 1f),
+                pressure = if (state.pressureEnabled) pressure.coerceIn(0f, 1f) else 1f,
             )
         )
         activeStroke = Stroke(
             id = activeStrokeId,
             points = activePoints.toList(),
-            settings = StrokeSettings(width = state.strokeWidth),
+            settings = activeSettings ?: state.strokeSettings(),
+            materialId = activeMaterialId,
         )
     }
 
-    private fun commitStroke() {
+    private fun commitFreehand(allowClose: Boolean) {
         val stroke = activeStroke ?: return
         activeStroke = null
         activePoints.clear()
-        if (stroke.points.isNotEmpty()) {
-            state.mutate { it.addStroke(stroke) }
+        if (stroke.points.isEmpty()) return
+
+        var pts = stroke.points
+        var closed = false
+        if (allowClose && pts.size > 9) {
+            val first = pts.first().position
+            val last = pts.last().position
+            val dx = first.x - last.x
+            val dy = first.y - last.y
+            val gap = sqrt(dx * dx + dy * dy)
+            val threshold = max(14f / camera.zoom, stroke.settings.width * 1.6f)
+            var pathLength = 0f
+            for (i in 1 until pts.size) {
+                val a = pts[i - 1].position
+                val b = pts[i].position
+                pathLength += sqrt((b.x - a.x) * (b.x - a.x) + (b.y - a.y) * (b.y - a.y))
+            }
+            if (gap < threshold && pathLength > 60f / camera.zoom) {
+                closed = true
+                pts = pts.dropLast(1) + pts.first()
+            }
+        }
+        state.addStroke(stroke.copy(points = pts, closed = closed))
+    }
+
+    // --------------------------------------------------------------- shapes
+
+    private fun previewShape(start: Vec2, end: Vec2): Stroke {
+        val minX = min(start.x, end.x)
+        val maxX = max(start.x, end.x)
+        val minY = min(start.y, end.y)
+        val maxY = max(start.y, end.y)
+        val settings = activeSettings ?: state.strokeSettings()
+
+        fun point(x: Float, y: Float) = StrokePoint(Vec3(x, y, 0f), 1f)
+
+        val (points, closed) = when (state.activeTool) {
+            Tool.SHAPE_BOX -> {
+                val ring = listOf(
+                    point(minX, minY),
+                    point(maxX, minY),
+                    point(maxX, maxY),
+                    point(minX, maxY),
+                )
+                ring + ring.first() to true
+            }
+            Tool.SHAPE_CIRCLE -> {
+                val cx = (start.x + end.x) * 0.5f
+                val cy = (start.y + end.y) * 0.5f
+                val rx = abs(end.x - start.x) * 0.5f
+                val ry = abs(end.y - start.y) * 0.5f
+                val ring = (0 until 40).map { i ->
+                    val a = (i.toFloat() / 40f) * (Math.PI * 2).toFloat()
+                    point(cx + cos(a) * rx, cy + sin(a) * ry)
+                }
+                ring + ring.first() to true
+            }
+            Tool.SHAPE_LINE -> listOf(point(start.x, start.y), point(end.x, end.y)) to false
+            else -> EditorState.arcPoints(start, end).map { point(it.x, it.y) } to false
+        }
+
+        return Stroke(
+            id = activeStrokeId,
+            points = points,
+            settings = settings,
+            materialId = activeMaterialId,
+            closed = closed,
+        )
+    }
+
+    private fun commitActiveStroke() {
+        val stroke = activeStroke ?: return
+        activeStroke = null
+        activePoints.clear()
+        if (stroke.points.size >= 2) state.addStroke(stroke)
+    }
+
+    // ------------------------------------------------------------- polyline
+
+    private fun beginPolyline(world: Vec2) {
+        val now = System.currentTimeMillis()
+        if (polylinePoints.isEmpty()) {
+            captureAppearance()
+            activeStrokeId = state.newStrokeId()
+            polylinePoints.add(StrokePoint(Vec3(world.x, world.y, 0f), 1f))
+            lastPolylineTap = now
+            updatePolylinePreview()
+            return
+        }
+
+        val first = polylinePoints.first().position
+        val dx = first.x - world.x
+        val dy = first.y - world.y
+        val nearFirst = sqrt(dx * dx + dy * dy) < 18f / camera.zoom
+        val doubleTap = now - lastPolylineTap < 320L
+
+        if (polylinePoints.size >= 3 && (nearFirst || doubleTap)) {
+            commitPolyline(closed = nearFirst)
+        } else {
+            polylinePoints.add(StrokePoint(Vec3(world.x, world.y, 0f), 1f))
+            lastPolylineTap = now
+            updatePolylinePreview()
         }
     }
 
-    private fun cancelStroke() {
-        activeStroke = null
-        activePoints.clear()
+    private fun updatePolylinePreview() {
+        if (polylinePoints.isEmpty()) return
+        val pts = polylinePoints.toList()
+        activeStroke = Stroke(
+            id = activeStrokeId,
+            points = pts,
+            settings = activeSettings ?: state.strokeSettings(),
+            materialId = activeMaterialId,
+            closed = false,
+        )
     }
+
+    private fun commitPolyline(closed: Boolean) {
+        if (polylinePoints.size < 2) {
+            polylinePoints.clear()
+            activeStroke = null
+            return
+        }
+        val points = if (closed) polylinePoints + polylinePoints.first() else polylinePoints.toList()
+        val stroke = Stroke(
+            id = activeStrokeId,
+            points = points,
+            settings = activeSettings ?: state.strokeSettings(),
+            materialId = activeMaterialId,
+            closed = closed,
+        )
+        polylinePoints = ArrayList()
+        activeStroke = null
+        state.addStroke(stroke)
+    }
+
+    // ------------------------------------------------------------ selection
+
+    private fun updateMarquee(current: Vec2) {
+        val start = Vec2(downScreenX, downScreenY)
+        val polygon = when (state.activeTool) {
+            Tool.SELECT_BOX -> listOf(
+                start,
+                Vec2(current.x, start.y),
+                current,
+                Vec2(start.x, current.y),
+            )
+            Tool.SELECT_CIRCLE -> {
+                val cx = start.x
+                val cy = start.y
+                val radius = sqrt(
+                    (current.x - cx) * (current.x - cx) + (current.y - cy) * (current.y - cy)
+                )
+                (0 until 48).map { i ->
+                    val a = (i.toFloat() / 48f) * (Math.PI * 2).toFloat()
+                    Vec2(cx + cos(a) * radius, cy + sin(a) * radius)
+                }
+            }
+            else -> marqueeScreen.toList()
+        }
+        state.marquee = polygon
+        state.marqueeClosed = state.activeTool != Tool.SELECT_LASSO
+    }
+
+    private fun commitMarquee() {
+        val tool = state.activeTool
+        val worldPolygon = state.marquee?.map { camera.screenToWorld(it.x, it.y) } ?: emptyList()
+        when (tool) {
+            Tool.SELECT_BOX -> state.selectInBox(downWorld, camera.screenToWorld(lastScreenX, lastScreenY))
+            Tool.SELECT_LASSO -> state.selectInPolygon(worldPolygon)
+            else -> Unit
+        }
+        if (tool == Tool.SELECT_CIRCLE) {
+            val radius = state.marquee?.firstOrNull()?.let {
+                val dx = it.x - downScreenX
+                val dy = it.y - downScreenY
+                sqrt(dx * dx + dy * dy) / camera.zoom
+            } ?: 0f
+            if (radius > 1f) state.selectInCircle(downWorld, radius)
+        }
+        state.marquee = null
+        marqueeScreen = ArrayList()
+    }
+
+    // ------------------------------------------------------------ navigation
 
     private fun startGesture(event: MotionEvent) {
         gesturing = true
@@ -179,10 +452,60 @@ class CanvasView(
         for (i in 0 until event.pointerCount) {
             val dx = event.getX(i) - cx
             val dy = event.getY(i) - cy
-            sum += kotlin.math.sqrt(dx * dx + dy * dy)
+            sum += sqrt(dx * dx + dy * dy)
         }
         return sum / event.pointerCount
     }
+
+    private fun eraseRadius(): Float = max(state.brushSize * 0.9f, 5f)
+
+    private fun cancelActiveStroke() {
+        activeStroke = null
+        activePoints.clear()
+        state.marquee = null
+    }
+
+    fun resetView() {
+        queueEvent { camera.reset() }
+    }
+
+    fun zoomBy(factor: Float) {
+        queueEvent { camera.zoomBy(factor, surfaceWidth * 0.5f, surfaceHeight * 0.5f) }
+    }
+
+    fun frameAll() {
+        val points = state.document.layers.flatMap { layer ->
+            layer.strokes.flatMap { stroke -> stroke.points }
+        }
+        if (points.isEmpty()) {
+            resetView()
+            return
+        }
+        var minX = Float.MAX_VALUE
+        var minY = Float.MAX_VALUE
+        var maxX = -Float.MAX_VALUE
+        var maxY = -Float.MAX_VALUE
+        for (p in points) {
+            minX = min(minX, p.position.x)
+            minY = min(minY, p.position.y)
+            maxX = max(maxX, p.position.x)
+            maxY = max(maxY, p.position.y)
+        }
+        val w = max(maxX - minX, 40f)
+        val h = max(maxY - minY, 40f)
+        val zoom = min(surfaceWidth / (w + 80f), surfaceHeight / (h + 80f)).coerceIn(0.1f, 24f)
+        val cx = (minX + maxX) * 0.5f
+        val cy = (minY + maxY) * 0.5f
+        queueEvent {
+            camera.setView(
+                zoom,
+                cx - surfaceWidth * 0.5f / zoom,
+                cy - surfaceHeight * 0.5f / zoom,
+            )
+        }
+    }
+
+    // ---------------------------------------------------------------- render
 
     private inner class SceneRenderer : Renderer {
 
@@ -193,7 +516,7 @@ class CanvasView(
             GLES30.glDisable(GLES30.GL_CULL_FACE)
             GLES30.glEnable(GLES30.GL_BLEND)
             GLES30.glBlendFunc(GLES30.GL_SRC_ALPHA, GLES30.GL_ONE_MINUS_SRC_ALPHA)
-            GLES30.glClearColor(0.063f, 0.067f, 0.078f, 1f)
+            GLES30.glClearColor(0.22f, 0.22f, 0.22f, 1f)
             renderer.onSurfaceCreated()
         }
 
@@ -212,7 +535,17 @@ class CanvasView(
                 offsetX = camera.offsetX,
                 offsetY = camera.offsetY,
             )
-            renderer.draw(state.document, activeStroke, viewProj.toFloatArray())
+            val cursor = if (state.activeTool == Tool.CURSOR) state.cursorWorld else null
+            renderer.draw(
+                document = state.document,
+                activeStroke = activeStroke,
+                viewProj = viewProj.toFloatArray(),
+                frame = state.currentFrame,
+                selected = state.selectedStrokeIds,
+                cursorX = cursor?.x,
+                cursorY = cursor?.y,
+                zoom = camera.zoom,
+            )
         }
     }
 }

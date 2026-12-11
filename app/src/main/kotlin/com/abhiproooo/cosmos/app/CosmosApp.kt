@@ -1,62 +1,113 @@
 package com.abhiproooo.cosmos.app
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Slider
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.abhiproooo.cosmos.app.ui.AboutDialog
+import com.abhiproooo.cosmos.app.ui.Blender
+import com.abhiproooo.cosmos.app.ui.DatablockHeader
+import com.abhiproooo.cosmos.app.ui.PropertiesPanel
+import com.abhiproooo.cosmos.app.ui.TimelinePanel
+import com.abhiproooo.cosmos.app.ui.ToolRail
+import com.abhiproooo.cosmos.app.ui.TopBar
+import com.abhiproooo.cosmos.app.ui.ViewportHeader
+import kotlinx.coroutines.delay
 
 @Composable
 fun CosmosApp(state: EditorState) {
-    val canvasView = remember { mutableStateOf<CanvasView?>(null) }
+    val context = LocalContext.current
+    val canvasView = remember { CanvasView(context, state) }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
+    var showAbout by remember { mutableStateOf(false) }
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Color(0xFF101114))
-    ) {
-        AndroidView(
-            factory = { ctx ->
-                CanvasView(ctx, state).also { canvasView.value = it }
-            },
-            modifier = Modifier.fillMaxSize(),
-        )
-
-        Toolbar(
-            state = state,
-            modifier = Modifier
-                .align(Alignment.TopStart)
-                .padding(12.dp),
-        )
+    LaunchedEffect(state.playing) {
+        while (state.playing) {
+            delay(42)
+            if (state.currentFrame >= state.endFrame) {
+                state.playing = false
+            } else {
+                state.currentFrame++
+            }
+        }
     }
 
-    DisposableEffect(lifecycle) {
+    LaunchedEffect(state.notice) {
+        if (state.notice != null) {
+            delay(2200)
+            state.clearNotice()
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Blender.window),
+    ) {
+        TopBar(state = state, canvas = { canvasView }, onAbout = { showAbout = true })
+        ViewportHeader(state = state, canvas = { canvasView })
+        DatablockHeader(state = state, canvas = { canvasView })
+
+        Row(modifier = Modifier.weight(1f).fillMaxWidth()) {
+            if (!state.fullCanvas) {
+                ToolRail(state)
+            }
+
+            Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                AndroidView(
+                    factory = { canvasView },
+                    modifier = Modifier.fillMaxSize(),
+                )
+                SelectionOverlay(state)
+                NoticeOverlay(state)
+            }
+
+            if (!state.fullCanvas && state.propertiesVisible) {
+                PropertiesPanel(state)
+            }
+        }
+
+        if (!state.fullCanvas) {
+            TimelinePanel(state)
+        }
+    }
+
+    if (showAbout) {
+        AboutDialog { showAbout = false }
+    }
+
+    DisposableEffect(lifecycle, canvasView) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
-                Lifecycle.Event.ON_RESUME -> canvasView.value?.onResume()
-                Lifecycle.Event.ON_PAUSE -> canvasView.value?.onPause()
+                Lifecycle.Event.ON_RESUME -> canvasView.onResume()
+                Lifecycle.Event.ON_PAUSE -> canvasView.onPause()
                 else -> Unit
             }
         }
@@ -66,37 +117,35 @@ fun CosmosApp(state: EditorState) {
 }
 
 @Composable
-private fun Toolbar(state: EditorState, modifier: Modifier = Modifier) {
-    // Reading revision makes Compose re-evaluate the undo/redo availability.
-    val revision = state.revision
-    val canUndo = remember(revision) { state.canUndo }
-    val canRedo = remember(revision) { state.canRedo }
+private fun SelectionOverlay(state: EditorState) {
+    val polygon = state.marquee ?: return
+    Canvas(modifier = Modifier.fillMaxSize()) {
+        if (polygon.size < 2) return@Canvas
+        val path = Path()
+        path.moveTo(polygon[0].x, polygon[0].y)
+        for (i in 1 until polygon.size) path.lineTo(polygon[i].x, polygon[i].y)
+        if (state.marqueeClosed) path.close()
+        drawPath(
+            path = path,
+            color = Blender.warning,
+            style = Stroke(width = 1.4.dp.toPx()),
+        )
+    }
+}
 
-    Surface(
-        modifier = modifier,
-        color = Color(0xFF181A20),
-        shape = RoundedCornerShape(14.dp),
-        tonalElevation = 6.dp,
+@Composable
+private fun NoticeOverlay(state: EditorState) {
+    val notice = state.notice ?: return
+    Box(
+        modifier = Modifier.fillMaxSize().padding(bottom = 10.dp),
+        contentAlignment = Alignment.BottomCenter,
     ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        Box(
+            modifier = Modifier
+                .background(Blender.popup.copy(alpha = 0.94f), RoundedCornerShape(5.dp))
+                .padding(horizontal = 10.dp, vertical = 6.dp),
         ) {
-            TextButton(onClick = state::undo, enabled = canUndo) { Text("Undo") }
-            TextButton(onClick = state::redo, enabled = canRedo) { Text("Redo") }
-            TextButton(onClick = state::clearLayer) { Text("Clear") }
-            Slider(
-                value = state.strokeWidth,
-                onValueChange = { state.strokeWidth = it },
-                valueRange = 1f..40f,
-                modifier = Modifier.width(120.dp),
-            )
-            Text(
-                text = "${state.strokeWidth.toInt()} px",
-                style = MaterialTheme.typography.labelMedium,
-                color = Color(0xFF9AA3B2),
-            )
+            Text(text = notice, fontSize = 11.sp, color = Blender.text)
         }
     }
 }

@@ -37,6 +37,18 @@ class Camera {
         offsetY = worldY - focalY / zoom
     }
 
+    fun setView(newZoom: Float, newOffsetX: Float, newOffsetY: Float) {
+        zoom = newZoom.coerceIn(MIN_ZOOM, MAX_ZOOM)
+        offsetX = newOffsetX
+        offsetY = newOffsetY
+    }
+
+    fun reset() {
+        zoom = 1f
+        offsetX = 0f
+        offsetY = 0f
+    }
+
     private companion object {
         const val MIN_ZOOM = 0.1f
         const val MAX_ZOOM = 24f

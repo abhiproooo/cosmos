@@ -2,24 +2,44 @@ package com.abhiproooo.cosmos.render.gl
 
 import android.opengl.GLES30
 import com.abhiproooo.cosmos.core.Document
+import com.abhiproooo.cosmos.core.FillTessellator
+import com.abhiproooo.cosmos.core.LineType
+import com.abhiproooo.cosmos.core.Material
 import com.abhiproooo.cosmos.core.RibbonTessellator
+import com.abhiproooo.cosmos.core.StampTessellator
 import com.abhiproooo.cosmos.core.Stroke
 
 /**
  * Draws a [Document] with OpenGL ES 3.0.
  *
- * The renderer never rebuilds committed geometry: each stroke is tessellated
- * once, cached in [meshes], and afterwards only drawn — which is what keeps a
- * bone drag from re-rasterising the artwork every frame.
+ * Committed strokes are tessellated once and cached. A cache entry is rebuilt
+ * only when its own geometry or resolved material appearance changes, so
+ * scrubbing the timeline or orbiting never re-tessellates the artwork.
  */
 class CanvasRenderer {
 
     private var program = 0
     private var uViewProj = -1
     private var uBones = -1
+    private var uAlpha = -1
 
-    private val meshes = LinkedHashMap<Long, StrokeMesh>()
+    private data class StrokeKey(
+        val width: Float,
+        val color: Int,
+        val lineType: LineType,
+        val highlight: Boolean,
+    )
+
+    private data class FillKey(val color: Int)
+
+    private class CachedStroke(var key: StrokeKey, val mesh: StrokeMesh)
+    private class CachedFill(var key: FillKey, val mesh: StrokeMesh)
+
+    private val strokeMeshes = LinkedHashMap<Long, CachedStroke>()
+    private val fillMeshes = LinkedHashMap<Long, CachedFill>()
     private var activeMesh: StrokeMesh? = null
+    private var cursorMesh: StrokeMesh? = null
+    private var cursorKey: Float = -1f
 
     private val identityBones = FloatArray(16).also {
         it[0] = 1f
@@ -33,12 +53,22 @@ class CanvasRenderer {
         program = GlUtil.link(VERTEX_SHADER, FRAGMENT_SHADER)
         uViewProj = GLES30.glGetUniformLocation(program, "uViewProj")
         uBones = GLES30.glGetUniformLocation(program, "uBones")
+        uAlpha = GLES30.glGetUniformLocation(program, "uAlpha")
     }
 
-    fun draw(document: Document, activeStroke: Stroke?, viewProj: FloatArray) {
+    fun draw(
+        document: Document,
+        activeStroke: Stroke?,
+        viewProj: FloatArray,
+        frame: Int,
+        selected: Set<Long>,
+        cursorX: Float?,
+        cursorY: Float?,
+        zoom: Float,
+    ) {
         if (program == 0) return
 
-        syncMeshes(document)
+        sync(document)
 
         GLES30.glUseProgram(program)
         GLES30.glUniformMatrix4fv(uViewProj, 1, false, viewProj, 0)
@@ -46,62 +76,251 @@ class CanvasRenderer {
 
         for (layer in document.layers) {
             if (!layer.visible) continue
+            val layerAlpha = layer.opacityAt(frame).coerceIn(0f, 1f)
+
             for (stroke in layer.strokes) {
-                meshes[stroke.id]?.draw()
+                val material = document.material(stroke.materialId) ?: document.materials.firstOrNull()
+                if (material == null || !material.visible) continue
+
+                if (stroke.closed && (material.fillEnabled || stroke.fillOnly)) {
+                    drawFill(stroke, material.fillColorArgb, layerAlpha * layer.fillOpacity)
+                }
+                if (!stroke.fillOnly && material.strokeEnabled) {
+                    if (stroke.id in selected) {
+                        drawStroke(
+                            stroke = stroke,
+                            material = material,
+                            color = HIGHLIGHT_COLOR,
+                            width = stroke.settings.width + 4f,
+                            highlight = true,
+                            alpha = layerAlpha,
+                        )
+                    }
+                    drawStroke(
+                        stroke = stroke,
+                        material = material,
+                        color = material.strokeColorArgb,
+                        width = stroke.settings.width,
+                        highlight = false,
+                        alpha = layerAlpha * layer.lineOpacity * stroke.settings.opacity,
+                    )
+                }
             }
         }
 
         // The in-progress stroke is the only geometry rebuilt per frame.
         if (activeStroke != null && activeStroke.points.isNotEmpty()) {
-            val mesh = activeMesh ?: StrokeMesh().also { activeMesh = it }
-            mesh.upload(RibbonTessellator.tessellate(activeStroke), dynamic = true)
-            mesh.draw()
+            val material = document.material(activeStroke.materialId)
+            if (material != null) {
+                val mesh = activeMesh ?: StrokeMesh().also { activeMesh = it }
+                mesh.upload(tessellate(activeStroke, material), dynamic = true)
+                GLES30.glUniform1f(uAlpha, activeStroke.settings.opacity.coerceIn(0f, 1f))
+                mesh.draw()
+            }
+        }
+
+        if (cursorX != null && cursorY != null) {
+            drawCursor(cursorX, cursorY, zoom)
         }
 
         GLES30.glBindVertexArray(0)
     }
 
     fun release() {
-        for (mesh in meshes.values) mesh.release()
-        meshes.clear()
+        for (entry in strokeMeshes.values) entry.mesh.release()
+        strokeMeshes.clear()
+        for (entry in fillMeshes.values) entry.mesh.release()
+        fillMeshes.clear()
         activeMesh?.release()
         activeMesh = null
+        cursorMesh?.release()
+        cursorMesh = null
+        cursorKey = -1f
         if (program != 0) {
             GLES30.glDeleteProgram(program)
             program = 0
         }
     }
 
-    private fun syncMeshes(document: Document) {
-        val live = HashSet<Long>(document.strokeCount() * 2)
-
-        for (layer in document.layers) {
-            for (stroke in layer.strokes) {
-                live.add(stroke.id)
-                if (!meshes.containsKey(stroke.id)) {
-                    val mesh = StrokeMesh()
-                    mesh.upload(RibbonTessellator.tessellate(stroke))
-                    meshes[stroke.id] = mesh
-                }
+    private fun drawStroke(
+        stroke: Stroke,
+        material: Material,
+        color: Int,
+        width: Float,
+        highlight: Boolean,
+        alpha: Float,
+    ) {
+        val key = StrokeKey(width, color, material.lineType, highlight)
+        val cached = strokeMeshes[stroke.id]
+        val cachedMesh: StrokeMesh
+        if (cached == null) {
+            val mesh = StrokeMesh()
+            mesh.upload(
+                tessellate(
+                    stroke.copy(settings = stroke.settings.copy(width = width, colorArgb = color)),
+                    material,
+                )
+            )
+            strokeMeshes[stroke.id] = CachedStroke(key, mesh)
+            cachedMesh = mesh
+        } else {
+            if (cached.key != key) {
+                cached.mesh.upload(
+                    tessellate(
+                        stroke.copy(settings = stroke.settings.copy(width = width, colorArgb = color)),
+                        material,
+                    )
+                )
+                cached.key = key
             }
+            cachedMesh = cached.mesh
+        }
+        if (alpha <= 0.001f) return
+        GLES30.glUniform1f(uAlpha, alpha)
+        cachedMesh.draw()
+    }
+
+    private fun drawFill(stroke: Stroke, color: Int, alpha: Float) {
+        if (alpha <= 0.001f) return
+        val key = FillKey(color)
+        val cached = fillMeshes[stroke.id]
+        val cachedMesh: StrokeMesh
+        if (cached == null) {
+            val mesh = StrokeMesh()
+            mesh.upload(FillTessellator.tessellate(stroke.points, color))
+            fillMeshes[stroke.id] = CachedFill(key, mesh)
+            cachedMesh = mesh
+        } else {
+            if (cached.key != key) {
+                cached.mesh.upload(FillTessellator.tessellate(stroke.points, color))
+                cached.key = key
+            }
+            cachedMesh = cached.mesh
+        }
+        GLES30.glUniform1f(uAlpha, alpha)
+        cachedMesh.draw()
+    }
+
+    private fun tessellate(stroke: Stroke, material: Material): RibbonTessellator.MeshData =
+        when (material.lineType) {
+            LineType.LINE -> RibbonTessellator.tessellate(stroke)
+            LineType.DOTS, LineType.SQUARES -> StampTessellator.tessellate(
+                points = stroke.points,
+                colorArgb = stroke.settings.colorArgb,
+                width = stroke.settings.width,
+                lineType = material.lineType,
+            )
         }
 
-        val iterator = meshes.entries.iterator()
-        while (iterator.hasNext()) {
-            val entry = iterator.next()
+    private fun drawCursor(x: Float, y: Float, zoom: Float) {
+        val size = (14f / zoom.coerceAtLeast(0.01f)).coerceIn(6f, 40f)
+        val thickness = (1.5f / zoom.coerceAtLeast(0.01f)).coerceAtLeast(0.6f)
+        val key = size * 100f + thickness
+        if (cursorMesh == null || cursorKey != key) {
+            val mesh = cursorMesh ?: StrokeMesh().also { cursorMesh = it }
+            mesh.upload(crosshairMesh(x, y, size, thickness, CURSOR_COLOR), dynamic = true)
+            cursorKey = key
+        }
+        GLES30.glUniform1f(uAlpha, 0.9f)
+        cursorMesh?.draw()
+    }
+
+    private fun crosshairMesh(
+        x: Float,
+        y: Float,
+        size: Float,
+        thickness: Float,
+        color: Int,
+    ): RibbonTessellator.MeshData {
+        val r = ((color shr 16) and 0xFF) / 255f
+        val g = ((color shr 8) and 0xFF) / 255f
+        val b = (color and 0xFF) / 255f
+        val a = ((color ushr 24) and 0xFF) / 255f
+        val h = thickness * 0.5f
+        val verts = FloatArray(8 * RibbonTessellator.FLOATS_PER_VERTEX)
+        val indices = IntArray(12)
+        var v = 0
+
+        fun quad(x0: Float, y0: Float, x1: Float, y1: Float, i0: Int) {
+            writeVertex(verts, v, x0, y0, 0f, r, g, b, a)
+            writeVertex(verts, v + 1, x1, y0, 0f, r, g, b, a)
+            writeVertex(verts, v + 2, x0, y1, 0f, r, g, b, a)
+            writeVertex(verts, v + 3, x1, y1, 0f, r, g, b, a)
+            indices[i0] = v
+            indices[i0 + 1] = v + 1
+            indices[i0 + 2] = v + 2
+            indices[i0 + 3] = v + 1
+            indices[i0 + 4] = v + 3
+            indices[i0 + 5] = v + 2
+            v += 4
+        }
+
+        quad(x - size, y - h, x + size, y + h, 0)
+        quad(x - h, y - size, x + h, y + size, 6)
+        return RibbonTessellator.MeshData(verts, indices)
+    }
+
+    private fun writeVertex(
+        out: FloatArray,
+        vertexIndex: Int,
+        x: Float,
+        y: Float,
+        z: Float,
+        r: Float,
+        g: Float,
+        b: Float,
+        a: Float,
+    ) {
+        val o = vertexIndex * RibbonTessellator.FLOATS_PER_VERTEX
+        out[o] = x
+        out[o + 1] = y
+        out[o + 2] = z
+        out[o + 3] = r
+        out[o + 4] = g
+        out[o + 5] = b
+        out[o + 6] = a
+        out[o + 7] = 0f
+        out[o + 8] = 0f
+        out[o + 9] = 0f
+        out[o + 10] = 0f
+        out[o + 11] = 0f
+        out[o + 12] = 0f
+        out[o + 13] = 1f
+        out[o + 14] = 0f
+        out[o + 15] = 0f
+        out[o + 16] = 0f
+    }
+
+    private fun sync(document: Document) {
+        val live = HashSet<Long>(document.strokeCount() * 2)
+        for (layer in document.layers) {
+            for (stroke in layer.strokes) live.add(stroke.id)
+        }
+        val strokeIterator = strokeMeshes.entries.iterator()
+        while (strokeIterator.hasNext()) {
+            val entry = strokeIterator.next()
             if (!live.contains(entry.key)) {
-                entry.value.release()
-                iterator.remove()
+                entry.value.mesh.release()
+                strokeIterator.remove()
+            }
+        }
+        val fillIterator = fillMeshes.entries.iterator()
+        while (fillIterator.hasNext()) {
+            val entry = fillIterator.next()
+            if (!live.contains(entry.key)) {
+                entry.value.mesh.release()
+                fillIterator.remove()
             }
         }
     }
 
     private companion object {
+        const val HIGHLIGHT_COLOR = 0xFFFF9A3C.toInt()
+        const val CURSOR_COLOR = 0xFFFFB74D.toInt()
 
         /**
          * Ribbon vertices are expanded on the CPU, so the shader only has to
-         * apply the skinning palette and the camera. Skinning is identity until
-         * bones exist.
+         * apply the skinning palette, the camera and per-layer opacity.
          */
         const val VERTEX_SHADER = """#version 300 es
 layout(location = 0) in vec3 aPos;
@@ -137,6 +356,8 @@ precision mediump float;
 in vec4 vColor;
 in float vSide;
 
+uniform float uAlpha;
+
 out vec4 fragColor;
 
 void main() {
@@ -144,7 +365,7 @@ void main() {
     float d = abs(vSide);
     float w = max(fwidth(d), 0.0001);
     float coverage = 1.0 - smoothstep(1.0 - w, 1.0, d);
-    float alpha = vColor.a * coverage;
+    float alpha = vColor.a * coverage * uAlpha;
     if (alpha <= 0.001) discard;
     fragColor = vec4(vColor.rgb, alpha);
 }
