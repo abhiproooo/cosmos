@@ -139,7 +139,7 @@ class EditorState {
         notice = null
     }
 
-    fun setEditMode(edit: Boolean) {
+    fun setEditorMode(edit: Boolean) {
         selectTool(if (edit) activeSelectTool else Tool.BRUSH)
     }
 

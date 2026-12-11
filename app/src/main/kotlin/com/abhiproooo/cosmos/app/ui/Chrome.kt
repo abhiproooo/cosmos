@@ -187,11 +187,11 @@ fun ViewportHeader(
             ) {
                 MenuRow("Draw Mode", checked = !state.editMode, onClick = {
                     modeOpen = false
-                    state.setEditMode(false)
+                    state.setEditorMode(false)
                 })
                 MenuRow("Edit Mode", checked = state.editMode, onClick = {
                     modeOpen = false
-                    state.setEditMode(true)
+                    state.setEditorMode(true)
                 })
             }
         }
