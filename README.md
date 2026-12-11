@@ -40,7 +40,13 @@ gradle :app:assembleDebug
 - [x] Stroke model, ribbon tessellation, skinning maths (unit tested)
 - [x] GLES 3.0 renderer with cached meshes and analytic edge antialiasing
 - [x] Pressure-aware stylus drawing, pan/zoom, undo/redo
-- [ ] Layers panel
+- [x] Materials with independent stroke/fill, line types, visibility and lock
+- [x] Closed-loop fills and Fill tool
+- [x] Blender-style chrome, tool rail, properties panel and dope sheet
+- [x] 15 canvas tools: Cursor, Select (4), Brush, Erase, Fill, Shape (6), Eyedropper
+- [x] Layer opacity keyframes and timeline playback
 - [ ] Bones and weight painting
 - [ ] Driven head-turn rig
-- [ ] Timeline and export
+- [ ] Export
+
+Latest debug APK: [cosmos-0.2.1-debug.apk](https://github.com/abhiproooo/cosmos/releases/download/v0.2.1/cosmos-0.2.1-debug.apk)
