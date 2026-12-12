@@ -40,6 +40,7 @@ import com.abhiproooo.cosmos.app.ui.TimelinePanel
 import com.abhiproooo.cosmos.app.ui.ToolRail
 import com.abhiproooo.cosmos.app.ui.TopBar
 import com.abhiproooo.cosmos.app.ui.ViewportHeader
+import com.abhiproooo.cosmos.core.Vec2
 import kotlinx.coroutines.delay
 
 @Composable
