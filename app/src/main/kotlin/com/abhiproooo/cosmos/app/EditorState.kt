@@ -15,8 +15,6 @@ import com.abhiproooo.cosmos.core.OpacityKey
 import com.abhiproooo.cosmos.core.Polygons
 import com.abhiproooo.cosmos.core.RegionFill
 import com.abhiproooo.cosmos.core.Stroke
-import com.abhiproooo.cosmos.core.StrokeCutter
-import com.abhiproooo.cosmos.core.StrokeInterpolator
 import com.abhiproooo.cosmos.core.StrokePoint
 import com.abhiproooo.cosmos.core.Vec2
 import com.abhiproooo.cosmos.core.Vec3
@@ -707,14 +705,16 @@ class EditorState {
             notice = "Nothing to trim"
             return
         }
-        val result = StrokeCutter.trim(
+        val lassoX = FloatArray(ring.size) { ring[it].x }
+        val lassoY = FloatArray(ring.size) { ring[it].y }
+        val result = NativeLib.trimStrokes(
             strokes = before,
-            lasso = ring,
-            newId = { newStrokeId() },
-            flatCaps = trimFlatCaps,
+            lassoX = lassoX,
+            lassoY = lassoY,
             threshold = trimThreshold.coerceAtLeast(0f),
+            flatCaps = trimFlatCaps,
             locked = { document.material(it.materialId)?.locked == true },
-        )
+        ).map { s -> s.copy(id = newStrokeId()) }
         // Fills are separate objects in Cosmos. Drop a fill once its outline
         // has been trimmed, instead of leaving a stale filled shape behind.
         val outlinePoints = result.filterNot { it.fillOnly }.map { it.points }.toSet()
@@ -746,10 +746,12 @@ class EditorState {
         for (layer in candidates) {
             val before = strokesOf(layer)
             if (before.isEmpty()) continue
-            val result = StrokeCutter.carve(
+            val lassoX = FloatArray(ring.size) { ring[it].x }
+            val lassoY = FloatArray(ring.size) { ring[it].y }
+            val result = NativeLib.carveStrokes(
                 strokes = before,
-                lasso = ring,
-                newId = { newStrokeId() },
+                lassoX = lassoX,
+                lassoY = lassoY,
                 fills = { stroke ->
                     stroke.fillOnly || document.material(stroke.materialId)?.fillEnabled == true
                 },
@@ -757,7 +759,7 @@ class EditorState {
                     document.material(stroke.materialId)?.strokeEnabled == true
                 },
                 locked = { document.material(it.materialId)?.locked == true },
-            )
+            ).map { s -> s.copy(id = newStrokeId()) }
             if (result != before) edited.add(layer.id to result)
         }
 
@@ -883,9 +885,21 @@ class EditorState {
             smooth = interpolateSmooth,
             iterations = interpolateIterations,
         )
-        val blended = StrokeInterpolator.interpolate(from, to, factor, settings, newId)
-        if (!onlySelected) return blended
-        return blended + plan.from.filterNot { it.id in selected }.map { it.copy(id = newId()) }
+        val fromNative = from.map { NativeStroke.fromStroke(it) }.toTypedArray()
+        val toNative = to.map { NativeStroke.fromStroke(it) }.toTypedArray()
+        val blendedNative = NativeLib.interpolate(
+            from = fromNative,
+            to = toNative,
+            factor = factor,
+            flipMode = interpolateFlipMode.ordinal,
+            smooth = interpolateSmooth,
+            iterations = interpolateIterations,
+        )
+        val blended = blendedNative.map { it.toStroke() }
+        // Assign fresh IDs to result strokes.
+        val withIds = blended.map { s -> s.copy(id = newId()) }
+        if (!onlySelected) return withIds
+        return withIds + plan.from.filterNot { it.id in selected }.map { it.copy(id = newId()) }
     }
 
     // --------------------------------------------------------------- frames

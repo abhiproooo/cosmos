@@ -14,6 +14,15 @@ android {
         targetSdk = 35
         versionCode = 3
         versionName = "0.3.0"
+        ndkVersion = "27.0.12077973"
+        externalNativeBuild {
+            cmake {
+                cppFlags = "-std=c++20 -O2 -Wall"
+                arguments = listOf(
+                    "ANDROID_STL=c++_shared",
+                )
+            }
+        }
     }
 
     buildTypes {
@@ -38,6 +47,15 @@ android {
     packaging {
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
+        }
+        jniLibs {
+            // Keep all native libs packaged by the Gradle CMake plugin.
+        }
+    }
+
+    externalNativeBuild {
+        cmake {
+            path = "src/main/cpp/CMakeLists.txt"
         }
     }
 }

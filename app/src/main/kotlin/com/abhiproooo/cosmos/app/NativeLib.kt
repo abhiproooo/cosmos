@@ -1,0 +1,305 @@
+package com.abhiproooo.cosmos.app
+
+import com.abhiproooo.cosmos.core.Stroke
+import com.abhiproooo.cosmos.core.StrokePoint
+import com.abhiproooo.cosmos.core.StrokeSettings
+import com.abhiproooo.cosmos.core.Vec3
+
+/** Result of a native tessellation call. */
+class NativeMesh(val vertices: FloatArray, val indices: IntArray)
+
+/** Flat representation of a [Stroke] for crossing the JNI boundary. */
+class NativeStroke(
+    val id: Long = 0,
+    val pointCount: Int = 0,
+    val pointsX: FloatArray = floatArrayOf(),
+    val pointsY: FloatArray = floatArrayOf(),
+    val pointsZ: FloatArray = floatArrayOf(),
+    val pressures: FloatArray = floatArrayOf(),
+    val closed: Boolean = false,
+    val materialId: Long = 1,
+    val width: Float = 8f,
+    val colorArgb: Int = 0xFF141414.toInt(),
+    val minPressureScale: Float = 0.2f,
+    val opacity: Float = 1f,
+    val capRound: Boolean = true,
+    val fillOnly: Boolean = false,
+    val outlineOnly: Boolean = false,
+    val holeCount: Int = 0,
+    val holePointCounts: IntArray = intArrayOf(),
+    val holeX: FloatArray = floatArrayOf(),
+    val holeY: FloatArray = floatArrayOf(),
+) {
+    fun toStroke(): Stroke {
+        val n = pointCount
+        val points = List(n) { i ->
+            StrokePoint(
+                position = Vec3(pointsX[i], pointsY[i], pointsZ[i]),
+                pressure = pressures.getOrElse(i) { 1f },
+            )
+        }
+        val settings = StrokeSettings(
+            width = width,
+            colorArgb = colorArgb,
+            minPressureScale = minPressureScale,
+            opacity = opacity,
+            capRound = capRound,
+        )
+        val holes = List(holeCount) { hi ->
+            val start = holePointCounts.take(hi).sum()
+            val count = holePointCounts[hi]
+            List(count) { j ->
+                val idx = start + j
+                StrokePoint(
+                    position = Vec3(holeX[idx], holeY[idx], 0f),
+                    pressure = 1f,
+                )
+            }
+        }
+        return Stroke(
+            id = id,
+            points = points,
+            settings = settings,
+            materialId = materialId,
+            closed = closed,
+            fillOnly = fillOnly,
+            outlineOnly = outlineOnly,
+            holes = holes,
+        )
+    }
+
+    companion object {
+        fun fromStroke(s: Stroke): NativeStroke {
+            val n = s.points.size
+            val allHoleX = s.holes.flatMap { h -> h.map { it.position.x } }.toFloatArray()
+            val allHoleY = s.holes.flatMap { h -> h.map { it.position.y } }.toFloatArray()
+            val holeCounts = s.holes.map { it.size }.toIntArray()
+            return NativeStroke(
+                id = s.id,
+                pointCount = n,
+                pointsX = FloatArray(n) { s.points[it].position.x },
+                pointsY = FloatArray(n) { s.points[it].position.y },
+                pointsZ = FloatArray(n) { s.points[it].position.z },
+                pressures = FloatArray(n) { s.points[it].pressure },
+                closed = s.closed,
+                materialId = s.materialId,
+                width = s.settings.width,
+                colorArgb = s.settings.colorArgb,
+                minPressureScale = s.settings.minPressureScale,
+                opacity = s.settings.opacity,
+                capRound = s.settings.capRound,
+                fillOnly = s.fillOnly,
+                outlineOnly = s.outlineOnly,
+                holeCount = s.holes.size,
+                holePointCounts = holeCounts,
+                holeX = allHoleX,
+                holeY = allHoleY,
+            )
+        }
+    }
+}
+
+/**
+ * Bridge to the C++20 native core. All heavy math (tessellation, Trim, Carver,
+ * Interpolate) runs in native code; this class only marshals data across JNI.
+ */
+object NativeLib {
+
+    init {
+        System.loadLibrary("cosmos")
+    }
+
+    // ------------------------------------------------------------------ tessellate
+
+    external fun tessellateRibbon(
+        px: FloatArray, py: FloatArray, pz: FloatArray, pressures: FloatArray,
+        width: Float, minPressureScale: Float, colorArgb: Int,
+        capRound: Boolean, closed: Boolean,
+    ): NativeMesh
+
+    external fun tessellateFill(
+        px: FloatArray, py: FloatArray, pz: FloatArray,
+        colorArgb: Int,
+        holeX: FloatArray, holeY: FloatArray, holePointCounts: IntArray,
+    ): NativeMesh
+
+    external fun tessellateStamps(
+        px: FloatArray, py: FloatArray, pz: FloatArray,
+        colorArgb: Int, width: Float, lineType: Int,
+    ): NativeMesh
+
+    // ------------------------------------------------------------------ trim / carver
+    // All strokes are passed as concatenated flat arrays with pointCount per stroke.
+    // Output strokes are returned as an Array<NativeStroke>.
+
+    external fun trim(
+        ids: LongArray,
+        pointCounts: IntArray,
+        px: FloatArray, py: FloatArray, pz: FloatArray, pressures: FloatArray,
+        closed: BooleanArray, materialIds: LongArray,
+        widths: FloatArray, colors: IntArray, minPressureScales: FloatArray, opacities: FloatArray,
+        capRounds: BooleanArray,
+        userLocked: BooleanArray,
+        lassoX: FloatArray, lassoY: FloatArray,
+        threshold: Float, flatCaps: Boolean,
+    ): Array<NativeStroke>
+
+    external fun carve(
+        ids: LongArray,
+        pointCounts: IntArray,
+        px: FloatArray, py: FloatArray, pz: FloatArray, pressures: FloatArray,
+        closed: BooleanArray, materialIds: LongArray,
+        fillOnly: BooleanArray,
+        userFillable: BooleanArray,
+        userOutline: BooleanArray,
+        userLocked: BooleanArray,
+        lassoX: FloatArray, lassoY: FloatArray,
+    ): Array<NativeStroke>
+
+    // ------------------------------------------------------------------ interpolate
+    // Each stroke is passed as a NativeStroke object (simpler for two-sided matching).
+
+    external fun interpolate(
+        from: Array<NativeStroke>,
+        to: Array<NativeStroke>,
+        factor: Float,
+        flipMode: Int,
+        smooth: Boolean,
+        iterations: Int,
+    ): Array<NativeStroke>
+
+    // ------------------------------------------------------------------ convenience wrappers
+
+    fun tessellateStroke(stroke: Stroke): NativeMesh {
+        val n = stroke.points.size
+        return tessellateRibbon(
+            FloatArray(n) { stroke.points[it].position.x },
+            FloatArray(n) { stroke.points[it].position.y },
+            FloatArray(n) { stroke.points[it].position.z },
+            FloatArray(n) { stroke.points[it].pressure },
+            stroke.settings.width,
+            stroke.settings.minPressureScale,
+            stroke.settings.colorArgb,
+            stroke.settings.capRound,
+            stroke.closed,
+        )
+    }
+
+    fun tessellateFill(points: List<StrokePoint>, colorArgb: Int,
+                       holes: List<List<StrokePoint>>): NativeMesh {
+        val n = points.size
+        val allHoleX = holes.flatMap { h -> h.map { it.position.x } }.toFloatArray()
+        val allHoleY = holes.flatMap { h -> h.map { it.position.y } }.toFloatArray()
+        val holeCounts = holes.map { it.size }.toIntArray()
+        return tessellateFill(
+            FloatArray(n) { points[it].position.x },
+            FloatArray(n) { points[it].position.y },
+            FloatArray(n) { points[it].position.z },
+            colorArgb,
+            allHoleX, allHoleY, holeCounts,
+        )
+    }
+
+    fun trimStrokes(
+        strokes: List<Stroke>,
+        lassoX: FloatArray, lassoY: FloatArray,
+        threshold: Float, flatCaps: Boolean,
+        locked: (Stroke) -> Boolean,
+    ): List<Stroke> {
+        val n = strokes.size
+        val ids = LongArray(n) { strokes[it].id }
+        val pointCounts = IntArray(n) { strokes[it].points.size }
+        val totalPoints = strokes.sumOf { it.points.size }
+        val px = FloatArray(totalPoints)
+        val py = FloatArray(totalPoints)
+        val pz = FloatArray(totalPoints)
+        val pressures = FloatArray(totalPoints)
+        val closed = BooleanArray(n)
+        val materialIds = LongArray(n)
+        val widths = FloatArray(n)
+        val colors = IntArray(n)
+        val minPressureScales = FloatArray(n)
+        val opacities = FloatArray(n)
+        val capRounds = BooleanArray(n)
+        val userLocked = BooleanArray(n)
+
+        var offset = 0
+        for (i in strokes.indices) {
+            val s = strokes[i]
+            for (j in s.points.indices) {
+                px[offset + j] = s.points[j].position.x
+                py[offset + j] = s.points[j].position.y
+                pz[offset + j] = s.points[j].position.z
+                pressures[offset + j] = s.points[j].pressure
+            }
+            offset += s.points.size
+            closed[i] = s.closed
+            materialIds[i] = s.materialId
+            widths[i] = s.settings.width
+            colors[i] = s.settings.colorArgb
+            minPressureScales[i] = s.settings.minPressureScale
+            opacities[i] = s.settings.opacity
+            capRounds[i] = s.settings.capRound
+            userLocked[i] = locked(s)
+        }
+
+        return trim(
+            ids, pointCounts, px, py, pz, pressures,
+            closed, materialIds,
+            widths, colors, minPressureScales, opacities, capRounds,
+            userLocked,
+            lassoX, lassoY, threshold, flatCaps,
+        ).map { it.toStroke() }
+    }
+
+    fun carveStrokes(
+        strokes: List<Stroke>,
+        lassoX: FloatArray, lassoY: FloatArray,
+        fills: (Stroke) -> Boolean,
+        outlines: (Stroke) -> Boolean,
+        locked: (Stroke) -> Boolean,
+    ): List<Stroke> {
+        val n = strokes.size
+        val ids = LongArray(n) { strokes[it].id }
+        val pointCounts = IntArray(n) { strokes[it].points.size }
+        val totalPoints = strokes.sumOf { it.points.size }
+        val px = FloatArray(totalPoints)
+        val py = FloatArray(totalPoints)
+        val pz = FloatArray(totalPoints)
+        val pressures = FloatArray(totalPoints)
+        val closed = BooleanArray(n)
+        val materialIds = LongArray(n)
+        val fillOnly = BooleanArray(n)
+        val userFillable = BooleanArray(n)
+        val userOutline = BooleanArray(n)
+        val userLocked = BooleanArray(n)
+
+        var offset = 0
+        for (i in strokes.indices) {
+            val s = strokes[i]
+            for (j in s.points.indices) {
+                px[offset + j] = s.points[j].position.x
+                py[offset + j] = s.points[j].position.y
+                pz[offset + j] = s.points[j].position.z
+                pressures[offset + j] = s.points[j].pressure
+            }
+            offset += s.points.size
+            closed[i] = s.closed
+            materialIds[i] = s.materialId
+            fillOnly[i] = s.fillOnly
+            userFillable[i] = fills(s)
+            userOutline[i] = outlines(s)
+            userLocked[i] = locked(s)
+        }
+
+        return carve(
+            ids, pointCounts, px, py, pz, pressures,
+            closed, materialIds,
+            fillOnly,
+            userFillable,
+            userOutline,
+            userLocked,
+            lassoX, lassoY,
+        ).map { it.toStroke() }
+    }
+}
