@@ -91,6 +91,7 @@ class StrokeCutterTest {
             outlines = { false },
         )
         assertTrue(result.any { it.holes.isNotEmpty() }, "expected a hole: $result")
+        println("DEBUG carve hole: result=${result.map { "id=${it.id} holes=${it.holes.size} pts=${it.points.size}" }}")
         assertEquals(1, result.first().holes.size)
         assertEquals(4, result.first().holes.first().size)
     }
