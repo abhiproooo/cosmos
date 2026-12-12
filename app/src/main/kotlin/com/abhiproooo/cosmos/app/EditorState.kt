@@ -104,8 +104,9 @@ class EditorState {
     var interpolateSmooth by mutableStateOf(false)
     var interpolateIterations by mutableIntStateOf(2)
 
-    var interpolationFactor by mutableFloatStateOf(0f)
-        private set
+    private var _interpolationFactor = 0f
+    /** Interpolation factor 0 (previous key) .. 1 (next key), set while dragging. */
+    val interpolationFactor: Float get() = _interpolationFactor
 
     var interpolating by mutableStateOf(false)
         private set
@@ -820,7 +821,7 @@ class EditorState {
         }
 
         interpolationPlan = plans
-        interpolationFactor = 0f
+        _interpolationFactor = 0f
         interpolating = true
         previewDocument = buildInterpolationPreview(0f)
         notice = "Drag left to right · release to key frame $frame"
@@ -828,8 +829,8 @@ class EditorState {
 
     fun setInterpolationFactor(factor: Float) {
         if (!interpolating) return
-        interpolationFactor = factor.coerceIn(0f, 1f)
-        previewDocument = buildInterpolationPreview(interpolationFactor)
+        _interpolationFactor = factor.coerceIn(0f, 1f)
+        previewDocument = buildInterpolationPreview(_interpolationFactor)
     }
 
     fun commitInterpolation() {
