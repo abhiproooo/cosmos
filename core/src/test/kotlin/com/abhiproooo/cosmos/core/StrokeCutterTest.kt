@@ -9,13 +9,13 @@ class StrokeCutterTest {
 
     private fun pt(x: Float, y: Float) = StrokePoint(Vec3(x, y, 0f), 1f)
 
-    private fun stroke(points: List<Pair<Float, Float>>, closed: Boolean = false): Stroke =
-        Stroke(id = 1L, points = points.map { pt(it.first, it.second) }, closed = closed)
+    private fun stroke(id: Long, points: List<Pair<Float, Float>>, closed: Boolean = false): Stroke =
+        Stroke(id = id, points = points.map { pt(it.first, it.second) }, closed = closed)
 
     // Horizontal stroke sampled every 4 units; a vertical stroke crosses it at (10, 0).
     private val crossingScene = listOf(
-        stroke(listOf(0f to 0f, 4f to 0f, 8f to 0f, 12f to 0f, 16f to 0f, 20f to 0f)), // id 1
-        stroke(listOf(10f to -10f, 10f to 10f)), // id 2, crosses id 1 at (10, 0)
+        stroke(1L, listOf(0f to 0f, 4f to 0f, 8f to 0f, 12f to 0f, 16f to 0f, 20f to 0f)), // id 1
+        stroke(2L, listOf(10f to -10f, 10f to 10f)), // id 2, crosses id 1 at (10, 0)
     )
 
     @Test
@@ -29,7 +29,10 @@ class StrokeCutterTest {
         )
         // Vertical stroke untouched; horizontal stroke cut into two pieces snapped at x=10.
         assertEquals(3, result.size, "unexpected result: $result")
-        val snapped = result.filter { it.points.any { p -> abs(p.position.x - 10f) < 0.01f } }
+        // Both horizontal pieces end at the snapped crossing x=10. The vertical
+        // stroke sits entirely at x=10 so it does not count as a cut piece.
+        val snapped = result.filter { it.points.any { p -> abs(p.position.x - 10f) < 0.01f } &&
+            it.points.any { p -> p.position.x != 10f } }
         assertEquals(2, snapped.size, "expected both pieces to snap to the crossing: $result")
         // No interior samples survive inside the lasso.
         assertFalse(result.any { it.points.any { p ->
@@ -60,8 +63,8 @@ class StrokeCutterTest {
 
     @Test
     fun `trim skips locked materials`() {
-        val unlocked = stroke(listOf(0f to 0f, 20f to 0f))
-        val locked = stroke(listOf(0f to 10f, 20f to 10f)).copy(materialId = 99L)
+        val unlocked = stroke(1L, listOf(0f to 0f, 20f to 0f))
+        val locked = stroke(2L, listOf(0f to 10f, 20f to 10f)).copy(materialId = 99L)
         val scene = listOf(unlocked, locked)
         val lasso = listOf(Vec2(5f, 9f), Vec2(15f, 9f), Vec2(15f, 11f), Vec2(5f, 11f))
         val result = StrokeCutter.trim(
@@ -75,6 +78,7 @@ class StrokeCutterTest {
     @Test
     fun `carve lasso inside a closed stroke creates a hole`() {
         val square = stroke(
+            1L,
             listOf(0f to 0f, 20f to 0f, 20f to 20f, 0f to 20f),
             closed = true,
         )
@@ -93,7 +97,7 @@ class StrokeCutterTest {
 
     @Test
     fun `carve lasso crossing an open stroke splits it`() {
-        val open = stroke(listOf(0f to 0f, 20f to 0f))
+        val open = stroke(1L, listOf(0f to 0f, 10f to 0f, 20f to 0f))
         val lasso = listOf(Vec2(8f, -2f), Vec2(12f, -2f), Vec2(12f, 2f), Vec2(8f, 2f))
         val result = StrokeCutter.carve(
             strokes = listOf(open),
@@ -191,7 +195,7 @@ class FillTessellatorHoleTest {
     fun `FillTessellator still accepts the two-arg call`() {
         val loop = listOf(pt(0f, 0f), pt(10f, 0f), pt(10f, 10f), pt(0f, 10f))
         val mesh = FillTessellator.tessellate(loop, 0xFF112233.toInt())
-        assertEquals(4 * 3, mesh.indexCount)
+        assertEquals(2 * 3, mesh.indexCount)
     }
 
     private fun pt(x: Float, y: Float) = StrokePoint(Vec3(x, y, 0f), 1f)

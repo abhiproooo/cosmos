@@ -117,22 +117,28 @@ object RegionFill {
         val loops = traceLoops(mask, cols, rows, originX, originY, cell)
         if (loops.isEmpty()) return emptyList()
 
-        var touchesBorder = false
-        for (x in 0 until cols) {
-            if (mask[x] || mask[(rows - 1) * cols + x]) {
-                touchesBorder = true
-                break
-            }
+        // The flood that reaches the raster border is the unbounded exterior,
+        // not a fillable region enclosed by strokes, so drop border-touching
+        // loops before building regions.
+        val interiorLoops = loops.filter { !loopTouchesBorder(it, originX, originY, cell, cols, rows) }
+        if (interiorLoops.isEmpty()) return emptyList()
+        return buildRegions(interiorLoops)
+    }
+
+    private fun loopTouchesBorder(
+        loop: List<Vec2>,
+        originX: Float,
+        originY: Float,
+        cell: Float,
+        cols: Int,
+        rows: Int,
+    ): Boolean {
+        val pad = cell * 1.5f
+        val maxX = originX + (cols - 1) * cell
+        val maxY = originY + (rows - 1) * cell
+        return loop.any { p ->
+            p.x < originX + pad || p.x > maxX - pad || p.y < originY + pad || p.y > maxY - pad
         }
-        if (!touchesBorder) {
-            for (y in 0 until rows) {
-                if (mask[y * cols] || mask[y * cols + cols - 1]) {
-                    touchesBorder = true
-                    break
-                }
-            }
-        }
-        return buildRegions(loops, touchesBorder)
     }
 
     // ------------------------------------------------------------- raster
@@ -271,8 +277,8 @@ object RegionFill {
 
     // ------------------------------------------------------------- regions
 
-    private fun buildRegions(loops: List<List<Vec2>>, touchesBorder: Boolean): List<Region> {
-        if (loops.size == 1) return listOf(Region(loops[0], touchesBorder = touchesBorder))
+    private fun buildRegions(loops: List<List<Vec2>>): List<Region> {
+        if (loops.size == 1) return listOf(Region(loops[0], touchesBorder = false))
         val areas = loops.map { abs(Polygons.signedArea(it)) }
         val parent = IntArray(loops.size) { -1 }
         for (i in loops.indices) {
@@ -309,7 +315,7 @@ object RegionFill {
             for (j in loops.indices) {
                 if (parent[j] == i && depth(j) % 2 == 1) holes.add(loops[j])
             }
-            out.add(Region(loops[i], holes, touchesBorder))
+            out.add(Region(loops[i], holes, touchesBorder = false))
         }
         return out
     }

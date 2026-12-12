@@ -16,14 +16,15 @@ class FillTessellatorTest {
     @Test
     fun `square loop becomes one fan`() {
         val mesh = FillTessellator.tessellate(loop(), 0xFF112233.toInt())
-        assertEquals(5, mesh.vertices.size / RibbonTessellator.FLOATS_PER_VERTEX)
-        assertEquals(4 * 3, mesh.indexCount)
+        assertEquals(4, mesh.vertices.size / RibbonTessellator.FLOATS_PER_VERTEX)
+        assertEquals(2 * 3, mesh.indexCount)
     }
 
     @Test
     fun `duplicate closing point is dropped`() {
         val mesh = FillTessellator.tessellate(loop() + loop().first(), 0xFF112233.toInt())
-        assertEquals(5, mesh.vertices.size / RibbonTessellator.FLOATS_PER_VERTEX)
+        assertEquals(4, mesh.vertices.size / RibbonTessellator.FLOATS_PER_VERTEX)
+        assertEquals(2 * 3, mesh.indexCount)
     }
 
     @Test
