@@ -20,7 +20,7 @@ android {
                 cppFlags += "-std=c++20"
                 cppFlags += "-O2"
                 cppFlags += "-Wall"
-                arguments += "ANDROID_STL=c++_shared"
+                arguments += "-DANDROID_STL=c++_shared"
             }
         }
     }
