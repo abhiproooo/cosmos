@@ -58,7 +58,7 @@ object RegionFill {
         if (minX > maxX) return emptyList()
 
         val extent = max(maxX - minX, maxY - minY).coerceAtLeast(1f)
-        var cell = (extent / precision.toFloat().coerceIn(64, 512)).coerceAtLeast(0.35f)
+        var cell = (extent / precision.toFloat().coerceIn(64f, 512f)).coerceAtLeast(0.35f)
         var cols = (ceil((maxX - minX + pad * 2f) / cell).toInt() + 1).coerceAtLeast(3)
         var rows = (ceil((maxY - minY + pad * 2f) / cell).toInt() + 1).coerceAtLeast(3)
 
