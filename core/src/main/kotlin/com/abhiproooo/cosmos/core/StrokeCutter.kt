@@ -156,12 +156,20 @@ object StrokeCutter {
 
             val points = uniquePoints(stroke.points)
             val flags = points.map { Polygons.contains(clip, it.xy()) }
+            val fillable = (stroke.closed || stroke.fillOnly) && fills(stroke)
+
             if (flags.none { it }) {
-                out.add(stroke)
-                continue
+                // No sample inside the lasso. Open strokes are untouched.
+                // Closed strokes fall through: the lasso may sit inside them
+                // (carve a hole) or entirely outside them (kept as-is).
+                if (!fillable) {
+                    out.add(stroke)
+                    continue
+                }
             }
 
-            val fillable = (stroke.closed || stroke.fillOnly) && fills(stroke)
+            if (flags.all { it }) continue
+
             if (!fillable) {
                 // Open strokes are simply split; nothing is filled.
                 for (run in straightRuns(points, flags, clip)) {
