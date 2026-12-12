@@ -102,8 +102,8 @@ fun TimelinePanel(state: EditorState, modifier: Modifier = Modifier) {
             Text(text = "Dope Sheet", fontSize = 11.sp, color = Blender.textDim)
 
             Spacer(modifier = Modifier.width(4.dp))
-            TimelineIcon(Glyph.PLUS) { state.insertKeyframe() }
-            TimelineIcon(Glyph.MINUS) { state.deleteKeyframe() }
+            TimelineIcon(Glyph.PLUS) { state.insertDrawingKey() }
+            TimelineIcon(Glyph.MINUS) { state.deleteDrawingKey() }
 
             Spacer(modifier = Modifier.width(4.dp))
             TimelineIcon(Glyph.CHEVRON_LEFT) { state.stepFrame(-1) }
@@ -205,9 +205,9 @@ private fun TimelineBody(state: EditorState, locked: Boolean) {
                         maxLines = 1,
                         modifier = Modifier.weight(1f),
                     )
-                    if (layer.opacityKeys.isNotEmpty()) {
+                    if (layer.drawings.isNotEmpty()) {
                         Text(
-                            text = "${layer.opacityKeys.size}",
+                            text = "${layer.drawings.size}",
                             fontSize = 9.sp,
                             color = if (layer.id == state.activeLayerId) Blender.accentText else Blender.textFaint,
                         )
@@ -304,21 +304,54 @@ private fun TimelineBody(state: EditorState, locked: Boolean) {
                     drawPath(p, color)
                 }
 
-                val allFrames = layers.flatMap { it.opacityKeys.map { k -> k.frame } }.distinct()
-                for (key in allFrames) {
-                    val x = ((key - start).toFloat() / span) * size.width
-                    diamond(x, rulerHeight + rowHeight * 0.5f, Blender.warning, 4.dp.toPx())
+                fun diamondOutline(x: Float, y: Float, color: Color, sizePx: Float) {
+                    val p = Path().apply {
+                        moveTo(x, y - sizePx)
+                        lineTo(x + sizePx, y)
+                        lineTo(x, y + sizePx)
+                        lineTo(x - sizePx, y)
+                        close()
+                    }
+                    drawPath(p, color, style = Stroke(width = 1.2.dp.toPx()))
+                }
+
+                // Summary: every drawing key (accent) and opacity key (warning).
+                val drawingFrames = layers.flatMap { it.drawings.map { d -> d.frame } }.distinct()
+                for (frame in drawingFrames) {
+                    val x = ((frame - start).toFloat() / span) * size.width
+                    diamond(x, rulerHeight + rowHeight * 0.5f, Blender.accentLight, 4.dp.toPx())
+                }
+                val opacityFrames = layers.flatMap { it.opacityKeys.map { k -> k.frame } }.distinct()
+                for (frame in opacityFrames) {
+                    val x = ((frame - start).toFloat() / span) * size.width
+                    drawRect(
+                        color = Blender.warning,
+                        topLeft = Offset(x - 2.dp.toPx(), rulerHeight + rowHeight * 0.5f - 2.dp.toPx()),
+                        size = Size(4.dp.toPx(), 4.dp.toPx()),
+                    )
                 }
 
                 layers.take(6).forEachIndexed { index, layer ->
                     val y = rulerHeight + rowHeight * (index + 1) + rowHeight * 0.5f
+                    for (key in layer.drawings) {
+                        val x = ((key.frame - start).toFloat() / span) * size.width
+                        val color = if (layer.id == state.activeLayerId) {
+                            Blender.accentLight
+                        } else {
+                            Color(0xFFBDBDBD)
+                        }
+                        if (key.breakdown) {
+                            diamondOutline(x, y, color, 4.dp.toPx())
+                        } else {
+                            diamond(x, y, color, 4.dp.toPx())
+                        }
+                    }
                     for (key in layer.opacityKeys) {
                         val x = ((key.frame - start).toFloat() / span) * size.width
-                        diamond(
-                            x,
-                            y,
-                            if (layer.id == state.activeLayerId) Blender.accentLight else Color(0xFFBDBDBD),
-                            4.dp.toPx(),
+                        drawRect(
+                            color = Blender.warning.copy(alpha = 0.85f),
+                            topLeft = Offset(x - 1.5.dp.toPx(), y + 4.dp.toPx()),
+                            size = Size(3.dp.toPx(), 3.dp.toPx()),
                         )
                     }
                 }

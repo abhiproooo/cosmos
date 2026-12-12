@@ -23,14 +23,9 @@ class CanvasRenderer {
     private var uBones = -1
     private var uAlpha = -1
 
-    private data class StrokeKey(
-        val width: Float,
-        val color: Int,
-        val lineType: LineType,
-        val highlight: Boolean,
-    )
+    private data class StrokeKey(val hash: Int)
 
-    private data class FillKey(val color: Int)
+    private data class FillKey(val hash: Int)
 
     private class CachedStroke(var key: StrokeKey, val mesh: StrokeMesh)
     private class CachedFill(var key: FillKey, val mesh: StrokeMesh)
@@ -78,7 +73,7 @@ class CanvasRenderer {
             if (!layer.visible) continue
             val layerAlpha = layer.opacityAt(frame).coerceIn(0f, 1f)
 
-            for (stroke in layer.strokes) {
+            for (stroke in layer.drawingAt(frame)) {
                 val material = document.material(stroke.materialId) ?: document.materials.firstOrNull()
                 if (material == null || !material.visible) continue
 
@@ -150,7 +145,7 @@ class CanvasRenderer {
         highlight: Boolean,
         alpha: Float,
     ) {
-        val key = StrokeKey(width, color, material.lineType, highlight)
+        val key = StrokeKey(geometryHash(stroke, width, color, material.lineType, highlight))
         val cached = strokeMeshes[stroke.id]
         val cachedMesh: StrokeMesh
         if (cached == null) {
@@ -182,23 +177,70 @@ class CanvasRenderer {
 
     private fun drawFill(stroke: Stroke, color: Int, alpha: Float) {
         if (alpha <= 0.001f) return
-        val key = FillKey(color)
+        val key = FillKey(fillHash(stroke, color))
         val cached = fillMeshes[stroke.id]
         val cachedMesh: StrokeMesh
         if (cached == null) {
             val mesh = StrokeMesh()
-            mesh.upload(FillTessellator.tessellate(stroke.points, color))
+            mesh.upload(FillTessellator.tessellate(stroke.points, color, holes = stroke.holes))
             fillMeshes[stroke.id] = CachedFill(key, mesh)
             cachedMesh = mesh
         } else {
             if (cached.key != key) {
-                cached.mesh.upload(FillTessellator.tessellate(stroke.points, color))
+                cached.mesh.upload(FillTessellator.tessellate(stroke.points, color, holes = stroke.holes))
                 cached.key = key
             }
             cachedMesh = cached.mesh
         }
         GLES30.glUniform1f(uAlpha, alpha)
         cachedMesh.draw()
+    }
+
+    /**
+     * Geometry hash: the cache must rebuild when the points, pressure, width or
+     * resolved colour change. Tweak drags and auto-key edits reuse stroke IDs,
+     * so an ID-only key would keep drawing the old shape.
+     */
+    private fun geometryHash(
+        stroke: Stroke,
+        width: Float,
+        color: Int,
+        lineType: LineType,
+        highlight: Boolean,
+    ): Int {
+        var h = 17
+        h = 31 * h + width.toRawBits()
+        h = 31 * h + color
+        h = 31 * h + lineType.ordinal
+        h = 31 * h + if (highlight) 1 else 0
+        h = 31 * h + if (stroke.closed) 1 else 0
+        h = 31 * h + stroke.points.size
+        for (p in stroke.points) {
+            h = 31 * h + p.position.x.toRawBits()
+            h = 31 * h + p.position.y.toRawBits()
+            h = 31 * h + p.position.z.toRawBits()
+            h = 31 * h + p.pressure.toRawBits()
+        }
+        return h
+    }
+
+    private fun fillHash(stroke: Stroke, color: Int): Int {
+        var h = 19
+        h = 31 * h + color
+        h = 31 * h + stroke.points.size
+        for (p in stroke.points) {
+            h = 31 * h + p.position.x.toRawBits()
+            h = 31 * h + p.position.y.toRawBits()
+            h = 31 * h + p.position.z.toRawBits()
+        }
+        for (hole in stroke.holes) {
+            h = 31 * h + hole.size
+            for (p in hole) {
+                h = 31 * h + p.position.x.toRawBits()
+                h = 31 * h + p.position.y.toRawBits()
+            }
+        }
+        return h
     }
 
     private fun tessellate(stroke: Stroke, material: Material): RibbonTessellator.MeshData =
@@ -295,6 +337,9 @@ class CanvasRenderer {
         val live = HashSet<Long>(document.strokeCount() * 2)
         for (layer in document.layers) {
             for (stroke in layer.strokes) live.add(stroke.id)
+            for (key in layer.drawings) {
+                for (stroke in key.strokes) live.add(stroke.id)
+            }
         }
         val strokeIterator = strokeMeshes.entries.iterator()
         while (strokeIterator.hasNext()) {

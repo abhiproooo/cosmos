@@ -72,6 +72,10 @@ fun TopBar(
             MenuRow("Undo", shortcut = "Ctrl+Z", enabled = state.canUndo, onClick = { close(); state.undo() })
             MenuRow("Redo", shortcut = "Ctrl+Shift+Z", enabled = state.canRedo, onClick = { close(); state.redo() })
             MenuSeparator()
+            MenuRow("Insert Drawing Key", onClick = { close(); state.insertDrawingKey() })
+            MenuRow("Delete Drawing Key", onClick = { close(); state.deleteDrawingKey() })
+            MenuRow("Insert Opacity Key", onClick = { close(); state.insertKeyframe() })
+            MenuSeparator()
             MenuRow("Select All", onClick = { close(); state.selectAll() })
             MenuRow("Deselect All", onClick = { close(); state.deselectAll() })
             MenuRow("Delete Selected", enabled = state.selectedStrokeIds.isNotEmpty(), onClick = { close(); state.deleteSelected() })
@@ -230,8 +234,11 @@ fun ViewportHeader(
             MenuRow("Brush", onClick = { close(); state.selectTool(Tool.BRUSH) })
             MenuRow("Erase", onClick = { close(); state.selectTool(Tool.ERASE) })
             MenuRow("Fill", onClick = { close(); state.selectTool(Tool.FILL) })
+            MenuRow("Trim", onClick = { close(); state.selectTool(Tool.TRIM) })
+            MenuRow("Carver", onClick = { close(); state.selectTool(Tool.CARVER) })
+            MenuRow("Interpolate", onClick = { close(); state.selectTool(Tool.INTERPOLATE) })
             MenuSeparator()
-            MenuRow("Clear Layer", onClick = { close(); state.clearActiveLayer() })
+            MenuRow("Clear Drawing", onClick = { close(); state.clearActiveLayer() })
             MenuRow("Undo", enabled = state.canUndo, onClick = { close(); state.undo() })
         }
         MenubarMenu("Stroke") { close ->
@@ -664,7 +671,7 @@ fun AboutDialog(onDismiss: () -> Unit) {
                 fontSize = 11.sp,
                 color = Blender.textDim,
             )
-            Text(text = "Version 0.2 · UI shell, materials, 15 tools", fontSize = 10.sp, color = Blender.textFaint)
+            Text(text = "Version 0.3 · 18 tools · drawing keys, Trim, Carver, Interpolate", fontSize = 10.sp, color = Blender.textFaint)
             Spacer(modifier = Modifier.height(4.dp))
             Row(horizontalArrangement = Arrangement.End) {
                 ChromeTextButton("Close", active = true, onClick = onDismiss)

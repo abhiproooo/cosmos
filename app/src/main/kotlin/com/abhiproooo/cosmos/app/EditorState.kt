@@ -7,10 +7,16 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.abhiproooo.cosmos.core.Document
+import com.abhiproooo.cosmos.core.FlipMode
+import com.abhiproooo.cosmos.core.InterpolationSettings
 import com.abhiproooo.cosmos.core.Layer
 import com.abhiproooo.cosmos.core.Material
 import com.abhiproooo.cosmos.core.OpacityKey
+import com.abhiproooo.cosmos.core.Polygons
+import com.abhiproooo.cosmos.core.RegionFill
 import com.abhiproooo.cosmos.core.Stroke
+import com.abhiproooo.cosmos.core.StrokeCutter
+import com.abhiproooo.cosmos.core.StrokeInterpolator
 import com.abhiproooo.cosmos.core.StrokePoint
 import com.abhiproooo.cosmos.core.Vec2
 import com.abhiproooo.cosmos.core.Vec3
@@ -64,6 +70,7 @@ class EditorState {
         private set
 
     var currentFrame by mutableIntStateOf(1)
+
     var startFrame by mutableIntStateOf(1)
     var endFrame by mutableIntStateOf(250)
     var playing by mutableStateOf(false)
@@ -75,15 +82,58 @@ class EditorState {
     var cursorWorld by mutableStateOf<Vec2?>(null)
     var notice by mutableStateOf<String?>(null)
 
-    /** Live screen-space marquee for box/circle/lasso selection. */
+    /** Live screen-space marquee for selection and the trim/carver lasso. */
     var marquee by mutableStateOf<List<Vec2>?>(null)
     var marqueeClosed by mutableStateOf(false)
+
+    // ------------------------------------------------------- tool settings
+
+    /** Trim: finish the cut with flat caps instead of the brush's round caps. */
+    var trimFlatCaps by mutableStateOf(false)
+
+    /** Trim: how far past the lasso edge to look for another stroke, in world units. */
+    var trimThreshold by mutableFloatStateOf(12f)
+
+    /** Carver: restrict carving to the active layer, like the tool's Active Layer option. */
+    var carverActiveLayerOnly by mutableStateOf(true)
+
+    var interpolateAllLayers by mutableStateOf(false)
+    var interpolateOnlySelected by mutableStateOf(false)
+    var interpolateExcludeBreakdowns by mutableStateOf(true)
+    var interpolateFlipMode by mutableStateOf(FlipMode.AUTO)
+    var interpolateSmooth by mutableStateOf(false)
+    var interpolateIterations by mutableIntStateOf(2)
+
+    var interpolationFactor by mutableFloatStateOf(0f)
+        private set
+
+    var interpolating by mutableStateOf(false)
+        private set
+
+    /** Non-destructive preview of the drawing being interpolated. */
+    var previewDocument by mutableStateOf<Document?>(null)
+        private set
+
+    /** What the viewport and renderer should show right now. */
+    val displayDocument: Document get() = previewDocument ?: document
 
     private val undoStack = ArrayDeque<Document>()
     private val redoStack = ArrayDeque<Document>()
     private var nextStrokeId = 1L
     private var nextLayerId = 2L
     private var nextMaterialId = 5L
+
+    private data class InterpolationPlan(
+        val layerId: Long,
+        val from: List<Stroke>,
+        val to: List<Stroke>,
+        val fromFrame: Int,
+        val toFrame: Int,
+    )
+
+    private var interpolationPlan: List<InterpolationPlan> = emptyList()
+    private var tweakBase: Document? = null
+    private var tweakOrigin: Vec2? = null
 
     val canUndo: Boolean get() = undoStack.isNotEmpty()
     val canRedo: Boolean get() = redoStack.isNotEmpty()
@@ -102,12 +152,21 @@ class EditorState {
 
     fun newStrokeId(): Long = nextStrokeId++
 
+    /** Strokes displayed on [layer] at the playhead. */
+    fun strokesOf(layer: Layer): List<Stroke> = layer.drawingAt(currentFrame)
+
+    fun activeStrokes(): List<Stroke> = activeLayer()?.let { strokesOf(it) } ?: emptyList()
+
     fun mutate(block: (Document) -> Document) {
-        undoStack.addLast(document)
-        while (undoStack.size > 60) undoStack.removeFirst()
-        redoStack.clear()
+        pushUndo(document)
         document = block(document)
         revision++
+    }
+
+    private fun pushUndo(previous: Document) {
+        undoStack.addLast(previous)
+        while (undoStack.size > 60) undoStack.removeFirst()
+        redoStack.clear()
     }
 
     fun undo() {
@@ -129,6 +188,7 @@ class EditorState {
     // ---------------------------------------------------------------- tools
 
     fun selectTool(tool: Tool) {
+        if (interpolating) cancelInterpolation()
         when {
             tool.isSelect -> activeSelectTool = tool
             tool.isShape -> activeShapeTool = tool
@@ -139,10 +199,13 @@ class EditorState {
         notice = when (tool) {
             Tool.SHAPE_POLYLINE -> "Tap points · tap the first point to close · double-tap to finish"
             Tool.SHAPE_ARC -> "Drag from one end of the arc to the other"
-            Tool.SELECT_TWEAK -> "Tap a stroke to select it"
+            Tool.SELECT_TWEAK -> "Tap a stroke to select · drag to move it"
             Tool.SELECT_BOX -> "Drag a box around strokes"
             Tool.SELECT_CIRCLE -> "Drag a circle around strokes"
             Tool.SELECT_LASSO -> "Drag a loop around strokes"
+            Tool.TRIM -> "Draw a dotted loop over the strokes to trim"
+            Tool.CARVER -> "Draw a loop to carve strokes and fills"
+            Tool.INTERPOLATE -> "Put the playhead between two drawing keys, then drag left to right"
             else -> null
         }
     }
@@ -152,6 +215,7 @@ class EditorState {
     }
 
     fun newDocument() {
+        cancelInterpolation()
         mutate { Document() }
         activeLayerId = 1L
         activeMaterialId = 1L
@@ -263,6 +327,7 @@ class EditorState {
         }
         mutate { it.removeLayer(layer.id) }
         activeLayerId = document.layers.last().id
+        selectedStrokeIds = emptySet()
     }
 
     fun moveActiveLayer(delta: Int) {
@@ -322,20 +387,29 @@ class EditorState {
             notice = "Material is locked"
             return
         }
-        mutate { it.addStroke(stroke, layer.id) }
+        mutate { it.addStroke(stroke, layer.id, currentFrame) }
     }
 
     fun clearActiveLayer() {
         val layer = activeLayer() ?: return
-        mutate { it.clearLayer(layer.id) }
+        if (layer.locked) {
+            notice = "Layer is locked"
+            return
+        }
+        mutate { it.clearLayer(layer.id, currentFrame) }
         selectedStrokeIds = emptySet()
     }
 
     fun deleteSelected() {
         val layer = activeLayer() ?: return
         if (selectedStrokeIds.isEmpty()) return
+        if (layer.locked) {
+            notice = "Layer is locked"
+            return
+        }
+        val drawing = layer.drawingAt(currentFrame)
         val ids = selectedStrokeIds.filter { id ->
-            val stroke = layer.strokes.firstOrNull { it.id == id }
+            val stroke = drawing.firstOrNull { it.id == id }
             val material = stroke?.let { document.material(it.materialId) }
             material?.locked != true
         }.toSet()
@@ -343,14 +417,14 @@ class EditorState {
             notice = "Selected strokes are material-locked"
             return
         }
-        mutate { it.removeStrokes(ids, layer.id) }
+        mutate { it.removeStrokes(ids, layer.id, currentFrame) }
         selectedStrokeIds = emptySet()
         notice = "Deleted ${ids.size} stroke(s)"
     }
 
     fun selectAll() {
         val layer = activeLayer() ?: return
-        selectedStrokeIds = layer.strokes.map { it.id }.toSet()
+        selectedStrokeIds = strokesOf(layer).map { it.id }.toSet()
         notice = "${selectedStrokeIds.size} stroke(s) selected"
     }
 
@@ -366,7 +440,7 @@ class EditorState {
             return
         }
         var changed = false
-        val rebuilt = ArrayList<Stroke>(layer.strokes.size)
+        val rebuilt = ArrayList<Stroke>(strokesOf(layer).size)
 
         fun emitRun(source: Stroke, run: List<StrokePoint>) {
             if (run.size >= 2) {
@@ -374,7 +448,7 @@ class EditorState {
             }
         }
 
-        for (stroke in layer.strokes) {
+        for (stroke in strokesOf(layer)) {
             val material = document.material(stroke.materialId)
             if (material?.locked == true) {
                 rebuilt.add(stroke)
@@ -403,22 +477,21 @@ class EditorState {
         }
 
         if (changed) {
-            mutate { it.updateLayer(layer.id) { l -> l.copy(strokes = rebuilt) } }
+            val result = rebuilt.toList()
+            mutate { it.editDrawing(layer.id, currentFrame) { result } }
+            selectedStrokeIds = selectedStrokeIds.intersect(result.map { it.id }.toSet())
         }
     }
 
-    /** Fill tool: creates a fill object inside the topmost closed stroke at [world]. */
+    /**
+     * Fill tool. A tap inside a single closed stroke reuses that outline; a tap
+     * inside a region bounded by several strokes rasterises the visible
+     * boundary and traces the enclosed region (Blender's pixel solver idea).
+     */
     fun fillAt(world: Vec2): Boolean {
         val layer = activeLayer() ?: return false
         if (layer.locked) {
             notice = "Layer is locked"
-            return false
-        }
-        val boundary = layer.strokes.asReversed().firstOrNull { stroke ->
-            stroke.closed && stroke.points.size >= 3 && containsPoint(stroke.points, world)
-        }
-        if (boundary == null) {
-            notice = "No closed stroke under cursor"
             return false
         }
         val material = activeMaterial() ?: return false
@@ -426,20 +499,70 @@ class EditorState {
             notice = "Material is locked"
             return false
         }
-        val fill = Stroke(
-            id = newStrokeId(),
-            points = boundary.points,
-            settings = com.abhiproooo.cosmos.core.StrokeSettings(width = 0f, colorArgb = material.fillColorArgb),
-            materialId = material.id,
-            closed = true,
-            fillOnly = true,
+        val drawing = strokesOf(layer)
+        val fillSettings = com.abhiproooo.cosmos.core.StrokeSettings(
+            width = 0f,
+            colorArgb = material.fillColorArgb,
         )
-        val index = layer.strokes.indexOf(boundary).coerceAtLeast(0)
+
+        val boundary = drawing.asReversed().firstOrNull { stroke ->
+            !stroke.fillOnly && stroke.closed && stroke.points.size >= 3 &&
+                containsPoint(stroke.points, world)
+        }
+
+        val fill: Stroke
+        val insertAt: Int
+        if (boundary != null) {
+            val z = boundary.points.firstOrNull()?.position?.z ?: 0f
+            fill = Stroke(
+                id = newStrokeId(),
+                points = boundary.points.map { p ->
+                    StrokePoint(Vec3(p.position.x, p.position.y, z), p.pressure)
+                },
+                settings = fillSettings,
+                materialId = material.id,
+                closed = true,
+                fillOnly = true,
+            )
+            insertAt = drawing.indexOf(boundary).coerceAtLeast(0)
+        } else {
+            val regions = RegionFill.findRegions(
+                strokes = drawing.filterNot { it.fillOnly },
+                seed = world,
+                precision = 256,
+            )
+            val region = regions.firstOrNull { it.outer.size >= 3 && !it.touchesBorder }
+            if (region == null) {
+                notice = "No closed region under cursor"
+                return false
+            }
+            val z = drawing.firstOrNull()?.points?.firstOrNull()?.position?.z ?: 0f
+            fill = Stroke(
+                id = newStrokeId(),
+                points = region.outer.map { StrokePoint(Vec3(it.x, it.y, z), 1f) },
+                settings = fillSettings,
+                materialId = material.id,
+                closed = true,
+                fillOnly = true,
+                holes = region.holes.map { hole ->
+                    hole.map { StrokePoint(Vec3(it.x, it.y, z), 1f) }
+                },
+            )
+            insertAt = 0
+        }
+
+        if (drawing.any { it.fillOnly && it.points == fill.points && it.holes == fill.holes }) {
+            notice = "Region already filled"
+            return false
+        }
+
         mutate { doc ->
-            doc.updateLayer(layer.id) { l ->
-                val list = l.strokes.toMutableList()
-                list.add(index, fill)
-                l.copy(strokes = list)
+            doc.editDrawing(layer.id, currentFrame) { strokes ->
+                val list = strokes.toMutableList()
+                if (list.none { it.id == fill.id }) {
+                    list.add(insertAt.coerceIn(0, list.size), fill)
+                }
+                list
             }
         }
         notice = "Filled with ${material.name}"
@@ -449,7 +572,7 @@ class EditorState {
     /** Eyedropper: adopts the material of the topmost stroke near [world]. */
     fun pickMaterialAt(world: Vec2, radius: Float): Boolean {
         val layer = activeLayer() ?: return false
-        val hit = layer.strokes.asReversed().firstOrNull { stroke ->
+        val hit = strokesOf(layer).asReversed().firstOrNull { stroke ->
             stroke.points.any { p ->
                 val dx = p.position.x - world.x
                 val dy = p.position.y - world.y
@@ -471,7 +594,7 @@ class EditorState {
         val maxX = maxOf(a.x, b.x)
         val minY = minOf(a.y, b.y)
         val maxY = maxOf(a.y, b.y)
-        val ids = layer.strokes.filter { stroke ->
+        val ids = strokesOf(layer).filter { stroke ->
             stroke.points.any { it.position.x in minX..maxX && it.position.y in minY..maxY }
         }.map { it.id }.toSet()
         selectedStrokeIds = ids
@@ -481,7 +604,7 @@ class EditorState {
 
     fun selectInCircle(center: Vec2, radius: Float): Set<Long> {
         val layer = activeLayer() ?: return emptySet()
-        val ids = layer.strokes.filter { stroke ->
+        val ids = strokesOf(layer).filter { stroke ->
             stroke.points.any { p ->
                 val dx = p.position.x - center.x
                 val dy = p.position.y - center.y
@@ -496,7 +619,7 @@ class EditorState {
     fun selectInPolygon(polygon: List<Vec2>): Set<Long> {
         val layer = activeLayer() ?: return emptySet()
         if (polygon.size < 3) return emptySet()
-        val ids = layer.strokes.filter { stroke ->
+        val ids = strokesOf(layer).filter { stroke ->
             stroke.points.any { p -> pointInPolygon(polygon, p.position.x, p.position.y) }
         }.map { it.id }.toSet()
         selectedStrokeIds = ids
@@ -508,7 +631,7 @@ class EditorState {
         val layer = activeLayer() ?: return
         var best: Long? = null
         var bestDist = radius * radius
-        for (stroke in layer.strokes.asReversed()) {
+        for (stroke in strokesOf(layer).asReversed()) {
             for (p in stroke.points) {
                 val dx = p.position.x - world.x
                 val dy = p.position.y - world.y
@@ -523,6 +646,247 @@ class EditorState {
         if (best == null) notice = "Nothing selected"
     }
 
+    // ---------------------------------------------------------- tweak drag
+
+    /** Starts a one-undo-step drag of the selected strokes. */
+    fun beginTweakDrag(world: Vec2): Boolean {
+        if (selectedStrokeIds.isEmpty()) return false
+        val layer = activeLayer() ?: return false
+        if (layer.locked) {
+            notice = "Layer is locked"
+            return false
+        }
+        tweakBase = document
+        tweakOrigin = world
+        return true
+    }
+
+    fun dragTweak(world: Vec2) {
+        val base = tweakBase ?: return
+        val origin = tweakOrigin ?: return
+        val dx = world.x - origin.x
+        val dy = world.y - origin.y
+        if (abs(dx) < 1e-4f && abs(dy) < 1e-4f) return
+
+        // A keyed layer edits the drawing at the playhead; auto-key if needed.
+        var keyed = base
+        for (layer in base.layers) {
+            if (layer.drawings.isNotEmpty() &&
+                layer.drawingKeyAt(currentFrame) == null &&
+                layer.drawingAt(currentFrame).any { it.id in selectedStrokeIds }
+            ) {
+                keyed = keyed.insertDrawingKey(layer.id, currentFrame)
+            }
+        }
+
+        document = keyed.translateStrokesAt(selectedStrokeIds, dx, dy, currentFrame)
+        revision++
+    }
+
+    fun endTweakDrag() {
+        val base = tweakBase ?: return
+        tweakBase = null
+        tweakOrigin = null
+        if (document !== base) pushUndo(base)
+    }
+
+    // ------------------------------------------------------- trim / carver
+
+    /** Trim: deletes points inside the lasso, snapping both cuts to crossings. */
+    fun trimAt(lasso: List<Vec2>) {
+        val layer = activeLayer() ?: return
+        if (layer.locked) {
+            notice = "Layer is locked"
+            return
+        }
+        val ring = Polygons.cleanRing(lasso)
+        if (ring.size < 3) return
+        val before = strokesOf(layer)
+        if (before.isEmpty()) {
+            notice = "Nothing to trim"
+            return
+        }
+        val result = StrokeCutter.trim(
+            strokes = before,
+            lasso = ring,
+            newId = { newStrokeId() },
+            flatCaps = trimFlatCaps,
+            threshold = trimThreshold.coerceAtLeast(0f),
+            locked = { document.material(it.materialId)?.locked == true },
+        )
+        // Fills are separate objects in Cosmos. Drop a fill once its outline
+        // has been trimmed, instead of leaving a stale filled shape behind.
+        val outlinePoints = result.filterNot { it.fillOnly }.map { it.points }.toSet()
+        val cleaned = result.filter { !it.fillOnly || it.points in outlinePoints }
+        if (cleaned == before) {
+            notice = "Nothing trimmed"
+            return
+        }
+        mutate { it.editDrawing(layer.id, currentFrame) { cleaned } }
+        selectedStrokeIds = selectedStrokeIds.intersect(cleaned.map { it.id }.toSet())
+        notice = "Trimmed stroke points"
+    }
+
+    /** Carver: removes everything inside the lasso, including fill islands. */
+    fun carveAt(lasso: List<Vec2>) {
+        val ring = Polygons.cleanRing(lasso)
+        if (ring.size < 3) return
+        val candidates = if (carverActiveLayerOnly) {
+            listOfNotNull(activeLayer())
+        } else {
+            document.layers.filter { it.visible && !it.locked }
+        }
+        if (candidates.isEmpty()) {
+            notice = "No editable layer to carve"
+            return
+        }
+
+        val edited = ArrayList<Pair<Long, List<Stroke>>>()
+        for (layer in candidates) {
+            val before = strokesOf(layer)
+            if (before.isEmpty()) continue
+            val result = StrokeCutter.carve(
+                strokes = before,
+                lasso = ring,
+                newId = { newStrokeId() },
+                fills = { stroke ->
+                    stroke.fillOnly || document.material(stroke.materialId)?.fillEnabled == true
+                },
+                outlines = { stroke ->
+                    document.material(stroke.materialId)?.strokeEnabled == true
+                },
+                locked = { document.material(it.materialId)?.locked == true },
+            )
+            if (result != before) edited.add(layer.id to result)
+        }
+
+        if (edited.isEmpty()) {
+            notice = "Nothing carved"
+            return
+        }
+        mutate { doc ->
+            edited.fold(doc) { current, (layerId, strokes) ->
+                current.editDrawing(layerId, currentFrame) { strokes }
+            }
+        }
+        selectedStrokeIds = selectedStrokeIds.intersect(
+            edited.flatMap { it.second }.map { it.id }.toSet()
+        )
+        notice = "Carved region at frame $currentFrame"
+    }
+
+    // ------------------------------------------------------- interpolation
+
+    /**
+     * Prepares a breakdown between the two drawing keys around the playhead.
+     * The preview document is shown without touching the real document, so a
+     * cancelled drag leaves no undo step.
+     */
+    fun beginInterpolation() {
+        cancelInterpolation()
+        val frame = currentFrame
+        val candidates = if (interpolateAllLayers) {
+            document.layers.filter { it.visible }
+        } else {
+            listOfNotNull(activeLayer())
+        }
+
+        val plans = ArrayList<InterpolationPlan>()
+        for (layer in candidates) {
+            if (layer.locked) continue
+            if (layer.drawings.isEmpty()) continue
+            if (layer.drawingKeyAt(frame) != null) continue
+            val (previous, next) = layer.neighbors(frame, interpolateExcludeBreakdowns)
+            if (previous == null || next == null) continue
+            if (previous.strokes.isEmpty() && next.strokes.isEmpty()) continue
+            plans.add(
+                InterpolationPlan(
+                    layerId = layer.id,
+                    from = previous.strokes,
+                    to = next.strokes,
+                    fromFrame = previous.frame,
+                    toFrame = next.frame,
+                )
+            )
+        }
+
+        if (plans.isEmpty()) {
+            notice = "Put the playhead between two drawing keys"
+            return
+        }
+        if (interpolateOnlySelected && selectedStrokeIds.isEmpty()) {
+            notice = "Select strokes first, or turn off Only Selected"
+            return
+        }
+
+        interpolationPlan = plans
+        interpolationFactor = 0f
+        interpolating = true
+        previewDocument = buildInterpolationPreview(0f)
+        notice = "Drag left to right · release to key frame $frame"
+    }
+
+    fun setInterpolationFactor(factor: Float) {
+        if (!interpolating) return
+        interpolationFactor = factor.coerceIn(0f, 1f)
+        previewDocument = buildInterpolationPreview(interpolationFactor)
+    }
+
+    fun commitInterpolation() {
+        if (!interpolating) return
+        val plans = interpolationPlan
+        val factor = interpolationFactor
+        var counter = 2_000_000_000L
+        val built = plans.map { plan ->
+            plan.layerId to interpolatedStrokes(plan, factor) { counter++ }
+        }
+        interpolating = false
+        interpolationPlan = emptyList()
+        previewDocument = null
+        mutate { doc ->
+            built.fold(doc) { current, (layerId, strokes) ->
+                current.putDrawingKey(layerId, currentFrame, strokes, breakdown = true)
+            }
+        }
+        notice = "Breakdown at frame $currentFrame"
+    }
+
+    fun cancelInterpolation() {
+        if (!interpolating && previewDocument == null) return
+        interpolating = false
+        interpolationPlan = emptyList()
+        previewDocument = null
+    }
+
+    private fun buildInterpolationPreview(factor: Float): Document {
+        var doc = document
+        var counter = 1_000_000_000L
+        for (plan in interpolationPlan) {
+            val strokes = interpolatedStrokes(plan, factor) { counter++ }
+            doc = doc.putDrawingKey(plan.layerId, currentFrame, strokes, breakdown = true)
+        }
+        return doc
+    }
+
+    private fun interpolatedStrokes(
+        plan: InterpolationPlan,
+        factor: Float,
+        newId: () -> Long,
+    ): List<Stroke> {
+        val selected = selectedStrokeIds
+        val onlySelected = interpolateOnlySelected
+        val from = if (onlySelected) plan.from.filter { it.id in selected } else plan.from
+        val to = if (onlySelected) plan.to.filter { it.id in selected } else plan.to
+        val settings = InterpolationSettings(
+            flipMode = interpolateFlipMode,
+            smooth = interpolateSmooth,
+            iterations = interpolateIterations,
+        )
+        val blended = StrokeInterpolator.interpolate(from, to, factor, settings, newId)
+        if (!onlySelected) return blended
+        return blended + plan.from.filterNot { it.id in selected }.map { it.copy(id = newId()) }
+    }
+
     // --------------------------------------------------------------- frames
 
     fun insertKeyframe() {
@@ -534,16 +898,45 @@ class EditorState {
     fun deleteKeyframe() {
         val layer = activeLayer() ?: return
         mutate { it.deleteOpacityKey(layer.id, currentFrame) }
-        notice = "Removed key at frame $currentFrame"
+        notice = "Removed opacity key at frame $currentFrame"
+    }
+
+    fun insertDrawingKey() {
+        val layer = activeLayer() ?: return
+        if (layer.locked) {
+            notice = "Layer is locked"
+            return
+        }
+        mutate { it.insertDrawingKey(layer.id, currentFrame) }
+        notice = "Drawing key at frame $currentFrame"
+    }
+
+    fun deleteDrawingKey() {
+        val layer = activeLayer() ?: return
+        if (layer.locked) {
+            notice = "Layer is locked"
+            return
+        }
+        if (layer.drawingKeyAt(currentFrame) == null) {
+            notice = "No drawing key at frame $currentFrame"
+            return
+        }
+        mutate { it.deleteDrawingKey(layer.id, currentFrame) }
+        selectedStrokeIds = emptySet()
+        notice = "Deleted drawing key at frame $currentFrame"
     }
 
     fun stepFrame(delta: Int) {
-        currentFrame = (currentFrame + delta).coerceIn(startFrame, endFrame)
         playing = false
+        goToFrame(currentFrame + delta)
     }
 
     fun goToFrame(frame: Int) {
-        currentFrame = frame.coerceIn(startFrame, endFrame)
+        val target = frame.coerceIn(startFrame, endFrame)
+        if (target == currentFrame) return
+        currentFrame = target
+        selectedStrokeIds = emptySet()
+        cancelInterpolation()
     }
 
     fun togglePlayback() {
@@ -561,7 +954,7 @@ class EditorState {
         if (document.material(activeMaterialId) == null) {
             activeMaterialId = document.materials.firstOrNull()?.id ?: 1L
         }
-        val live = document.layers.flatMap { it.strokes }.map { it.id }.toSet()
+        val live = document.layers.flatMap { strokesOf(it) }.map { it.id }.toSet()
         selectedStrokeIds = selectedStrokeIds.intersect(live)
     }
 
@@ -619,6 +1012,7 @@ class EditorState {
             }
         }
 
-        fun distance(a: Vec3, b: Vec2): Float = abs(sqrt((a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y)))
+        fun distance(a: Vec3, b: Vec2): Float =
+            abs(sqrt((a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y)))
     }
 }

@@ -1,8 +1,12 @@
 package com.abhiproooo.cosmos.app
 
 /**
- * Every tool exposed by the v0.2 rail. Each one is wired to real canvas
+ * Every tool exposed by the v0.3 rail. Each one is wired to real canvas
  * behaviour; nothing is a placeholder.
+ *
+ * The draw tools follow the Blender 5.3 manual's toolbar order:
+ * Brush, Erase, Fill, Trim, Carver, Eyedropper, Line, Polyline, Arc, Curve,
+ * Box, Circle, Interpolate.
  */
 enum class Tool(val label: String) {
     CURSOR("Cursor"),
@@ -13,6 +17,8 @@ enum class Tool(val label: String) {
     BRUSH("Brush"),
     ERASE("Erase"),
     FILL("Fill"),
+    TRIM("Trim"),
+    CARVER("Carver"),
     SHAPE_BOX("Box"),
     SHAPE_CIRCLE("Circle"),
     SHAPE_LINE("Line"),
@@ -20,6 +26,7 @@ enum class Tool(val label: String) {
     SHAPE_ARC("Arc"),
     SHAPE_CURVE("Curve"),
     EYEDROPPER("Eyedropper"),
+    INTERPOLATE("Interpolate"),
     ;
 
     val isSelect: Boolean
@@ -32,12 +39,23 @@ enum class Tool(val label: String) {
     val isDragShape: Boolean
         get() = this == SHAPE_BOX || this == SHAPE_CIRCLE || this == SHAPE_LINE || this == SHAPE_ARC
 
+    /** Tools with their own settings section in the Tool properties tab. */
+    val hasToolSettings: Boolean
+        get() = this == TRIM || this == CARVER || this == INTERPOLATE
+
     companion object {
         val selectTools = listOf(SELECT_TWEAK, SELECT_BOX, SELECT_CIRCLE, SELECT_LASSO)
         val shapeTools = listOf(
             SHAPE_BOX, SHAPE_CIRCLE, SHAPE_LINE, SHAPE_POLYLINE, SHAPE_ARC, SHAPE_CURVE,
         )
+        val drawTools = listOf(BRUSH, ERASE, FILL, TRIM, CARVER)
+        val total = 18
     }
 }
 
-enum class PropertiesTab(val label: String) { LAYER("Layer"), MATERIAL("Material"), BRUSH("Brush") }
+enum class PropertiesTab(val label: String) {
+    LAYER("Layer"),
+    MATERIAL("Material"),
+    BRUSH("Brush"),
+    TOOL("Tool"),
+}

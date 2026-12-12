@@ -23,6 +23,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -119,6 +120,7 @@ fun CosmosApp(state: EditorState) {
 @Composable
 private fun SelectionOverlay(state: EditorState) {
     val polygon = state.marquee ?: return
+    val cutting = state.activeTool == Tool.TRIM || state.activeTool == Tool.CARVER
     Canvas(modifier = Modifier.fillMaxSize()) {
         if (polygon.size < 2) return@Canvas
         val path = Path()
@@ -127,8 +129,15 @@ private fun SelectionOverlay(state: EditorState) {
         if (state.marqueeClosed) path.close()
         drawPath(
             path = path,
-            color = Blender.warning,
-            style = Stroke(width = 1.4.dp.toPx()),
+            color = if (cutting) Blender.text else Blender.warning,
+            style = Stroke(
+                width = (if (cutting) 1.1.dp else 1.4.dp).toPx(),
+                pathEffect = if (cutting) {
+                    PathEffect.dashPathEffect(floatArrayOf(7f, 6f))
+                } else {
+                    null
+                },
+            ),
         )
     }
 }

@@ -30,6 +30,9 @@ enum class Glyph {
     SHAPE_ARC,
     SHAPE_CURVE,
     EYEDROPPER,
+    TRIM,
+    CARVER,
+    INTERPOLATE,
     EYE,
     EYE_OFF,
     LOCK,
@@ -235,6 +238,44 @@ private fun DrawScope.drawGlyph(glyph: Glyph, tint: Color, s: Float, w: Float) {
             line(0.52f, 0.28f, 0.74f, 0.50f, w * 1.6f)
             circle(0.74f, 0.26f, 0.10f, filled = true)
             line(0.16f, 0.88f, 0.24f, 0.74f)
+        }
+
+        Glyph.TRIM -> {
+            // Two scissor rings and crossed blades over a dashed cut.
+            circle(0.28f, 0.76f, 0.10f)
+            circle(0.52f, 0.76f, 0.10f)
+            line(0.35f, 0.69f, 0.78f, 0.20f)
+            line(0.45f, 0.69f, 0.22f, 0.26f)
+            for (i in 0 until 3) {
+                val t = 0.58f + i * 0.12f
+                line(t, 0.16f, t + 0.06f, 0.30f, w * 0.8f)
+            }
+        }
+
+        Glyph.CARVER -> {
+            path({
+                moveTo(0.20f * s, 0.48f * s)
+                cubicTo(0.20f * s, 0.18f * s, 0.62f * s, 0.12f * s, 0.80f * s, 0.34f * s)
+                cubicTo(0.96f * s, 0.54f * s, 0.82f * s, 0.76f * s, 0.60f * s, 0.80f * s)
+                cubicTo(0.38f * s, 0.84f * s, 0.20f * s, 0.70f * s, 0.20f * s, 0.48f * s)
+                close()
+            })
+            path({
+                moveTo(0.60f * s, 0.72f * s)
+                lineTo(0.86f * s, 0.66f * s)
+                lineTo(0.66f * s, 0.38f * s)
+                close()
+            }, filled = true)
+        }
+
+        Glyph.INTERPOLATE -> {
+            // Two keys with the in-between breakdown drawn dotted.
+            line(0.14f, 0.26f, 0.86f, 0.26f)
+            line(0.14f, 0.74f, 0.86f, 0.74f)
+            for (i in 0 until 4) {
+                val x = 0.18f + i * 0.18f
+                line(x, 0.5f, x + 0.09f, 0.5f, w * 0.9f)
+            }
         }
 
         Glyph.EYE, Glyph.EYE_OFF -> {

@@ -33,6 +33,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.abhiproooo.cosmos.app.EditorState
 import com.abhiproooo.cosmos.app.PropertiesTab
+import com.abhiproooo.cosmos.app.Tool
+import com.abhiproooo.cosmos.core.FlipMode
 import com.abhiproooo.cosmos.core.LineType
 
 @Composable
@@ -75,6 +77,7 @@ fun PropertiesPanel(state: EditorState, modifier: Modifier = Modifier) {
                     PropertiesTab.LAYER -> LayerTab(state)
                     PropertiesTab.MATERIAL -> MaterialTab(state)
                     PropertiesTab.BRUSH -> BrushTab(state)
+                    PropertiesTab.TOOL -> ToolTab(state)
                 }
                 Spacer(modifier = Modifier.height(12.dp))
             }
@@ -96,6 +99,9 @@ fun PropertiesPanel(state: EditorState, modifier: Modifier = Modifier) {
             }
             PropertyTabButton(Glyph.SETTINGS, state.propertiesTab == PropertiesTab.BRUSH) {
                 state.propertiesTab = PropertiesTab.BRUSH
+            }
+            PropertyTabButton(Glyph.TRIM, state.propertiesTab == PropertiesTab.TOOL) {
+                state.propertiesTab = PropertiesTab.TOOL
             }
         }
     }
@@ -223,14 +229,24 @@ private fun LayerTab(state: EditorState) {
     Spacer(modifier = Modifier.height(8.dp))
     SectionHeader("Animation")
     Text(
-        text = "${layer.opacityKeys.size} opacity key(s) · frame $frame",
+        text = "${layer.drawings.size} drawing key(s) · frame $frame",
         fontSize = 10.sp,
         color = Blender.textDim,
         modifier = Modifier.padding(vertical = 2.dp),
     )
     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        SmallAction("Insert Key") { state.insertKeyframe() }
-        SmallAction("Delete Key") { state.deleteKeyframe() }
+        SmallAction("Key Drawing") { state.insertDrawingKey() }
+        SmallAction("Delete Key") { state.deleteDrawingKey() }
+    }
+    Spacer(modifier = Modifier.height(4.dp))
+    Text(
+        text = "${layer.opacityKeys.size} opacity key(s)",
+        fontSize = 10.sp,
+        color = Blender.textDim,
+    )
+    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        SmallAction("Opacity Key") { state.insertKeyframe() }
+        SmallAction("Del Opacity") { state.deleteKeyframe() }
     }
 }
 
@@ -421,6 +437,142 @@ private fun BrushTab(state: EditorState) {
     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         SmallAction("Select All") { state.selectAll() }
         SmallAction("Delete") { state.deleteSelected() }
+    }
+}
+
+@Composable
+private fun ToolTab(state: EditorState) {
+    val tool = state.activeTool
+    SectionHeader(tool.label)
+
+    when (tool) {
+        Tool.TRIM -> {
+            CheckRow("Flat Caps", state.trimFlatCaps) {
+                state.trimFlatCaps = !state.trimFlatCaps
+            }
+            PropertyRow("Threshold") {
+                NumberField(
+                    value = state.trimThreshold,
+                    onChange = { state.trimThreshold = it },
+                    modifier = Modifier.width(118.dp),
+                    min = 0f,
+                    max = 40f,
+                    step = 1f,
+                    decimals = 1,
+                    suffix = " px",
+                )
+            }
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = "The dotted loop deletes points inside it. A cut snaps to a crossing stroke within the threshold, otherwise to the lasso edge. Flat Caps ends the cut with square ends.",
+                fontSize = 10.sp,
+                color = Blender.textFaint,
+            )
+        }
+
+        Tool.CARVER -> {
+            CheckRow("Active Layer", state.carverActiveLayerOnly) {
+                state.carverActiveLayerOnly = !state.carverActiveLayerOnly
+            }
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = "The loop removes stroke and fill parts inside it. A loop drawn fully inside a fill cuts a real hole; a material with both stroke and fill also outlines that hole.",
+                fontSize = 10.sp,
+                color = Blender.textFaint,
+            )
+        }
+
+        Tool.INTERPOLATE -> {
+            PropertyRow("Layer") {
+                ChoiceField(
+                    value = if (state.interpolateAllLayers) "All Layers" else "Active Layer",
+                    options = listOf("Active Layer", "All Layers"),
+                    onPick = { state.interpolateAllLayers = it == 1 },
+                )
+            }
+            PropertyRow("Flip") {
+                ChoiceField(
+                    value = when (state.interpolateFlipMode) {
+                        FlipMode.AUTO -> "Automatic"
+                        FlipMode.FLIP -> "Flip"
+                        FlipMode.NONE -> "No Flip"
+                    },
+                    options = listOf("Automatic", "Flip", "No Flip"),
+                    onPick = { state.interpolateFlipMode = FlipMode.values()[it] },
+                )
+            }
+            CheckRow("Only Selected", state.interpolateOnlySelected) {
+                state.interpolateOnlySelected = !state.interpolateOnlySelected
+            }
+            CheckRow("Exclude Breakdowns", state.interpolateExcludeBreakdowns) {
+                state.interpolateExcludeBreakdowns = !state.interpolateExcludeBreakdowns
+            }
+            CheckRow("Smooth", state.interpolateSmooth) {
+                state.interpolateSmooth = !state.interpolateSmooth
+            }
+            PropertyRow("Iterations") {
+                NumberField(
+                    value = state.interpolateIterations.toFloat(),
+                    onChange = { state.interpolateIterations = it.toInt().coerceIn(1, 16) },
+                    modifier = Modifier.width(118.dp),
+                    min = 1f,
+                    max = 16f,
+                    step = 1f,
+                    decimals = 0,
+                )
+            }
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = "Put the playhead between two drawing keys, then drag left to right in the viewport. Releasing creates a breakdown at the playhead.",
+                fontSize = 10.sp,
+                color = Blender.textFaint,
+            )
+        }
+
+        else -> {
+            Text(
+                text = "${tool.label} has no extra tool settings. Brush options live in the Brush tab.",
+                fontSize = 10.sp,
+                color = Blender.textFaint,
+            )
+        }
+    }
+}
+
+@Composable
+private fun ChoiceField(
+    value: String,
+    options: List<String>,
+    onPick: (Int) -> Unit,
+) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        Row(
+            modifier = Modifier
+                .width(118.dp)
+                .height(24.dp)
+                .background(Blender.field, RoundedCornerShape(3.dp))
+                .clickable { open = true }
+                .padding(horizontal = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = value,
+                fontSize = 11.sp,
+                color = Blender.text,
+                modifier = Modifier.weight(1f),
+                maxLines = 1,
+            )
+            CosmosIcon(Glyph.CHEVRON_DOWN, modifier = Modifier.size(10.dp), tint = Blender.textDim)
+        }
+        CosmosDropdown(open, { open = false }, width = 160) {
+            options.forEachIndexed { index, label ->
+                MenuRow(label = label, checked = label == value, onClick = {
+                    open = false
+                    onPick(index)
+                })
+            }
+        }
     }
 }
 

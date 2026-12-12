@@ -57,7 +57,6 @@ class CanvasView(
     private var lastScreenY = 0f
     private var downWorld = Vec2.ZERO
     private var marqueeScreen = ArrayList<Vec2>()
-    private var filledThisTouch = false
 
     private var gesturing = false
     private var lastCentroidX = 0f
@@ -83,7 +82,6 @@ class CanvasView(
                 lastScreenX = event.x
                 lastScreenY = event.y
                 downWorld = camera.screenToWorld(event.x, event.y)
-                filledThisTouch = false
                 beginTool(event)
             }
 
@@ -93,6 +91,7 @@ class CanvasView(
 
             MotionEvent.ACTION_POINTER_DOWN -> {
                 cancelActiveStroke()
+                state.cancelInterpolation()
                 startGesture(event)
             }
 
@@ -111,7 +110,10 @@ class CanvasView(
 
             MotionEvent.ACTION_CANCEL -> {
                 cancelActiveStroke()
+                state.cancelInterpolation()
                 state.marquee = null
+                marqueeScreen = ArrayList()
+                state.endTweakDrag()
                 gesturing = false
             }
         }
@@ -127,14 +129,22 @@ class CanvasView(
         when (state.activeTool) {
             Tool.BRUSH, Tool.SHAPE_CURVE -> beginFreehand(event)
             Tool.ERASE -> state.eraseAt(world, eraseRadius())
-            Tool.FILL -> filledThisTouch = state.fillAt(world)
+            Tool.FILL -> state.fillAt(world)
             Tool.EYEDROPPER -> state.pickMaterialAt(world, 14f / camera.zoom)
             Tool.CURSOR -> state.cursorWorld = world
-            Tool.SELECT_TWEAK -> state.selectTweakAt(world, 14f / camera.zoom)
+            Tool.SELECT_TWEAK -> {
+                state.selectTweakAt(world, 14f / camera.zoom)
+                state.beginTweakDrag(world)
+            }
             Tool.SELECT_BOX, Tool.SELECT_CIRCLE, Tool.SELECT_LASSO -> {
                 marqueeScreen = arrayListOf(Vec2(event.x, event.y))
                 updateMarquee(Vec2(event.x, event.y))
             }
+            Tool.TRIM, Tool.CARVER -> {
+                marqueeScreen = arrayListOf(Vec2(event.x, event.y))
+                updateMarquee(Vec2(event.x, event.y))
+            }
+            Tool.INTERPOLATE -> state.beginInterpolation()
             Tool.SHAPE_POLYLINE -> beginPolyline(world)
             Tool.SHAPE_BOX, Tool.SHAPE_CIRCLE, Tool.SHAPE_LINE, Tool.SHAPE_ARC -> {
                 captureAppearance()
@@ -155,12 +165,17 @@ class CanvasView(
             Tool.BRUSH, Tool.SHAPE_CURVE -> appendFreehand(event)
             Tool.ERASE -> state.eraseAt(world, eraseRadius())
             Tool.CURSOR -> state.cursorWorld = world
+            Tool.SELECT_TWEAK -> state.dragTweak(world)
             Tool.SHAPE_BOX, Tool.SHAPE_CIRCLE, Tool.SHAPE_LINE, Tool.SHAPE_ARC ->
                 activeStroke = previewShape(downWorld, world)
             Tool.SELECT_BOX, Tool.SELECT_CIRCLE -> updateMarquee(Vec2(event.x, event.y))
-            Tool.SELECT_LASSO -> {
+            Tool.SELECT_LASSO, Tool.TRIM, Tool.CARVER -> {
                 marqueeScreen.add(Vec2(event.x, event.y))
                 updateMarquee(Vec2(event.x, event.y))
+            }
+            Tool.INTERPOLATE -> {
+                val span = (surfaceWidth * 0.75f).coerceAtLeast(1f)
+                state.setInterpolationFactor((event.x - downScreenX) / span)
             }
             else -> Unit
         }
@@ -175,6 +190,10 @@ class CanvasView(
             Tool.SHAPE_BOX, Tool.SHAPE_CIRCLE, Tool.SHAPE_LINE, Tool.SHAPE_ARC ->
                 commitActiveStroke()
             Tool.SELECT_BOX, Tool.SELECT_CIRCLE, Tool.SELECT_LASSO -> commitMarquee()
+            Tool.TRIM -> commitCutLasso(trim = true)
+            Tool.CARVER -> commitCutLasso(trim = false)
+            Tool.INTERPOLATE -> state.commitInterpolation()
+            Tool.SELECT_TWEAK -> state.endTweakDrag()
             else -> Unit
         }
     }
@@ -397,12 +416,20 @@ class CanvasView(
             else -> Unit
         }
         if (tool == Tool.SELECT_CIRCLE) {
-            val radius = state.marquee?.firstOrNull()?.let {
-                val dx = it.x - downScreenX
-                val dy = it.y - downScreenY
-                sqrt(dx * dx + dy * dy) / camera.zoom
-            } ?: 0f
+            val dx = lastScreenX - downScreenX
+            val dy = lastScreenY - downScreenY
+            val radius = sqrt(dx * dx + dy * dy) / camera.zoom
             if (radius > 1f) state.selectInCircle(downWorld, radius)
+        }
+        state.marquee = null
+        marqueeScreen = ArrayList()
+    }
+
+    /** Trim and Carver both finish by applying their closed lasso. */
+    private fun commitCutLasso(trim: Boolean) {
+        val worldPolygon = marqueeScreen.map { camera.screenToWorld(it.x, it.y) }
+        if (worldPolygon.size >= 3) {
+            if (trim) state.trimAt(worldPolygon) else state.carveAt(worldPolygon)
         }
         state.marquee = null
         marqueeScreen = ArrayList()
@@ -475,7 +502,7 @@ class CanvasView(
 
     fun frameAll() {
         val points = state.document.layers.flatMap { layer ->
-            layer.strokes.flatMap { stroke -> stroke.points }
+            state.strokesOf(layer).flatMap { stroke -> stroke.points }
         }
         if (points.isEmpty()) {
             resetView()
@@ -537,7 +564,7 @@ class CanvasView(
             )
             val cursor = if (state.activeTool == Tool.CURSOR) state.cursorWorld else null
             renderer.draw(
-                document = state.document,
+                document = state.displayDocument,
                 activeStroke = activeStroke,
                 viewProj = viewProj.toFloatArray(),
                 frame = state.currentFrame,

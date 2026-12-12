@@ -1,55 +1,157 @@
 package com.abhiproooo.cosmos.core
 
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
 
 /**
- * Triangulates the interior of a closed stroke.
+ * Triangulates the interior of a closed stroke, with optional holes.
  *
- * A triangle fan around the polygon centroid. That is exact for convex loops and
- * a reasonable first fill for simple concave character parts; robust ear
- * clipping replaces it later without changing the mesh layout.
+ * Uses ear clipping (not a centroid fan), so concave carved shapes fill
+ * correctly. A hole is spliced into the outer ring through a short keyhole
+ * bridge, which is the standard way to ear-clip a polygon with holes without a
+ * second tessellation pass. Every input ring is assumed to be a simple loop.
  */
 object FillTessellator {
 
-    fun tessellate(points: List<StrokePoint>, colorArgb: Int, opacity: Float = 1f): RibbonTessellator.MeshData {
-        val ring = sanitise(points)
-        if (ring.size < 3) return RibbonTessellator.MeshData(FloatArray(0), IntArray(0))
+    fun tessellate(
+        points: List<StrokePoint>,
+        colorArgb: Int,
+        opacity: Float = 1f,
+        holes: List<List<StrokePoint>> = emptyList(),
+    ): RibbonTessellator.MeshData {
+        var outer = sanitise(points)
+        if (outer.size < 3) return RibbonTessellator.MeshData(FloatArray(0), IntArray(0))
+
+        val holeRings = holes.map { sanitise(it) }.filter { it.size >= 3 }
+        if (holeRings.isNotEmpty()) outer = mergeHoles(outer, holeRings)
+
+        // Ear clipping expects a counter-clockwise ring (positive signed area in
+        // this coordinate convention).
+        if (Polygons.signedArea(outer.map { it.xy() }) < 0f) outer = outer.reversed()
+
+        val triangles = earClip(outer.map { it.xy() })
+        if (triangles.isEmpty()) return RibbonTessellator.MeshData(FloatArray(0), IntArray(0))
 
         val r = ((colorArgb shr 16) and 0xFF) / 255f
         val g = ((colorArgb shr 8) and 0xFF) / 255f
         val b = (colorArgb and 0xFF) / 255f
         val a = ((colorArgb ushr 24) and 0xFF) / 255f * opacity.coerceIn(0f, 1f)
 
-        var cx = 0f
-        var cy = 0f
-        var cz = 0f
-        for (p in ring) {
-            cx += p.position.x
-            cy += p.position.y
-            cz += p.position.z
+        val vertices = FloatArray(outer.size * RibbonTessellator.FLOATS_PER_VERTEX)
+        for (i in outer.indices) {
+            val p = outer[i].position
+            writeVertex(vertices, i, p.x, p.y, p.z, r, g, b, a)
         }
-        val n = ring.size
-        cx /= n
-        cy /= n
-        cz /= n
+        return RibbonTessellator.MeshData(vertices, triangles)
+    }
 
-        val vertices = FloatArray((n + 1) * RibbonTessellator.FLOATS_PER_VERTEX)
-        writeVertex(vertices, 0, cx, cy, cz, r, g, b, a)
-        for (i in 0 until n) {
-            val p = ring[i].position
-            writeVertex(vertices, i + 1, p.x, p.y, p.z, r, g, b, a)
+    /**
+     * Splices each hole into the outer ring at the closest pair of vertices.
+     * Both bridge edges are coincident, which is the usual keyhole. For the
+     * lasso-sized holes the Carver creates this keeps the bridge inside the
+     * filled region.
+     */
+    private fun mergeHoles(outerIn: List<StrokePoint>, holes: List<List<StrokePoint>>): List<StrokePoint> {
+        var outer = ArrayList(outerIn)
+        if (Polygons.signedArea(outer.map { it.xy() }) < 0f) outer = ArrayList(outer.reversed())
+
+        for (holeIn in holes.sortedByDescending { hole -> hole.maxOf { it.position.x } }) {
+            var hole = ArrayList(holeIn)
+            // Holes run the other way so the bridge does not create a zero-area
+            // overlap.
+            if (Polygons.signedArea(hole.map { it.xy() }) > 0f) hole = ArrayList(hole.reversed())
+
+            var bestOuter = 0
+            var bestHole = 0
+            var best = Float.MAX_VALUE
+            for (i in outer.indices) {
+                for (j in hole.indices) {
+                    val dx = outer[i].position.x - hole[j].position.x
+                    val dy = outer[i].position.y - hole[j].position.y
+                    val d = dx * dx + dy * dy
+                    if (d < best) {
+                        best = d
+                        bestOuter = i
+                        bestHole = j
+                    }
+                }
+            }
+
+            val merged = ArrayList<StrokePoint>(outer.size + hole.size + 2)
+            for (i in 0..bestOuter) merged.add(outer[i])
+            for (k in 0..hole.size) merged.add(hole[(bestHole + k) % hole.size])
+            merged.add(outer[bestOuter])
+            for (i in bestOuter + 1 until outer.size) merged.add(outer[i])
+            outer = merged
+        }
+        return outer
+    }
+
+    private fun earClip(points: List<Vec2>): IntArray {
+        val n = points.size
+        if (n < 3) return IntArray(0)
+        val remaining = (0 until n).toMutableList()
+        val out = ArrayList<Int>(n * 3)
+        var guard = n * n + 8
+
+        while (remaining.size > 3 && guard-- > 0) {
+            var clipped = false
+            for (i in remaining.indices) {
+                val ia = remaining[(i + remaining.size - 1) % remaining.size]
+                val ib = remaining[i]
+                val ic = remaining[(i + 1) % remaining.size]
+                val a = points[ia]
+                val b = points[ib]
+                val c = points[ic]
+
+                val cross = (b.x - a.x) * (c.y - b.y) - (b.y - a.y) * (c.x - b.x)
+                if (cross <= 1e-5f) continue
+
+                var blocked = false
+                for (j in remaining) {
+                    if (j == ia || j == ib || j == ic) continue
+                    if (strictlyInside(points[j], a, b, c)) {
+                        blocked = true
+                        break
+                    }
+                }
+                if (blocked) continue
+
+                out.add(ia)
+                out.add(ib)
+                out.add(ic)
+                remaining.removeAt(i)
+                clipped = true
+                break
+            }
+            if (!clipped) break
         }
 
-        val indices = IntArray(n * 3)
-        var k = 0
-        for (i in 0 until n) {
-            indices[k++] = 0
-            indices[k++] = i + 1
-            indices[k++] = ((i + 1) % n) + 1
+        if (remaining.size == 3) {
+            out.add(remaining[0])
+            out.add(remaining[1])
+            out.add(remaining[2])
+        } else if (remaining.size > 3) {
+            // Degenerate/self-touching input: fan the leftover so the caller
+            // still gets a visible fill instead of nothing.
+            for (i in 1 until remaining.size - 1) {
+                out.add(remaining[0])
+                out.add(remaining[i])
+                out.add(remaining[i + 1])
+            }
         }
-        return RibbonTessellator.MeshData(vertices, indices)
+        return out.toIntArray()
+    }
+
+    private fun strictlyInside(p: Vec2, a: Vec2, b: Vec2, c: Vec2): Boolean {
+        val area = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)
+        if (abs(area) < 1e-9f) return false
+        val w0 = ((b.x - p.x) * (c.y - p.y) - (b.y - p.y) * (c.x - p.x)) / area
+        val w1 = ((c.x - p.x) * (a.y - p.y) - (c.y - p.y) * (a.x - p.x)) / area
+        val w2 = 1f - w0 - w1
+        return w0 > 1e-4f && w1 > 1e-4f && w2 > 1e-4f
     }
 
     /** Drops the duplicated closing point and consecutive duplicates. */

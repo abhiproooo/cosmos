@@ -43,7 +43,9 @@ gradle :app:assembleDebug
 - [x] Materials with independent stroke/fill, line types, visibility and lock
 - [x] Closed-loop fills and Fill tool
 - [x] Blender-style chrome, tool rail, properties panel and dope sheet
-- [x] 15 canvas tools: Cursor, Select (4), Brush, Erase, Fill, Shape (6), Eyedropper
+- [x] 18 canvas tools: Cursor, Select (4), Brush, Erase, Fill, Trim, Carver, Shape (6), Eyedropper, Interpolate
+- [x] Layer drawing keys and dope-sheet keys (filled diamonds, breakdowns as outlines)
+- [x] Tool properties tab: Trim (flat caps, threshold), Carver (active layer), Interpolate (layer/all, flip, smooth, iterations, only-selected, exclude-breakdowns)
 - [x] Layer opacity keyframes and timeline playback
 - [ ] Bones and weight painting
 - [ ] Driven head-turn rig

@@ -4,8 +4,25 @@ package com.abhiproooo.cosmos.core
 data class OpacityKey(val frame: Int, val value: Float)
 
 /**
+ * One drawing (a Grease Pencil keyframe) on a layer.
+ *
+ * [breakdown] marks a key created by the Interpolate tool. Breakdowns can be
+ * excluded when picking the two extremes for the next interpolation, matching
+ * the tool's "Exclude Breakdowns" option.
+ */
+data class DrawingKey(
+    val frame: Int,
+    val strokes: List<Stroke>,
+    val breakdown: Boolean = false,
+)
+
+/**
  * A layer owns strokes. Index 0 is the bottom-most layer.
  * Layers are the unit of ordering, masking and (later) bone parenting.
+ *
+ * A layer with no [drawings] behaves as one static drawing stored in [strokes].
+ * As soon as the first drawing key is inserted, [drawings] becomes the
+ * authoritative timeline and [strokes] is kept only as the pre-key state.
  */
 data class Layer(
     val id: Long,
@@ -17,6 +34,7 @@ data class Layer(
     val fillOpacity: Float = 1f,
     val locked: Boolean = false,
     val opacityKeys: List<OpacityKey> = emptyList(),
+    val drawings: List<DrawingKey> = emptyList(),
 ) {
     /** Base opacity, or the linear interpolation of the keyed opacity at [frame]. */
     fun opacityAt(frame: Int): Float {
@@ -35,6 +53,31 @@ data class Layer(
         }
         return opacity
     }
+
+    fun drawingKeyAt(frame: Int): DrawingKey? = drawings.firstOrNull { it.frame == frame }
+
+    /**
+     * The key that is displayed at [frame]. Grease Pencil holds the last key
+     * forward and the first key backward, so a missing key is never empty.
+     */
+    fun shownKey(frame: Int): DrawingKey? {
+        if (drawings.isEmpty()) return null
+        val sorted = drawings.sortedBy { it.frame }
+        return sorted.lastOrNull { it.frame <= frame } ?: sorted.first()
+    }
+
+    fun drawingAt(frame: Int): List<Stroke> =
+        if (drawings.isEmpty()) strokes else shownKey(frame)?.strokes ?: emptyList()
+
+    fun keyFrames(): List<Int> = drawings.map { it.frame }.sorted()
+
+    /** Previous and next key around [frame], optionally ignoring breakdowns. */
+    fun neighbors(frame: Int, excludeBreakdowns: Boolean = false): Pair<DrawingKey?, DrawingKey?> {
+        val usable = drawings
+            .filter { !excludeBreakdowns || !it.breakdown }
+            .sortedBy { it.frame }
+        return usable.lastOrNull { it.frame < frame } to usable.firstOrNull { it.frame > frame }
+    }
 }
 
 /** Immutable document: undo is a pointer swap, not a replay. */
@@ -49,19 +92,132 @@ data class Document(
 
     fun material(id: Long): Material? = materials.firstOrNull { it.id == id }
 
-    fun addStroke(stroke: Stroke, layerId: Long = activeLayer?.id ?: -1L): Document =
-        updateLayer(layerId) { it.copy(strokes = it.strokes + stroke) }
+    fun addStroke(
+        stroke: Stroke,
+        layerId: Long = activeLayer?.id ?: -1L,
+        frame: Int = 1,
+    ): Document = editDrawing(layerId, frame) { it + stroke }
 
     fun updateLayer(layerId: Long, block: (Layer) -> Layer): Document =
         copy(layers = layers.map { if (it.id == layerId) block(it) else it })
 
-    fun clearLayer(layerId: Long = activeLayer?.id ?: -1L): Document =
-        updateLayer(layerId) { it.copy(strokes = emptyList()) }
-
-    fun removeStrokes(ids: Set<Long>, layerId: Long = activeLayer?.id ?: -1L): Document =
+    /**
+     * Edits the drawing displayed at [frame]. A layer without keys edits its
+     * static drawing. A layer with keys gets a new key at [frame] the first
+     * time it is edited on an unkeyed frame (the manual's auto-key behaviour).
+     */
+    fun editDrawing(layerId: Long, frame: Int, block: (List<Stroke>) -> List<Stroke>): Document =
         updateLayer(layerId) { layer ->
-            layer.copy(strokes = layer.strokes.filterNot { it.id in ids })
+            if (layer.drawings.isEmpty()) {
+                layer.copy(strokes = block(layer.strokes))
+            } else {
+                val strokes = block(layer.drawingAt(frame))
+                val existing = layer.drawingKeyAt(frame)
+                val drawings = if (existing != null) {
+                    layer.drawings.map {
+                        if (it.frame == frame) it.copy(strokes = strokes) else it
+                    }
+                } else {
+                    (layer.drawings + DrawingKey(frame, strokes)).sortedBy { it.frame }
+                }
+                layer.copy(drawings = drawings)
+            }
         }
+
+    /** Inserts a drawing key at [frame], copying the currently displayed drawing. */
+    fun insertDrawingKey(layerId: Long, frame: Int, breakdown: Boolean = false): Document =
+        updateLayer(layerId) { layer ->
+            if (layer.drawingKeyAt(frame) != null) {
+                layer
+            } else {
+                layer.copy(
+                    drawings = (layer.drawings +
+                        DrawingKey(frame, layer.drawingAt(frame), breakdown))
+                        .sortedBy { it.frame },
+                )
+            }
+        }
+
+    /**
+     * Replaces (or creates) the key at [frame] with exactly [strokes].
+     * Used by Interpolate and by the Trim/Carver tools.
+     */
+    fun putDrawingKey(
+        layerId: Long,
+        frame: Int,
+        strokes: List<Stroke>,
+        breakdown: Boolean = false,
+    ): Document =
+        updateLayer(layerId) { layer ->
+            layer.copy(
+                drawings = (layer.drawings.filterNot { it.frame == frame } +
+                    DrawingKey(frame, strokes, breakdown)).sortedBy { it.frame },
+            )
+        }
+
+    /**
+     * Deletes the key at [frame]. Deleting the final key folds its drawing back
+     * into the static drawing so the artwork is not lost.
+     */
+    fun deleteDrawingKey(layerId: Long, frame: Int): Document =
+        updateLayer(layerId) { layer ->
+            val key = layer.drawingKeyAt(frame) ?: return@updateLayer layer
+            val remaining = layer.drawings.filterNot { it.frame == frame }
+            if (remaining.isEmpty()) {
+                layer.copy(drawings = emptyList(), strokes = key.strokes)
+            } else {
+                layer.copy(drawings = remaining)
+            }
+        }
+
+    fun clearLayer(layerId: Long = activeLayer?.id ?: -1L, frame: Int? = null): Document =
+        if (frame == null) {
+            updateLayer(layerId) { it.copy(strokes = emptyList()) }
+        } else {
+            editDrawing(layerId, frame) { emptyList() }
+        }
+
+    fun removeStrokes(
+        ids: Set<Long>,
+        layerId: Long = activeLayer?.id ?: -1L,
+        frame: Int = 1,
+    ): Document = editDrawing(layerId, frame) { strokes -> strokes.filterNot { it.id in ids } }
+
+    /**
+     * Translates every selected stroke on the drawing shown at [frame], plus
+     * fills whose boundary is one of the moved strokes. Locked materials are
+     * left alone. Used by the Tweak drag so one gesture is one undo step.
+     */
+    fun translateStrokesAt(ids: Set<Long>, dx: Float, dy: Float, frame: Int): Document {
+        if (ids.isEmpty()) return this
+
+        fun move(list: List<Stroke>): List<Stroke> {
+            val selectedPoints = list
+                .filter { it.id in ids && material(it.materialId)?.locked != true }
+                .map { it.points }
+                .toSet()
+            return list.map { stroke ->
+                val followsBoundary = stroke.fillOnly && stroke.points in selectedPoints
+                val movable = (stroke.id in ids || followsBoundary) &&
+                    material(stroke.materialId)?.locked != true
+                if (movable) stroke.translated(dx, dy) else stroke
+            }
+        }
+
+        return copy(
+            layers = layers.map { layer ->
+                if (layer.drawings.isEmpty()) {
+                    layer.copy(strokes = move(layer.strokes))
+                } else {
+                    layer.copy(
+                        drawings = layer.drawings.map { key ->
+                            if (key.frame == frame) key.copy(strokes = move(key.strokes)) else key
+                        },
+                    )
+                }
+            },
+        )
+    }
 
     fun addLayer(name: String, id: Long): Document =
         copy(layers = layers + Layer(id = id, name = name))
@@ -105,5 +261,13 @@ data class Document(
             layer.copy(opacityKeys = layer.opacityKeys.filterNot { it.frame == frame })
         }
 
-    fun strokeCount(): Int = layers.sumOf { it.strokes.size }
+    /** Unique stroke count across static and keyed drawings (cache sizing). */
+    fun strokeCount(): Int {
+        var count = 0
+        for (layer in layers) {
+            count += layer.strokes.size
+            for (key in layer.drawings) count += key.strokes.size
+        }
+        return count
+    }
 }

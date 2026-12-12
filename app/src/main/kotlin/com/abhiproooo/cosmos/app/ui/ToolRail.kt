@@ -32,6 +32,9 @@ import com.abhiproooo.cosmos.app.Tool
  * Blender's left tool rail. Seven buttons expose fifteen tools: the two group
  * buttons switch face (Select and Shape) and open a list on their caret.
  * Every tool behind them is implemented in the canvas.
+ *
+ * v0.3 adds the three draw tools that were previously hidden: Trim, Carver and
+ * Interpolate, for eighteen working tools in total.
  */
 @Composable
 fun ToolRail(state: EditorState, modifier: Modifier = Modifier) {
@@ -91,6 +94,16 @@ fun ToolRail(state: EditorState, modifier: Modifier = Modifier) {
             active = state.activeTool == Tool.FILL,
             onClick = { state.selectTool(Tool.FILL) },
         )
+        RailButton(
+            glyph = Glyph.TRIM,
+            active = state.activeTool == Tool.TRIM,
+            onClick = { state.selectTool(Tool.TRIM) },
+        )
+        RailButton(
+            glyph = Glyph.CARVER,
+            active = state.activeTool == Tool.CARVER,
+            onClick = { state.selectTool(Tool.CARVER) },
+        )
 
         RailGap()
 
@@ -119,10 +132,15 @@ fun ToolRail(state: EditorState, modifier: Modifier = Modifier) {
             active = state.activeTool == Tool.EYEDROPPER,
             onClick = { state.selectTool(Tool.EYEDROPPER) },
         )
+        RailButton(
+            glyph = Glyph.INTERPOLATE,
+            active = state.activeTool == Tool.INTERPOLATE,
+            onClick = { state.selectTool(Tool.INTERPOLATE) },
+        )
 
         Spacer(modifier = Modifier.weight(1f))
         Text(
-            text = "15",
+            text = "${Tool.total}",
             fontSize = 8.sp,
             color = Blender.textFaint,
             modifier = Modifier.padding(bottom = 6.dp),
@@ -244,4 +262,7 @@ fun glyphFor(tool: Tool): Glyph = when (tool) {
     Tool.SHAPE_ARC -> Glyph.SHAPE_ARC
     Tool.SHAPE_CURVE -> Glyph.SHAPE_CURVE
     Tool.EYEDROPPER -> Glyph.EYEDROPPER
+    Tool.TRIM -> Glyph.TRIM
+    Tool.CARVER -> Glyph.CARVER
+    Tool.INTERPOLATE -> Glyph.INTERPOLATE
 }

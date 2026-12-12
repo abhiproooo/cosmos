@@ -1,5 +1,9 @@
 package com.abhiproooo.cosmos.core
 
+import kotlin.math.PI
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.sin
 import kotlin.math.sqrt
 
 /**
@@ -8,6 +12,9 @@ import kotlin.math.sqrt
  * This is the only place stroke geometry is built. Once uploaded to the GPU the
  * mesh is cached and only ever *deformed* (bones, layer transforms), never
  * re-tessellated. Re-tessellation happens only when points/width/colour change.
+ *
+ * Round caps follow the Draw brush's default Caps Type. Trim can create flat
+ * ends by setting [StrokeSettings.capRound] to false.
  *
  * Vertex layout (17 floats, interleaved):
  *  0..2   position xyz
@@ -20,6 +27,9 @@ import kotlin.math.sqrt
 object RibbonTessellator {
 
     const val FLOATS_PER_VERTEX = 17
+
+    /** Segments used by a round end cap. */
+    private const val CAP_SEGMENTS = 8
 
     data class MeshData(val vertices: FloatArray, val indices: IntArray) {
         val indexCount: Int get() = indices.size
@@ -55,7 +65,9 @@ object RibbonTessellator {
         }
 
         val n = pts.size
-        val v = FloatArray(n * 2 * FLOATS_PER_VERTEX)
+        val capped = stroke.settings.capRound && !stroke.closed
+        val capVertices = if (capped) 2 * (CAP_SEGMENTS + 2) else 0
+        val v = FloatArray((n * 2 + capVertices) * FLOATS_PER_VERTEX)
 
         for (i in 0 until n) {
             val prev = pts[(i - 1).coerceAtLeast(0)].position
@@ -75,7 +87,9 @@ object RibbonTessellator {
             writeVertex(v, i * 2 + 1, p.x - nx * hw, p.y - ny * hw, p.z, r, g, b, a, u, -1f)
         }
 
-        val indices = IntArray((n - 1) * 6)
+        val stripIndices = (n - 1) * 6
+        val capIndices = if (capped) 2 * CAP_SEGMENTS * 3 else 0
+        val indices = IntArray(stripIndices + capIndices)
         var k = 0
         for (i in 0 until n - 1) {
             val l0 = i * 2
@@ -90,7 +104,88 @@ object RibbonTessellator {
             indices[k++] = l1
         }
 
+        if (capped) {
+            val first = pts.first().position
+            val second = pts[1].position
+            val last = pts.last().position
+            val beforeLast = pts[n - 2].position
+            val startAngle = atan2(second.y - first.y, second.x - first.x)
+            val endAngle = atan2(last.y - beforeLast.y, last.x - beforeLast.x)
+
+            k = appendCap(
+                out = v,
+                indices = indices,
+                indexBase = k,
+                vertexBase = n * 2,
+                x = first.x,
+                y = first.y,
+                z = first.z,
+                hw = halfWidthAt(pts.first().pressure),
+                startAngle = startAngle + PI.toFloat() * 0.5f,
+                endAngle = startAngle + PI.toFloat() * 1.5f,
+                r = r, g = g, b = b, a = a,
+            )
+            appendCap(
+                out = v,
+                indices = indices,
+                indexBase = k,
+                vertexBase = n * 2 + CAP_SEGMENTS + 2,
+                x = last.x,
+                y = last.y,
+                z = last.z,
+                hw = halfWidthAt(pts.last().pressure),
+                startAngle = endAngle - PI.toFloat() * 0.5f,
+                endAngle = endAngle + PI.toFloat() * 0.5f,
+                r = r, g = g, b = b, a = a,
+            )
+        }
+
         return MeshData(v, indices)
+    }
+
+    /** Appends a semicircle fan around [x],[y] and returns the new index cursor. */
+    private fun appendCap(
+        out: FloatArray,
+        indices: IntArray,
+        indexBase: Int,
+        vertexBase: Int,
+        x: Float,
+        y: Float,
+        z: Float,
+        hw: Float,
+        startAngle: Float,
+        endAngle: Float,
+        r: Float,
+        g: Float,
+        b: Float,
+        a: Float,
+    ): Int {
+        var vi = vertexBase
+        val centre = vi
+        writeVertex(out, vi++, x, y, z, r, g, b, a, 0f, 0f)
+
+        val rimStart = vi
+        for (k in 0..CAP_SEGMENTS) {
+            val angle = startAngle + (endAngle - startAngle) * k / CAP_SEGMENTS
+            writeVertex(
+                out,
+                vi++,
+                x + cos(angle) * hw,
+                y + sin(angle) * hw,
+                z,
+                r, g, b, a,
+                0f,
+                0f,
+            )
+        }
+
+        var ii = indexBase
+        for (k in 0 until CAP_SEGMENTS) {
+            indices[ii++] = centre
+            indices[ii++] = rimStart + k
+            indices[ii++] = rimStart + k + 1
+        }
+        return ii
     }
 
     private fun writeVertex(

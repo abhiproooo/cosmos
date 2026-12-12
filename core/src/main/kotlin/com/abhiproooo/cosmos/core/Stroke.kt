@@ -4,7 +4,21 @@ package com.abhiproooo.cosmos.core
 data class StrokePoint(
     val position: Vec3,
     val pressure: Float = 1f,
-)
+) {
+    val x: Float get() = position.x
+    val y: Float get() = position.y
+
+    fun xy(): Vec2 = Vec2(position.x, position.y)
+}
+
+/**
+ * Which halves of the material a stroke draws.
+ *
+ * Mirrors the Draw brush's Stroke Mode (Stroke / Fill / Both), not a material
+ * property: the same material can be drawn as an outline-only or fill-only
+ * stroke depending on the brush mode used.
+ */
+enum class StrokeMode { STROKE, FILL, BOTH }
 
 /**
  * Per-stroke appearance. Width is in world units (px at zoom 1).
@@ -19,17 +33,26 @@ data class StrokeSettings(
     val minPressureScale: Float = 0.2f,
     /** Overall alpha multiplier, used by the brush Strength control. */
     val opacity: Float = 1f,
+    /** Round caps match the Draw brush's default; Trim can create flat ends. */
+    val capRound: Boolean = true,
 )
 
 /**
  * A stroke is the authoring unit. It is converted once into a GPU mesh and from
  * then on only deformed, never rebuilt.
  *
- * [closed] is set when a freehand stroke ends near its start, or when a shape
- * tool creates a closed loop. A closed stroke with a fill-enabled material is
- * drawn filled, which is the materials-first colouring path.
+ * [closed] is set when a freehand stroke ends near its start, when the brush's
+ * Cyclic option is on, or when a shape tool creates a closed loop. A closed
+ * stroke with a fill-enabled material is drawn filled, which is the
+ * materials-first colouring path.
  *
  * [fillOnly] marks a fill object created by the Fill tool: it has no outline.
+ * [outlineOnly] is the opposite: it draws its outline but never auto-fills, used
+ * for the rim of a hole carved into a filled shape.
+ *
+ * [holes] are inner rings (already closed, without a duplicated end point) used
+ * by the fill tessellator, so a Carver hole is a real hole and not a same-colour
+ * island.
  */
 data class Stroke(
     val id: Long,
@@ -38,4 +61,23 @@ data class Stroke(
     val materialId: Long = 1L,
     val closed: Boolean = false,
     val fillOnly: Boolean = false,
-)
+    val outlineOnly: Boolean = false,
+    val mode: StrokeMode = StrokeMode.BOTH,
+    val holes: List<List<StrokePoint>> = emptyList(),
+) {
+    fun ring(): List<Vec2> = points.map { it.xy() }
+
+    fun holeRings(): List<List<Vec2>> = holes.map { hole -> hole.map { it.xy() } }
+
+    /** Moves every authored point, used by the Tweak tool's drag. */
+    fun translated(dx: Float, dy: Float): Stroke = copy(
+        points = points.map { p ->
+            p.copy(position = Vec3(p.position.x + dx, p.position.y + dy, p.position.z))
+        },
+        holes = holes.map { hole ->
+            hole.map { p ->
+                p.copy(position = Vec3(p.position.x + dx, p.position.y + dy, p.position.z))
+            }
+        },
+    )
+}
