@@ -17,8 +17,10 @@ android {
         ndkVersion = "27.0.12077973"
         externalNativeBuild {
             cmake {
-                cppFlags = mutableListOf("-std=c++20", "-O2", "-Wall")
-                arguments = mutableListOf("ANDROID_STL=c++_shared")
+                cppFlags += "-std=c++20"
+                cppFlags += "-O2"
+                cppFlags += "-Wall"
+                arguments += "ANDROID_STL=c++_shared"
             }
         }
     }
