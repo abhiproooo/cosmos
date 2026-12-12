@@ -15,8 +15,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.Text
@@ -125,6 +125,8 @@ private fun PropertyTabButton(glyph: Glyph, active: Boolean, onClick: () -> Unit
     }
 }
 
+// ------------------------------------------------------------------ Layer tab
+
 @Composable
 private fun LayerTab(state: EditorState) {
     val layer = state.activeLayer() ?: return
@@ -140,7 +142,7 @@ private fun LayerTab(state: EditorState) {
         SmallAction("Up") { state.moveActiveLayer(1) }
         SmallAction("Down") { state.moveActiveLayer(-1) }
     }
-    Spacer(modifier = Modifier.height(4.dp))
+    Spacer(modifier = Modifier.height(6.dp))
 
     for (l in state.document.layers.asReversed()) {
         Row(
@@ -190,7 +192,7 @@ private fun LayerTab(state: EditorState) {
         }
     }
 
-    Spacer(modifier = Modifier.height(8.dp))
+    Spacer(modifier = Modifier.height(10.dp))
     SectionHeader("Layer")
     PropertyRow("Opacity") {
         NumberField(
@@ -226,7 +228,7 @@ private fun LayerTab(state: EditorState) {
         )
     }
 
-    Spacer(modifier = Modifier.height(8.dp))
+    Spacer(modifier = Modifier.height(10.dp))
     SectionHeader("Animation")
     Text(
         text = "${layer.drawings.size} drawing key(s) · frame $frame",
@@ -250,6 +252,8 @@ private fun LayerTab(state: EditorState) {
     }
 }
 
+// ------------------------------------------------------------------ Material tab
+
 @Composable
 private fun MaterialTab(state: EditorState) {
     val material = state.activeMaterial() ?: return
@@ -262,7 +266,7 @@ private fun MaterialTab(state: EditorState) {
         SmallAction("Up") { state.moveMaterial(-1) }
         SmallAction("Down") { state.moveMaterial(1) }
     }
-    Spacer(modifier = Modifier.height(4.dp))
+    Spacer(modifier = Modifier.height(6.dp))
 
     for (m in state.document.materials) {
         MaterialRow(
@@ -283,7 +287,7 @@ private fun MaterialTab(state: EditorState) {
         )
     }
 
-    Spacer(modifier = Modifier.height(8.dp))
+    Spacer(modifier = Modifier.height(10.dp))
     SectionHeader("Stroke")
     CheckRow("Enable stroke", material.strokeEnabled) {
         state.updateActiveMaterial { it.copy(strokeEnabled = !it.strokeEnabled) }
@@ -327,7 +331,7 @@ private fun MaterialTab(state: EditorState) {
             }
         }
     }
-    Spacer(modifier = Modifier.height(4.dp))
+    Spacer(modifier = Modifier.height(6.dp))
     ColorField(
         label = "Stroke Color:",
         color = material.strokeColorArgb,
@@ -335,7 +339,7 @@ private fun MaterialTab(state: EditorState) {
         modifier = Modifier.fillMaxWidth(),
     )
 
-    Spacer(modifier = Modifier.height(8.dp))
+    Spacer(modifier = Modifier.height(10.dp))
     SectionHeader("Fill")
     CheckRow("Enable fill", material.fillEnabled) {
         state.updateActiveMaterial { it.copy(fillEnabled = !it.fillEnabled) }
@@ -359,43 +363,48 @@ private fun LineMenuItem(label: String, checked: Boolean, onClick: () -> Unit) {
     MenuRow(label = label, checked = checked, onClick = onClick)
 }
 
+// ------------------------------------------------------------------ Brush tab (Blender-style brush presets)
+
 @Composable
 private fun BrushTab(state: EditorState) {
     SectionHeader("Brush")
     for (brush in state.brushes) {
+        val selected = brush.first == state.activeBrushName
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(28.dp)
-                .background(
-                    if (brush.first == state.activeBrushName) Blender.accent else Color.Transparent,
-                    RoundedCornerShape(3.dp),
-                )
+                .height(30.dp)
+                .background(if (selected) Blender.accent else Color.Transparent, RoundedCornerShape(4.dp))
                 .clickable { state.setBrush(brush.first) }
                 .padding(horizontal = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            CosmosIcon(
-                glyph = Glyph.BRUSH,
-                modifier = Modifier.size(14.dp),
-                tint = if (brush.first == state.activeBrushName) Blender.accentText else Blender.textDim,
-            )
-            Spacer(modifier = Modifier.width(6.dp))
+            Box(
+                modifier = Modifier.size(20.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                CosmosIcon(
+                    glyph = Glyph.BRUSH,
+                    modifier = Modifier.size(14.dp),
+                    tint = if (selected) Blender.accentText else Blender.textDim,
+                )
+            }
             Text(
                 text = brush.first,
                 fontSize = 12.sp,
-                color = if (brush.first == state.activeBrushName) Blender.accentText else Blender.text,
+                color = if (selected) Blender.accentText else Blender.text,
                 modifier = Modifier.weight(1f),
             )
             Text(
                 text = "${brush.second.toInt()} px",
                 fontSize = 10.sp,
-                color = if (brush.first == state.activeBrushName) Blender.accentText else Blender.textFaint,
+                color = if (selected) Blender.accentText else Blender.textFaint,
             )
         }
     }
 
-    Spacer(modifier = Modifier.height(8.dp))
+    Spacer(modifier = Modifier.height(10.dp))
     SectionHeader("Settings")
     PropertyRow("Size") {
         NumberField(
@@ -421,10 +430,10 @@ private fun BrushTab(state: EditorState) {
     }
     CheckRow("Pressure", state.pressureEnabled) { state.pressureEnabled = !state.pressureEnabled }
 
-    Spacer(modifier = Modifier.height(8.dp))
+    Spacer(modifier = Modifier.height(10.dp))
     SectionHeader("Canvas")
     Text(
-        text = "Brush: one finger draws, two fingers pan and zoom. Closed freehand loops fill with a fill-enabled material.",
+        text = "One finger draws · two fingers pan and zoom. Closed freehand loops fill with a fill-enabled material.",
         fontSize = 10.sp,
         color = Blender.textFaint,
     )
@@ -439,6 +448,8 @@ private fun BrushTab(state: EditorState) {
         SmallAction("Delete") { state.deleteSelected() }
     }
 }
+
+// ------------------------------------------------------------------ Tool tab
 
 @Composable
 private fun ToolTab(state: EditorState) {
@@ -462,7 +473,7 @@ private fun ToolTab(state: EditorState) {
                     suffix = " px",
                 )
             }
-            Spacer(modifier = Modifier.height(4.dp))
+            Spacer(modifier = Modifier.height(6.dp))
             Text(
                 text = "The dotted loop deletes points inside it. A cut snaps to a crossing stroke within the threshold, otherwise to the lasso edge. Flat Caps ends the cut with square ends.",
                 fontSize = 10.sp,
@@ -474,7 +485,7 @@ private fun ToolTab(state: EditorState) {
             CheckRow("Active Layer", state.carverActiveLayerOnly) {
                 state.carverActiveLayerOnly = !state.carverActiveLayerOnly
             }
-            Spacer(modifier = Modifier.height(4.dp))
+            Spacer(modifier = Modifier.height(6.dp))
             Text(
                 text = "The loop removes stroke and fill parts inside it. A loop drawn fully inside a fill cuts a real hole; a material with both stroke and fill also outlines that hole.",
                 fontSize = 10.sp,
@@ -521,7 +532,7 @@ private fun ToolTab(state: EditorState) {
                     decimals = 0,
                 )
             }
-            Spacer(modifier = Modifier.height(4.dp))
+            Spacer(modifier = Modifier.height(6.dp))
             Text(
                 text = "Put the playhead between two drawing keys, then drag left to right in the viewport. Releasing creates a breakdown at the playhead.",
                 fontSize = 10.sp,
@@ -576,13 +587,15 @@ private fun ChoiceField(
     }
 }
 
+// ------------------------------------------------------------------ shared
+
 @Composable
 private fun SectionHeader(text: String) {
     Text(
         text = text,
         fontSize = 11.sp,
         color = Blender.textDim,
-        modifier = Modifier.padding(top = 4.dp, bottom = 3.dp),
+        modifier = Modifier.padding(top = 6.dp, bottom = 3.dp),
     )
 }
 
