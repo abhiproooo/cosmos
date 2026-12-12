@@ -171,7 +171,7 @@ fun ViewportHeader(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(35.dp)
+            .height(30.dp)
             .background(Blender.header),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(2.dp),
@@ -289,7 +289,7 @@ fun DatablockHeader(state: EditorState, canvas: () -> CanvasView?) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(38.dp)
+            .height(32.dp)
             .background(Blender.header),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp),

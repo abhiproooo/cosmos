@@ -134,6 +134,85 @@ class EditorState {
     private var tweakBase: Document? = null
     private var tweakOrigin: Vec2? = null
 
+    // ------------------------------------------------------- point editing
+
+    /** The stroke currently being point-edited (vector edit mode). */
+    var editStrokeId by mutableStateOf<Long?>(null)
+        private set
+
+    /** The point index within [editStrokeId] being dragged. */
+    var editPointIndex by mutableStateOf<Int?>(null)
+        private set
+
+    private var pointEditBase: Document? = null
+    private var editOrigin: Vec2? = null
+
+    /** Starts editing point [pointIndex] of stroke [strokeId] at [origin]. */
+    fun beginPointEdit(strokeId: Long, pointIndex: Int, origin: Vec2): Boolean {
+        val layer = activeLayer() ?: return false
+        if (layer.locked) {
+            notice = "Layer is locked"
+            return false
+        }
+        val stroke = strokesOf(layer).firstOrNull { it.id == strokeId } ?: return false
+        if (pointIndex < 0 || pointIndex >= stroke.points.size) return false
+        editStrokeId = strokeId
+        editPointIndex = pointIndex
+        editOrigin = origin
+        pointEditBase = document
+        return true
+    }
+
+    /** Drags the currently edited point to [world] (live preview, one undo step on end). */
+    fun dragEditPoint(world: Vec2) {
+        val strokeId = editStrokeId ?: return
+        val pointIndex = editPointIndex ?: return
+        val origin = editOrigin ?: return
+        val dx = world.x - origin.x
+        val dy = world.y - origin.y
+        if (abs(dx) < 1e-4f && abs(dy) < 1e-4f) return
+
+        val layer = activeLayer() ?: return
+        val strokes = strokesOf(layer)
+        val index = strokes.indexOfFirst { it.id == strokeId }
+        if (index < 0) return
+
+        val stroke = strokes[index]
+        val newPoints = stroke.points.toMutableList()
+        val p = newPoints[pointIndex]
+        newPoints[pointIndex] = p.copy(
+            position = Vec3(p.position.x + dx, p.position.y + dy, p.position.z),
+        )
+
+        document = pointEditBase!!.updateLayer(layer.id) { l ->
+            val updated = l.strokes.toMutableList()
+            updated[index] = stroke.copy(points = newPoints)
+            l.copy(strokes = updated)
+        }
+        revision++
+    }
+
+    /** Ends point editing and pushes one undo step. */
+    fun endPointEdit() {
+        val base = pointEditBase ?: return
+        editStrokeId = null
+        editPointIndex = null
+        editOrigin = null
+        pointEditBase = null
+        if (document !== base) pushUndo(base)
+    }
+
+    /** Cancels point editing without saving. */
+    fun cancelPointEdit() {
+        val base = pointEditBase
+        editStrokeId = null
+        editPointIndex = null
+        editOrigin = null
+        pointEditBase = null
+        if (base != null) document = base
+        revision++
+    }
+
     val canUndo: Boolean get() = undoStack.isNotEmpty()
     val canRedo: Boolean get() = redoStack.isNotEmpty()
 
@@ -624,6 +703,26 @@ class EditorState {
         selectedStrokeIds = ids
         notice = "${ids.size} stroke(s) selected"
         return ids
+    }
+
+    /** Finds the nearest point on any stroke near [world] within [radius]. Returns (strokeId, pointIndex). */
+    fun findPointAt(world: Vec2, radius: Float): Pair<Long, Int>? {
+        val layer = activeLayer() ?: return null
+        var best: Pair<Long, Int>? = null
+        var bestDist = radius * radius
+        for (stroke in strokesOf(layer).asReversed()) {
+            for (i in stroke.points.indices) {
+                val p = stroke.points[i]
+                val dx = p.position.x - world.x
+                val dy = p.position.y - world.y
+                val d = dx * dx + dy * dy
+                if (d <= bestDist) {
+                    bestDist = d
+                    best = stroke.id to i
+                }
+            }
+        }
+        return best
     }
 
     fun selectTweakAt(world: Vec2, radius: Float) {

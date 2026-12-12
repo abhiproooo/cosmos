@@ -107,25 +107,39 @@ fun ToolRail(state: EditorState, modifier: Modifier = Modifier) {
 
         RailGap()
 
-        Box {
-            RailButton(
-                glyph = glyphFor(state.activeShapeTool),
-                active = state.activeTool.isShape,
-                onClick = { state.selectTool(state.activeShapeTool) },
-                onCaret = { shapeOpen = true },
-            )
-            ToolGroupMenu(
-                expanded = shapeOpen,
-                onDismiss = { shapeOpen = false },
-                tools = Tool.shapeTools,
-                active = state.activeShapeTool,
-                onPick = {
-                    state.activeShapeTool = it
-                    state.selectTool(it)
-                    shapeOpen = false
-                },
-            )
-        }
+        SectionHeader("Shapes")
+        ShapeToolRow(
+            glyph = Glyph.SHAPE_LINE,
+            active = state.activeTool == Tool.SHAPE_LINE,
+            onClick = { state.selectTool(Tool.SHAPE_LINE) },
+        )
+        ShapeToolRow(
+            glyph = Glyph.SHAPE_CIRCLE,
+            active = state.activeTool == Tool.SHAPE_CIRCLE,
+            onClick = { state.selectTool(Tool.SHAPE_CIRCLE) },
+        )
+        ShapeToolRow(
+            glyph = Glyph.SHAPE_BOX,
+            active = state.activeTool == Tool.SHAPE_BOX,
+            onClick = { state.selectTool(Tool.SHAPE_BOX) },
+        )
+        ShapeToolRow(
+            glyph = Glyph.SHAPE_ARC,
+            active = state.activeTool == Tool.SHAPE_ARC,
+            onClick = { state.selectTool(Tool.SHAPE_ARC) },
+        )
+        ShapeToolRow(
+            glyph = Glyph.SHAPE_POLYLINE,
+            active = state.activeTool == Tool.SHAPE_POLYLINE,
+            onClick = { state.selectTool(Tool.SHAPE_POLYLINE) },
+        )
+        ShapeToolRow(
+            glyph = Glyph.SHAPE_CURVE,
+            active = state.activeTool == Tool.SHAPE_CURVE,
+            onClick = { state.selectTool(Tool.SHAPE_CURVE) },
+        )
+
+        RailGap()
 
         RailButton(
             glyph = Glyph.EYEDROPPER,
@@ -265,4 +279,39 @@ fun glyphFor(tool: Tool): Glyph = when (tool) {
     Tool.TRIM -> Glyph.TRIM
     Tool.CARVER -> Glyph.CARVER
     Tool.INTERPOLATE -> Glyph.INTERPOLATE
+}
+
+@Composable
+private fun SectionHeader(text: String) {
+    Text(
+        text = text,
+        fontSize = 9.sp,
+        color = Blender.textFaint,
+        modifier = Modifier.padding(vertical = 4.dp, horizontal = 4.dp),
+    )
+}
+
+@Composable
+private fun ShapeToolRow(
+    glyph: Glyph,
+    active: Boolean,
+    onClick: () -> Unit,
+) {
+    Box(
+        modifier = Modifier
+            .padding(vertical = 1.dp)
+            .size(width = 36.dp, height = 32.dp)
+            .background(
+                if (active) Blender.accent else Blender.header,
+                RoundedCornerShape(4.dp),
+            )
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        CosmosIcon(
+            glyph = glyph,
+            modifier = Modifier.size(16.dp),
+            tint = if (active) Blender.accentText else Blender.text,
+        )
+    }
 }

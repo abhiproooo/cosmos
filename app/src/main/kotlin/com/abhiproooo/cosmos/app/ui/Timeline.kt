@@ -56,6 +56,29 @@ fun TimelinePanel(state: EditorState, modifier: Modifier = Modifier) {
             .height(state.timelineHeightDp.dp)
             .background(Blender.panel),
     ) {
+        // Left-edge drag handle for resizing timeline height.
+        Box(
+            modifier = Modifier
+                .width(7.dp)
+                .fillMaxHeight()
+                .background(Blender.window)
+                .pointerInput(Unit) {
+                    detectDragGestures { change, drag ->
+                        change.consume()
+                        state.timelineHeightDp =
+                            (state.timelineHeightDp - drag.y / density.density).coerceIn(30f, 300f)
+                    }
+                },
+        ) {
+            Box(
+                modifier = Modifier
+                    .width(2.dp)
+                    .height(46.dp)
+                    .background(Blender.line, RoundedCornerShape(1.dp))
+                    .align(Alignment.Center),
+            )
+        }
+
         Box(
             modifier = Modifier
                 .fillMaxWidth()

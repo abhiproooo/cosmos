@@ -87,6 +87,7 @@ fun CosmosApp(state: EditorState) {
                     modifier = Modifier.fillMaxSize(),
                 )
                 SelectionOverlay(state)
+                PointEditOverlay(state, canvasView::worldToScreen)
                 NoticeOverlay(state)
             }
 
@@ -139,6 +140,38 @@ private fun SelectionOverlay(state: EditorState) {
                 },
             ),
         )
+    }
+}
+
+@Composable
+private fun PointEditOverlay(state: EditorState, worldToScreen: (Vec2) -> Vec2) {
+    val strokeId = state.editStrokeId ?: return
+    val pointIndex = state.editPointIndex ?: return
+    val layer = state.activeLayer() ?: return
+    val stroke = state.strokesOf(layer).firstOrNull { it.id == strokeId } ?: return
+
+    Canvas(modifier = Modifier.fillMaxSize()) {
+        for (i in stroke.points.indices) {
+            val p = stroke.points[i]
+            val screen = worldToScreen(Vec2(p.position.x, p.position.y))
+            val isEditing = i == pointIndex
+            drawCircle(
+                color = if (isEditing) Blender.warning else Blender.accentLight,
+                center = Offset(screen.x, screen.y),
+                radius = if (isEditing) 6.dp.toPx() else 4.dp.toPx(),
+            )
+            // Draw a small connecting line between points
+            if (i < stroke.points.size - 1) {
+                val next = stroke.points[i + 1]
+                val nextScreen = worldToScreen(Vec2(next.position.x, next.position.y))
+                drawLine(
+                    color = Blender.accentLight.copy(alpha = 0.5f),
+                    start = Offset(screen.x, screen.y),
+                    end = Offset(nextScreen.x, nextScreen.y),
+                    strokeWidth = 1.5f,
+                )
+            }
+        }
     }
 }
 

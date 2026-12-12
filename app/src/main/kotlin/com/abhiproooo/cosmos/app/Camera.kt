@@ -22,6 +22,10 @@ class Camera {
     fun screenToWorld(screenX: Float, screenY: Float): Vec2 =
         Vec2(offsetX + screenX / zoom, offsetY + screenY / zoom)
 
+    /** Converts a world point to screen coordinates. */
+    fun worldToScreen(world: Vec2): Vec2 =
+        Vec2((world.x - offsetX) * zoom, (world.y - offsetY) * zoom)
+
     /** Pan by a screen-space delta. */
     fun panBy(dxScreen: Float, dyScreen: Float) {
         offsetX -= dxScreen / zoom

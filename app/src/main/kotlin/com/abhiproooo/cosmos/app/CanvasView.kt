@@ -111,6 +111,7 @@ class CanvasView(
             MotionEvent.ACTION_CANCEL -> {
                 cancelActiveStroke()
                 state.cancelInterpolation()
+                state.cancelPointEdit()
                 state.marquee = null
                 marqueeScreen = ArrayList()
                 state.endTweakDrag()
@@ -133,8 +134,13 @@ class CanvasView(
             Tool.EYEDROPPER -> state.pickMaterialAt(world, 14f / camera.zoom)
             Tool.CURSOR -> state.cursorWorld = world
             Tool.SELECT_TWEAK -> {
-                state.selectTweakAt(world, 14f / camera.zoom)
-                state.beginTweakDrag(world)
+                val hit = state.findPointAt(world, 14f / camera.zoom)
+                if (hit != null) {
+                    state.beginPointEdit(hit.first, hit.second, world)
+                } else {
+                    state.selectTweakAt(world, 14f / camera.zoom)
+                    state.beginTweakDrag(world)
+                }
             }
             Tool.SELECT_BOX, Tool.SELECT_CIRCLE, Tool.SELECT_LASSO -> {
                 marqueeScreen = arrayListOf(Vec2(event.x, event.y))
@@ -165,7 +171,13 @@ class CanvasView(
             Tool.BRUSH, Tool.SHAPE_CURVE -> appendFreehand(event)
             Tool.ERASE -> state.eraseAt(world, eraseRadius())
             Tool.CURSOR -> state.cursorWorld = world
-            Tool.SELECT_TWEAK -> state.dragTweak(world)
+            Tool.SELECT_TWEAK -> {
+                if (state.editStrokeId != null) {
+                    state.dragEditPoint(world)
+                } else {
+                    state.dragTweak(world)
+                }
+            }
             Tool.SHAPE_BOX, Tool.SHAPE_CIRCLE, Tool.SHAPE_LINE, Tool.SHAPE_ARC ->
                 activeStroke = previewShape(downWorld, world)
             Tool.SELECT_BOX, Tool.SELECT_CIRCLE -> updateMarquee(Vec2(event.x, event.y))
@@ -193,7 +205,13 @@ class CanvasView(
             Tool.TRIM -> commitCutLasso(trim = true)
             Tool.CARVER -> commitCutLasso(trim = false)
             Tool.INTERPOLATE -> state.commitInterpolation()
-            Tool.SELECT_TWEAK -> state.endTweakDrag()
+            Tool.SELECT_TWEAK -> {
+                if (state.editStrokeId != null) {
+                    state.endPointEdit()
+                } else {
+                    state.endTweakDrag()
+                }
+            }
             else -> Unit
         }
     }
@@ -495,6 +513,8 @@ class CanvasView(
     fun resetView() {
         queueEvent { camera.reset() }
     }
+
+    fun worldToScreen(world: Vec2): Vec2 = camera.worldToScreen(world)
 
     fun zoomBy(factor: Float) {
         queueEvent { camera.zoomBy(factor, surfaceWidth * 0.5f, surfaceHeight * 0.5f) }
