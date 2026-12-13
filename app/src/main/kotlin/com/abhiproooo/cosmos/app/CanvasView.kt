@@ -178,11 +178,6 @@ class CanvasView(
                         state.beginCurve(world)
                         refreshCurvePreview()
                     }
-                    // Extended from the bar: the next drag continues the chain.
-                    state.curveCreating -> {
-                        state.dragCurve(world)
-                        refreshCurvePreview()
-                    }
                     else -> {
                         if (!state.beginCurveHandleDrag(world, 18f / camera.zoom)) {
                             state.notice = "Drag a handle, or Confirm or Cancel the curve"

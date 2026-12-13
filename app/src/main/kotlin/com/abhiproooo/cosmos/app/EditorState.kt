@@ -540,14 +540,35 @@ class EditorState {
         return deduped
     }
 
-    /** Appends the current curve to the chain and starts the next from its end. */
+    /**
+     * Appends the current curve to the chain and extrudes a new segment from
+     * its end, continuing the tangent. The new segment arrives with its own
+     * two manipulators so it can be tweaked straight away; the junction point
+     * is shared by both segments, like Blender's E extrude.
+     */
     fun extendCurve() {
         val curve = curveTweak ?: return
         val samples = curve.sample()
         curveChain = if (curveChain.isEmpty()) samples else curveChain + samples.drop(1)
-        curveTweak = CurveTweak(curve.end, curve.end, curve.end, curve.end, curveSubdivisions)
-        curveActiveHandle = 3
-        curveCreating = true
+
+        val tangent = curve.end - curve.h2
+        val chord = curve.end - curve.start
+        val direction = when {
+            tangent.length() > 1e-3f -> tangent
+            chord.length() > 1e-3f -> chord
+            else -> Vec2(1f, 0f)
+        }
+        val unit = direction.normalized()
+        val length = if (chord.length() < 1e-3f) 40f else (chord.length() * 0.5f).coerceIn(8f, 200f)
+
+        val start = curve.end
+        val end = Vec2(start.x + unit.x * length, start.y + unit.y * length)
+        val h1 = Vec2(start.x + unit.x * length / 3f, start.y + unit.y * length / 3f)
+        val h2 = Vec2(start.x + unit.x * length * 2f / 3f, start.y + unit.y * length * 2f / 3f)
+
+        curveTweak = CurveTweak(start, end, h1, h2, curveSubdivisions)
+        curveActiveHandle = null
+        curveCreating = false
     }
 
     /** Commits the live curve as one stroke and resets the tool. */
