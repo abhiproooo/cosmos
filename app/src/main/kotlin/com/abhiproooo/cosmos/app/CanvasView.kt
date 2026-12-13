@@ -276,6 +276,7 @@ class CanvasView(
     private fun endTool(event: MotionEvent) {
         lastScreenX = event.x
         lastScreenY = event.y
+        val world = camera.screenToWorld(event.x, event.y)
         when (state.activeTool) {
             Tool.BRUSH -> commitFreehand(allowClose = true)
             Tool.SHAPE_CURVE -> {
