@@ -624,7 +624,7 @@ private fun ToolTab(state: EditorState) {
             PropertyRow("Subdivisions") {
                 NumberField(
                     value = state.curveSubdivisions.toFloat(),
-                    onChange = { state.setCurveSubdivisions(it.toInt()) },
+                    onChange = { state.updateCurveSubdivisions(it.toInt()) },
                     modifier = Modifier.fillMaxWidth(),
                     min = 2f,
                     max = 512f,

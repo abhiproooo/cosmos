@@ -303,12 +303,12 @@ private fun CurveToolBar(state: EditorState, canvas: CanvasView) {
             verticalAlignment = Alignment.CenterVertically,
         ) {
             EditBarButton("−") {
-                state.setCurveSubdivisions(state.curveSubdivisions - 1)
+                state.updateCurveSubdivisions(state.curveSubdivisions - 1)
                 canvas.refreshCurvePreview()
             }
             Text(text = "${state.curveSubdivisions}", fontSize = 10.sp, color = Blender.textDim)
             EditBarButton("+") {
-                state.setCurveSubdivisions(state.curveSubdivisions + 1)
+                state.updateCurveSubdivisions(state.curveSubdivisions + 1)
                 canvas.refreshCurvePreview()
             }
             EditBarButton("Extend") {

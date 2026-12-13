@@ -521,7 +521,7 @@ class EditorState {
     }
 
     /** Changes the subdivision count and re-samples the live curve. */
-    fun setCurveSubdivisions(count: Int) {
+    fun updateCurveSubdivisions(count: Int) {
         curveSubdivisions = count.coerceIn(2, 512)
         curveTweak = curveTweak?.copy(subdivisions = curveSubdivisions)
     }
