@@ -447,6 +447,7 @@ class EditorState {
 
     /** Starts a new curve at [world]; the end follows the finger until release. */
     fun beginCurve(world: Vec2) {
+        clearShapeTweak()
         curveChain = emptyList()
         curveTweak = CurveTweak(world, world, world, world, curveSubdivisions)
         curveActiveHandle = 3
@@ -577,6 +578,155 @@ class EditorState {
         curveCreating = false
     }
 
+    // ------------------------------------------------------- shape tweak
+
+    /**
+     * A drag shape kept live after release for adjustment. [points] are the
+     * editable handles: opposite corners for box and circle, the two ends for
+     * line, and both ends plus the curve control for arc.
+     */
+    data class ShapeTweak(
+        val tool: Tool,
+        val points: List<Vec2>,
+    )
+
+    /** The drag shape being adjusted, or null when none. */
+    var shapeTweak by mutableStateOf<ShapeTweak?>(null)
+        private set
+
+    /** Index of the handle under the finger, or null. */
+    var shapeTweakHandle by mutableStateOf<Int?>(null)
+        private set
+
+    /** Starts the post-draw tweak for a just-dragged shape. */
+    fun beginShapeTweak(tool: Tool, start: Vec2, end: Vec2): Boolean {
+        if (tool != Tool.SHAPE_BOX && tool != Tool.SHAPE_CIRCLE &&
+            tool != Tool.SHAPE_LINE && tool != Tool.SHAPE_ARC
+        ) {
+            return false
+        }
+        if (curveTweak != null) clearCurve()
+        val points = if (tool == Tool.SHAPE_ARC) {
+            listOf(start, end, arcControl(start, end))
+        } else {
+            listOf(start, end)
+        }
+        shapeTweak = ShapeTweak(tool, points)
+        shapeTweakHandle = null
+        return true
+    }
+
+    /** World points of the shape being tweaked, or empty when none. */
+    fun shapeTweakPoints(): List<Vec2> {
+        val tweak = shapeTweak ?: return emptyList()
+        val pts = tweak.points
+        return when (tweak.tool) {
+            Tool.SHAPE_LINE -> pts
+            Tool.SHAPE_BOX -> {
+                val a = pts[0]
+                val b = pts[1]
+                listOf(a, Vec2(b.x, a.y), b, Vec2(a.x, b.y), a)
+            }
+            Tool.SHAPE_CIRCLE -> {
+                val a = pts[0]
+                val b = pts[1]
+                val cx = (a.x + b.x) * 0.5f
+                val cy = (a.y + b.y) * 0.5f
+                val rx = abs(b.x - a.x) * 0.5f
+                val ry = abs(b.y - a.y) * 0.5f
+                val ring = (0 until 40).map { i ->
+                    val angle = (i.toFloat() / 40f) * (Math.PI * 2).toFloat()
+                    Vec2(cx + cos(angle) * rx, cy + sin(angle) * ry)
+                }
+                ring + ring.first()
+            }
+            Tool.SHAPE_ARC -> {
+                val a = pts[0]
+                val b = pts[1]
+                val c = pts[2]
+                (0..32).map { i ->
+                    val t = i.toFloat() / 32f
+                    val u = 1f - t
+                    Vec2(
+                        u * u * a.x + 2f * u * t * c.x + t * t * b.x,
+                        u * u * a.y + 2f * u * t * c.y + t * t * b.y,
+                    )
+                }
+            }
+            else -> emptyList()
+        }
+    }
+
+    /** Box and circle tweaks are closed shapes. */
+    fun shapeTweakClosed(): Boolean =
+        shapeTweak?.tool == Tool.SHAPE_BOX || shapeTweak?.tool == Tool.SHAPE_CIRCLE
+
+    /** Nearest tweak handle to [world] within [radius], or null. */
+    fun shapeHandleAt(world: Vec2, radius: Float): Int? {
+        val tweak = shapeTweak ?: return null
+        var best: Int? = null
+        var bestDist = radius * radius
+        tweak.points.forEachIndexed { index, p ->
+            val dx = p.x - world.x
+            val dy = p.y - world.y
+            val d = dx * dx + dy * dy
+            if (d <= bestDist) {
+                bestDist = d
+                best = index
+            }
+        }
+        return best
+    }
+
+    /** Grabs a shape handle for dragging; false when the tap missed. */
+    fun beginShapeHandleDrag(world: Vec2, radius: Float): Boolean {
+        val hit = shapeHandleAt(world, radius) ?: return false
+        shapeTweakHandle = hit
+        return true
+    }
+
+    /** Moves the grabbed handle to [world], reshaping the live preview. */
+    fun dragShapeHandle(world: Vec2) {
+        val tweak = shapeTweak ?: return
+        val index = shapeTweakHandle ?: return
+        if (index !in tweak.points.indices) return
+        val updated = tweak.points.toMutableList()
+        updated[index] = world
+        shapeTweak = tweak.copy(points = updated)
+    }
+
+    fun endShapeHandleDrag() {
+        shapeTweakHandle = null
+    }
+
+    /** Commits the tweaked shape as a stroke. */
+    fun confirmShapeTweak() {
+        val tweak = shapeTweak ?: return
+        val points = shapeTweakPoints()
+        if (points.size >= 2) {
+            addStroke(
+                Stroke(
+                    id = newStrokeId(),
+                    points = points.map { StrokePoint(Vec3(it.x, it.y, 0f), 1f) },
+                    settings = strokeSettings(),
+                    materialId = activeMaterial()?.id ?: 1L,
+                    closed = shapeTweakClosed(),
+                )
+            )
+        }
+        clearShapeTweak()
+    }
+
+    /** Discards the tweaked shape. */
+    fun cancelShapeTweak() {
+        clearShapeTweak()
+    }
+
+    private fun clearShapeTweak() {
+        shapeTweak = null
+        shapeTweakHandle = null
+    }
+
     val canUndo: Boolean get() = undoStack.isNotEmpty()
     val canRedo: Boolean get() = redoStack.isNotEmpty()
 
@@ -631,6 +781,8 @@ class EditorState {
 
     fun selectTool(tool: Tool) {
         if (interpolating) cancelInterpolation()
+        if (curveTweak != null && tool != Tool.SHAPE_CURVE) confirmCurve()
+        if (shapeTweak != null && tool != shapeTweak?.tool) confirmShapeTweak()
         if (tool != Tool.SELECT_TWEAK) clearPointEditSelection()
         when {
             tool.isSelect -> activeSelectTool = tool
@@ -642,7 +794,7 @@ class EditorState {
         notice = when (tool) {
             Tool.SHAPE_POLYLINE -> "Tap points · tap the first point to close · double-tap to finish"
             Tool.SHAPE_ARC -> "Drag from one end of the arc to the other"
-            Tool.SELECT_TWEAK -> "Tap a stroke to select · drag to move it"
+            Tool.SELECT_TWEAK -> "Tap a stroke to edit its points · All picks every point"
             Tool.SELECT_BOX -> "Drag a box around strokes"
             Tool.SELECT_CIRCLE -> "Drag a circle around strokes"
             Tool.SELECT_LASSO -> "Drag a loop around strokes"
@@ -659,6 +811,8 @@ class EditorState {
 
     fun newDocument() {
         cancelInterpolation()
+        clearCurve()
+        clearShapeTweak()
         mutate { Document() }
         activeLayerId = 1L
         activeMaterialId = 1L
@@ -1569,16 +1723,26 @@ class EditorState {
             }
 
         /** Builds an arc bulging above the chord from [a] to [b]. */
+        /** Control point of the Arc tool's quadratic curve through [a] and [b]. */
+        fun arcControl(a: Vec2, b: Vec2): Vec2 {
+            val dx = b.x - a.x
+            val dy = b.y - a.y
+            val length = sqrt(dx * dx + dy * dy)
+            if (length < 1e-4f) return a
+            return Vec2(
+                (a.x + b.x) * 0.5f + (-dy / length) * length * 0.28f,
+                (a.y + b.y) * 0.5f + (dx / length) * length * 0.28f,
+            )
+        }
+
         fun arcPoints(a: Vec2, b: Vec2, segments: Int = 32): List<Vec3> {
             val dx = b.x - a.x
             val dy = b.y - a.y
             val length = sqrt(dx * dx + dy * dy)
             if (length < 1e-4f) return listOf(Vec3(a.x, a.y, 0f))
-            val nx = -dy / length
-            val ny = dx / length
-            val bulge = length * 0.28f
-            val cx = (a.x + b.x) * 0.5f + nx * bulge
-            val cy = (a.y + b.y) * 0.5f + ny * bulge
+            val c = arcControl(a, b)
+            val cx = c.x
+            val cy = c.y
             // Quadratic Bezier through the control point, sampled uniformly.
             return (0..segments).map { i ->
                 val t = i.toFloat() / segments

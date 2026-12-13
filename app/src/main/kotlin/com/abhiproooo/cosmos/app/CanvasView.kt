@@ -92,6 +92,8 @@ class CanvasView(
             MotionEvent.ACTION_POINTER_DOWN -> {
                 if (state.curveTweak != null) {
                     state.endCurveHandleDrag()
+                } else if (state.shapeTweak != null) {
+                    state.endShapeHandleDrag()
                 } else {
                     cancelActiveStroke()
                 }
@@ -115,6 +117,7 @@ class CanvasView(
             MotionEvent.ACTION_CANCEL -> {
                 cancelActiveStroke()
                 state.cancelCurve()
+                state.cancelShapeTweak()
                 state.cancelInterpolation()
                 state.cancelPointEdit()
                 state.marquee = null
@@ -152,6 +155,9 @@ class CanvasView(
         if (state.activeTool != Tool.SHAPE_POLYLINE && polylinePoints.isNotEmpty()) {
             commitPolyline(closed = false)
         }
+        // A tweak owns the preview; otherwise drop any left over from a
+        // confirmed or cancelled shape before the tool builds a new one.
+        if (state.shapeTweak == null && state.curveTweak == null) activeStroke = null
 
         val world = camera.screenToWorld(event.x, event.y)
         val layer = state.activeLayer()
@@ -207,12 +213,20 @@ class CanvasView(
             Tool.INTERPOLATE -> state.beginInterpolation()
             Tool.SHAPE_POLYLINE -> beginPolyline(world)
             Tool.SHAPE_BOX, Tool.SHAPE_CIRCLE, Tool.SHAPE_LINE, Tool.SHAPE_ARC -> {
-                captureAppearance()
-                activeStrokeId = state.newStrokeId()
-                activePoints.clear()
-                lastScreenX = event.x
-                lastScreenY = event.y
-                activeStroke = previewShape(downWorld, downWorld)
+                if (state.shapeTweak != null &&
+                    state.beginShapeHandleDrag(world, 18f / camera.zoom)
+                ) {
+                    // Adjusting the shape that was just drawn.
+                } else {
+                    // A new shape confirms the previous tweak.
+                    state.confirmShapeTweak()
+                    captureAppearance()
+                    activeStrokeId = state.newStrokeId()
+                    activePoints.clear()
+                    lastScreenX = event.x
+                    lastScreenY = event.y
+                    activeStroke = previewShape(downWorld, downWorld)
+                }
             }
         }
     }
@@ -238,8 +252,14 @@ class CanvasView(
                     state.dragSelectedPoints(world)
                 }
             }
-            Tool.SHAPE_BOX, Tool.SHAPE_CIRCLE, Tool.SHAPE_LINE, Tool.SHAPE_ARC ->
-                activeStroke = previewShape(downWorld, world)
+            Tool.SHAPE_BOX, Tool.SHAPE_CIRCLE, Tool.SHAPE_LINE, Tool.SHAPE_ARC -> {
+                if (state.shapeTweakHandle != null) {
+                    state.dragShapeHandle(world)
+                    refreshShapeTweakPreview()
+                } else {
+                    activeStroke = previewShape(downWorld, world)
+                }
+            }
             Tool.SELECT_BOX, Tool.SELECT_CIRCLE -> updateMarquee(Vec2(event.x, event.y))
             Tool.SELECT_LASSO, Tool.TRIM, Tool.CARVER -> {
                 marqueeScreen.add(Vec2(event.x, event.y))
@@ -273,8 +293,20 @@ class CanvasView(
                     state.endCurveHandleDrag()
                 }
             }
-            Tool.SHAPE_BOX, Tool.SHAPE_CIRCLE, Tool.SHAPE_LINE, Tool.SHAPE_ARC ->
-                commitActiveStroke()
+            Tool.SHAPE_BOX, Tool.SHAPE_CIRCLE, Tool.SHAPE_LINE, Tool.SHAPE_ARC -> {
+                if (state.shapeTweakHandle != null) {
+                    state.endShapeHandleDrag()
+                } else {
+                    val dx = world.x - downWorld.x
+                    val dy = world.y - downWorld.y
+                    if (sqrt(dx * dx + dy * dy) < 2f) {
+                        activeStroke = null
+                    } else {
+                        state.beginShapeTweak(state.activeTool, downWorld, world)
+                        refreshShapeTweakPreview()
+                    }
+                }
+            }
             Tool.SELECT_BOX, Tool.SELECT_CIRCLE, Tool.SELECT_LASSO -> commitMarquee()
             Tool.TRIM -> commitCutLasso(trim = true)
             Tool.CARVER -> commitCutLasso(trim = false)
@@ -414,13 +446,6 @@ class CanvasView(
             materialId = activeMaterialId,
             closed = closed,
         )
-    }
-
-    private fun commitActiveStroke() {
-        val stroke = activeStroke ?: return
-        activeStroke = null
-        activePoints.clear()
-        if (stroke.points.size >= 2) state.addStroke(stroke)
     }
 
     // ------------------------------------------------------------- polyline
@@ -609,6 +634,22 @@ class CanvasView(
             points = points.map { StrokePoint(Vec3(it.x, it.y, 0f), 1f) },
             settings = state.strokeSettings(),
             materialId = state.activeMaterial()?.id ?: 1L,
+        )
+    }
+
+    /** Rebuilds the live post-draw shape preview from the editor state. */
+    fun refreshShapeTweakPreview() {
+        if (state.shapeTweak == null) {
+            activeStroke = null
+            return
+        }
+        val points = state.shapeTweakPoints()
+        activeStroke = Stroke(
+            id = activeStrokeId,
+            points = points.map { StrokePoint(Vec3(it.x, it.y, 0f), 1f) },
+            settings = state.strokeSettings(),
+            materialId = state.activeMaterial()?.id ?: 1L,
+            closed = state.shapeTweakClosed(),
         )
     }
 

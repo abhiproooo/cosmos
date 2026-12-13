@@ -124,7 +124,9 @@ fun CosmosApp(state: EditorState) {
                 SelectionOverlay(state)
                 PointEditOverlay(state, canvasView::worldToScreen)
                 CurveTweakOverlay(state, canvasView::worldToScreen)
+                ShapeTweakOverlay(state, canvasView::worldToScreen)
                 CurveToolBar(state, canvasView)
+                ShapeTweakBar(state, canvasView)
                 EditPointBar(state)
                 NoticeOverlay(state)
             }
@@ -232,22 +234,73 @@ private fun PointEditOverlay(state: EditorState, worldToScreen: (Vec2) -> Vec2) 
 }
 
 /**
- * The Curve tool's live manipulators: sampled stroke points as cyan dots,
- * two Bézier handles as diamonds joined to their endpoints, and the
- * endpoints themselves. The active handle turns amber.
+ * Handles of a just-drawn box, circle, line or arc: one dot per editable
+ * point, amber while dragged.
+ */
+@Composable
+private fun ShapeTweakOverlay(state: EditorState, worldToScreen: (Vec2) -> Vec2) {
+    val tweak = state.shapeTweak ?: return
+    val active = state.shapeTweakHandle
+
+    Canvas(modifier = Modifier.fillMaxSize()) {
+        tweak.points.forEachIndexed { index, p ->
+            val center = worldToScreen(p).toOffset()
+            drawCircle(Blender.window, center = center, radius = 6.dp.toPx())
+            drawCircle(
+                color = if (index == active) Blender.warning else Blender.accentLight,
+                center = center,
+                radius = if (index == active) 5.5.dp.toPx() else 4.5.dp.toPx(),
+            )
+        }
+    }
+}
+
+/** Confirm or cancel bar for the post-draw shape tweak. */
+@Composable
+private fun ShapeTweakBar(state: EditorState, canvas: CanvasView) {
+    val tweak = state.shapeTweak ?: return
+
+    Box(
+        modifier = Modifier.fillMaxSize().padding(bottom = 40.dp),
+        contentAlignment = Alignment.BottomCenter,
+    ) {
+        Row(
+            modifier = Modifier
+                .background(Blender.popup.copy(alpha = 0.95f), RoundedCornerShape(5.dp))
+                .padding(horizontal = 5.dp, vertical = 3.dp),
+            horizontalArrangement = Arrangement.spacedBy(3.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = "${tweak.tool.label} · drag the dots",
+                fontSize = 10.sp,
+                color = Blender.textDim,
+                modifier = Modifier.padding(horizontal = 3.dp),
+            )
+            EditBarButton("Confirm") {
+                state.confirmShapeTweak()
+                canvas.refreshShapeTweakPreview()
+            }
+            EditBarButton("Cancel") {
+                state.cancelShapeTweak()
+                canvas.refreshShapeTweakPreview()
+            }
+        }
+    }
+}
+
+/**
+ * The Curve tool's live manipulators: two Bézier handles as cyan diamonds
+ * joined to their endpoints, and the endpoints themselves. The active
+ * handle turns amber. Only these four points are shown, whatever the
+ * subdivision count.
  */
 @Composable
 private fun CurveTweakOverlay(state: EditorState, worldToScreen: (Vec2) -> Vec2) {
     val curve = state.curveTweak ?: return
     val active = state.curveActiveHandle
-    val samples = state.curveStrokePoints()
 
     Canvas(modifier = Modifier.fillMaxSize()) {
-        for (p in samples) {
-            val s = worldToScreen(p)
-            drawCircle(Blender.accentLight, center = Offset(s.x, s.y), radius = 2.6.dp.toPx())
-        }
-
         val start = worldToScreen(curve.start).toOffset()
         val end = worldToScreen(curve.end).toOffset()
         val h1 = worldToScreen(curve.h1).toOffset()
