@@ -37,6 +37,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.abhiproooo.cosmos.app.EditorState
 import com.abhiproooo.cosmos.app.PropertiesTab
+import com.abhiproooo.cosmos.app.ShapeSnap
 import com.abhiproooo.cosmos.app.Tool
 import com.abhiproooo.cosmos.core.FlipMode
 import com.abhiproooo.cosmos.core.LineType
@@ -203,6 +204,13 @@ private fun LayerTab(state: EditorState) {
                 modifier = Modifier.weight(1f),
                 maxLines = 1,
             )
+            if (l.isReference) {
+                Text(
+                    text = "IMG",
+                    fontSize = 9.sp,
+                    color = if (l.id == state.activeLayerId) Blender.accentText else Blender.textDim,
+                )
+            }
             Box(
                 modifier = Modifier.size(20.dp).clickable {
                     state.mutate { doc -> doc.updateLayer(l.id) { it.copy(locked = !it.locked) } }
@@ -216,6 +224,61 @@ private fun LayerTab(state: EditorState) {
                 )
             }
         }
+    }
+
+    if (layer.isReference) {
+        Spacer(modifier = Modifier.height(8.dp))
+        SectionHeader("Reference Image")
+        PropertyRow("Position") {
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                NumberField(
+                    value = layer.image?.x ?: 0f,
+                    onChange = { v -> state.updateReference { it.copy(x = v) } },
+                    modifier = Modifier.weight(1f),
+                    min = -100000f,
+                    max = 100000f,
+                    step = 4f,
+                    decimals = 0,
+                )
+                NumberField(
+                    value = layer.image?.y ?: 0f,
+                    onChange = { v -> state.updateReference { it.copy(y = v) } },
+                    modifier = Modifier.weight(1f),
+                    min = -100000f,
+                    max = 100000f,
+                    step = 4f,
+                    decimals = 0,
+                )
+            }
+        }
+        PropertyRow("Size") {
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                NumberField(
+                    value = layer.image?.width ?: 1f,
+                    onChange = { v -> state.updateReference { it.copy(width = v.coerceAtLeast(1f)) } },
+                    modifier = Modifier.weight(1f),
+                    min = 1f,
+                    max = 100000f,
+                    step = 4f,
+                    decimals = 0,
+                )
+                NumberField(
+                    value = layer.image?.height ?: 1f,
+                    onChange = { v -> state.updateReference { it.copy(height = v.coerceAtLeast(1f)) } },
+                    modifier = Modifier.weight(1f),
+                    min = 1f,
+                    max = 100000f,
+                    step = 4f,
+                    decimals = 0,
+                )
+            }
+        }
+        Text(
+            text = "The reference is a locked tracing layer: it draws the image but never takes strokes.",
+            fontSize = 10.sp,
+            color = Blender.textFaint,
+            modifier = Modifier.padding(top = 3.dp),
+        )
     }
 
     Spacer(modifier = Modifier.height(8.dp))
@@ -552,6 +615,23 @@ private fun ToolTab(state: EditorState) {
             Spacer(modifier = Modifier.height(4.dp))
             Text(
                 text = "Put the playhead between two drawing keys, then drag left to right in the viewport. Releasing creates a breakdown at the playhead.",
+                fontSize = 10.sp,
+                color = Blender.textFaint,
+            )
+        }
+
+        Tool.SHAPE_BOX, Tool.SHAPE_CIRCLE, Tool.SHAPE_LINE,
+        Tool.SHAPE_POLYLINE, Tool.SHAPE_ARC -> {
+            PropertyRow("Snap") {
+                ChoiceField(
+                    value = state.shapeSnap.label,
+                    options = ShapeSnap.values().map { it.label },
+                    onPick = { state.shapeSnap = ShapeSnap.values()[it] },
+                )
+            }
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = "Axis keeps a line horizontal or vertical and a box square. 45° snaps to the nearest 45° ray. There are no modifier keys on Android, so the constraint is a tool option.",
                 fontSize = 10.sp,
                 color = Blender.textFaint,
             )

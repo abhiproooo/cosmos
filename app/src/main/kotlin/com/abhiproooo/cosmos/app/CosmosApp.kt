@@ -1,13 +1,21 @@
 package com.abhiproooo.cosmos.app
 
+import android.content.Context
+import android.graphics.BitmapFactory
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
@@ -17,6 +25,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -40,7 +49,12 @@ import com.abhiproooo.cosmos.app.ui.TimelinePanel
 import com.abhiproooo.cosmos.app.ui.ToolRail
 import com.abhiproooo.cosmos.app.ui.TopBar
 import com.abhiproooo.cosmos.app.ui.ViewportHeader
+import com.abhiproooo.cosmos.core.Vec2
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
 
 @Composable
 fun CosmosApp(state: EditorState) {
@@ -48,6 +62,21 @@ fun CosmosApp(state: EditorState) {
     val canvasView = remember { CanvasView(context, state) }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     var showAbout by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+
+    val importImage = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val copied = withContext(Dispatchers.IO) { copyReference(context, uri) }
+                if (copied != null) {
+                    val rect = canvasView.referenceRect(copied.second, copied.third)
+                    state.addImageLayer(copied.first, rect[0], rect[1], rect[2], rect[3])
+                } else {
+                    state.notice = "Could not read that image"
+                }
+            }
+        }
+    }
 
     LaunchedEffect(state.playing) {
         while (state.playing) {
@@ -72,7 +101,12 @@ fun CosmosApp(state: EditorState) {
             .fillMaxSize()
             .background(Blender.window),
     ) {
-        TopBar(state = state, canvas = { canvasView }, onAbout = { showAbout = true })
+        TopBar(
+            state = state,
+            canvas = { canvasView },
+            onAbout = { showAbout = true },
+            onImportImage = { importImage.launch("image/*") },
+        )
         ViewportHeader(state = state, canvas = { canvasView })
         DatablockHeader(state = state, canvas = { canvasView })
 
@@ -87,6 +121,8 @@ fun CosmosApp(state: EditorState) {
                     modifier = Modifier.fillMaxSize(),
                 )
                 SelectionOverlay(state)
+                PointEditOverlay(state, canvasView::worldToScreen)
+                EditPointBar(state)
                 NoticeOverlay(state)
             }
 
@@ -143,6 +179,111 @@ private fun SelectionOverlay(state: EditorState) {
 }
 
 @Composable
+private fun PointEditOverlay(state: EditorState, worldToScreen: (Vec2) -> Vec2) {
+    val strokeId = state.editStrokeId ?: return
+    val pointIndex = state.editPointIndex
+    val layer = state.activeLayer() ?: return
+    val stroke = state.strokesOf(layer).firstOrNull { it.id == strokeId } ?: return
+
+    val selected = state.editSelectedPoints
+
+    Canvas(modifier = Modifier.fillMaxSize()) {
+        if (stroke.points.size > 1) {
+            val path = Path()
+            val first = worldToScreen(Vec2(stroke.points[0].position.x, stroke.points[0].position.y))
+            path.moveTo(first.x, first.y)
+            for (i in 1 until stroke.points.size) {
+                val p = stroke.points[i]
+                val s = worldToScreen(Vec2(p.position.x, p.position.y))
+                path.lineTo(s.x, s.y)
+            }
+            if (stroke.closed) path.close()
+            drawPath(
+                path = path,
+                color = Blender.accentLight.copy(alpha = 0.5f),
+                style = Stroke(width = 1.2.dp.toPx()),
+            )
+        }
+        for (i in stroke.points.indices) {
+            val p = stroke.points[i]
+            val screen = worldToScreen(Vec2(p.position.x, p.position.y))
+            val grabbing = i == pointIndex
+            val picked = i in selected
+            drawCircle(
+                color = when {
+                    grabbing -> Blender.warning
+                    picked -> Blender.warning
+                    else -> Blender.accentLight
+                },
+                center = Offset(screen.x, screen.y),
+                radius = if (grabbing) 6.5.dp.toPx() else if (picked) 5.dp.toPx() else 3.5.dp.toPx(),
+            )
+            if (!picked && !grabbing) {
+                drawCircle(
+                    color = Blender.window,
+                    center = Offset(screen.x, screen.y),
+                    radius = 1.4.dp.toPx(),
+                )
+            }
+        }
+    }
+}
+
+/** Compact action bar shown while a path is open in Edit Mode. */
+@Composable
+private fun EditPointBar(state: EditorState) {
+    if (!state.editMode || state.editStrokeId == null) return
+    val picked = state.editSelectedPoints.size
+
+    Box(
+        modifier = Modifier.fillMaxSize().padding(bottom = 40.dp),
+        contentAlignment = Alignment.BottomCenter,
+    ) {
+        Row(
+            modifier = Modifier
+                .background(Blender.popup.copy(alpha = 0.95f), RoundedCornerShape(5.dp))
+                .padding(horizontal = 5.dp, vertical = 3.dp),
+            horizontalArrangement = Arrangement.spacedBy(3.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            EditBarButton(
+                label = if (state.editAddPointMode) "Add •" else "Add",
+                active = state.editAddPointMode,
+                onClick = { state.toggleAddPointMode() },
+            )
+            EditBarButton("All", onClick = { state.selectAllPoints() })
+            EditBarButton("None", onClick = { state.clearPointSelection() })
+            EditBarButton("Delete", onClick = { state.deleteSelectedPoints() })
+            Text(
+                text = "$picked",
+                fontSize = 10.sp,
+                color = Blender.textDim,
+                modifier = Modifier.padding(horizontal = 2.dp),
+            )
+            EditBarButton("Done", onClick = { state.clearPointEditSelection() })
+        }
+    }
+}
+
+@Composable
+private fun EditBarButton(
+    label: String,
+    active: Boolean = false,
+    onClick: () -> Unit,
+) {
+    Box(
+        modifier = Modifier
+            .height(22.dp)
+            .background(if (active) Blender.accent else Blender.headerLight, RoundedCornerShape(4.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 7.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(text = label, fontSize = 10.sp, color = Blender.text)
+    }
+}
+
+@Composable
 private fun NoticeOverlay(state: EditorState) {
     val notice = state.notice ?: return
     Box(
@@ -156,5 +297,29 @@ private fun NoticeOverlay(state: EditorState) {
         ) {
             Text(text = notice, fontSize = 11.sp, color = Blender.text)
         }
+    }
+}
+
+/**
+ * Copies a picked image into app storage and reports its pixel size, so the
+ * reference survives the picker's temporary URI grant.
+ */
+private fun copyReference(context: Context, uri: Uri): Triple<String, Int, Int>? {
+    return try {
+        val dir = File(context.filesDir, "reference").apply { mkdirs() }
+        val file = File(dir, "ref-${System.currentTimeMillis()}.img")
+        val stream = context.contentResolver.openInputStream(uri) ?: return null
+        stream.use { input ->
+            file.outputStream().use { output -> input.copyTo(output) }
+        }
+        val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(file.absolutePath, options)
+        if (options.outWidth <= 0 || options.outHeight <= 0) {
+            file.delete()
+            return null
+        }
+        Triple(file.absolutePath, options.outWidth, options.outHeight)
+    } catch (_: Throwable) {
+        null
     }
 }

@@ -17,6 +17,21 @@ data class DrawingKey(
 )
 
 /**
+ * A bitmap reference drawn behind a layer's strokes. [x]/[y] is the top-left
+ * corner in world units, [width]/[height] the size on the drawing plane.
+ *
+ * A layer carrying an [ImageRef] is a reference layer: it renders the bitmap
+ * and never accepts strokes, so artwork can be traced on the layers above it.
+ */
+data class ImageRef(
+    val path: String,
+    val x: Float,
+    val y: Float,
+    val width: Float,
+    val height: Float,
+)
+
+/**
  * A layer owns strokes. Index 0 is the bottom-most layer.
  * Layers are the unit of ordering, masking and (later) bone parenting.
  *
@@ -35,7 +50,11 @@ data class Layer(
     val locked: Boolean = false,
     val opacityKeys: List<OpacityKey> = emptyList(),
     val drawings: List<DrawingKey> = emptyList(),
+    val image: ImageRef? = null,
 ) {
+    /** True for a tracing reference: it draws a bitmap and takes no strokes. */
+    val isReference: Boolean get() = image != null
+
     /** Base opacity, or the linear interpolation of the keyed opacity at [frame]. */
     fun opacityAt(frame: Int): Float {
         if (opacityKeys.isEmpty()) return opacity
@@ -221,6 +240,10 @@ data class Document(
 
     fun addLayer(name: String, id: Long): Document =
         copy(layers = layers + Layer(id = id, name = name))
+
+    /** Adds a non-drawable reference layer underneath every drawing layer. */
+    fun addImageLayer(name: String, id: Long, image: ImageRef): Document =
+        copy(layers = listOf(Layer(id = id, name = name, image = image)) + layers)
 
     fun removeLayer(layerId: Long): Document {
         if (layers.size <= 1) return this

@@ -41,7 +41,9 @@ enum class Tool(val label: String) {
 
     /** Tools with their own settings section in the Tool properties tab. */
     val hasToolSettings: Boolean
-        get() = this == TRIM || this == CARVER || this == INTERPOLATE
+        get() = this == TRIM || this == CARVER || this == INTERPOLATE ||
+            this == SHAPE_BOX || this == SHAPE_CIRCLE || this == SHAPE_LINE ||
+            this == SHAPE_POLYLINE || this == SHAPE_ARC
 
     companion object {
         val selectTools = listOf(SELECT_TWEAK, SELECT_BOX, SELECT_CIRCLE, SELECT_LASSO)
@@ -58,6 +60,16 @@ enum class PropertiesTab(val label: String) {
     MATERIAL("Material"),
     BRUSH("Brush"),
     TOOL("Tool"),
+}
+
+/**
+ * Constraint applied while dragging a shape or placing polyline points,
+ * standing in for Blender's Ctrl snap (there are no modifier keys on Android).
+ */
+enum class ShapeSnap(val label: String) {
+    OFF("Off"),
+    AXIS("Axis"),
+    ANGLE45("45°"),
 }
 
 /** Viewport backdrop presets written straight into glClearColor. */

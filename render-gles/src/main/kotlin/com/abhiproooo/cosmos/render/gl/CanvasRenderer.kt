@@ -32,6 +32,7 @@ class CanvasRenderer {
 
     private val strokeMeshes = LinkedHashMap<Long, CachedStroke>()
     private val fillMeshes = LinkedHashMap<Long, CachedFill>()
+    private val imageRenderer = ImageQuadRenderer()
     private var activeMesh: StrokeMesh? = null
     private var cursorMesh: StrokeMesh? = null
     private var cursorKey: Float = -1f
@@ -49,6 +50,7 @@ class CanvasRenderer {
         uViewProj = GLES30.glGetUniformLocation(program, "uViewProj")
         uBones = GLES30.glGetUniformLocation(program, "uBones")
         uAlpha = GLES30.glGetUniformLocation(program, "uAlpha")
+        imageRenderer.onSurfaceCreated()
     }
 
     fun draw(
@@ -72,6 +74,18 @@ class CanvasRenderer {
         for (layer in document.layers) {
             if (!layer.visible) continue
             val layerAlpha = layer.opacityAt(frame).coerceIn(0f, 1f)
+
+            val reference = layer.image
+            if (reference != null) {
+                imageRenderer.draw(layer.id, reference, viewProj, layerAlpha)
+                // The image pass binds its own program; restore the stroke pass
+                // so the next layers draw with the ribbon shader again.
+                GLES30.glUseProgram(program)
+                GLES30.glUniform1f(uAlpha, 1f)
+                GLES30.glUniformMatrix4fv(uViewProj, 1, false, viewProj, 0)
+                GLES30.glUniformMatrix4fv(uBones, 1, false, identityBones, 0)
+                continue
+            }
 
             for (stroke in layer.drawingAt(frame)) {
                 val material = document.material(stroke.materialId) ?: document.materials.firstOrNull()
@@ -131,6 +145,7 @@ class CanvasRenderer {
         cursorMesh?.release()
         cursorMesh = null
         cursorKey = -1f
+        imageRenderer.release()
         if (program != 0) {
             GLES30.glDeleteProgram(program)
             program = 0
@@ -335,7 +350,9 @@ class CanvasRenderer {
 
     private fun sync(document: Document) {
         val live = HashSet<Long>(document.strokeCount() * 2)
+        val liveLayers = HashSet<Long>(document.layers.size)
         for (layer in document.layers) {
+            liveLayers.add(layer.id)
             for (stroke in layer.strokes) live.add(stroke.id)
             for (key in layer.drawings) {
                 for (stroke in key.strokes) live.add(stroke.id)
@@ -349,6 +366,7 @@ class CanvasRenderer {
                 strokeIterator.remove()
             }
         }
+        imageRenderer.releaseUnused(liveLayers)
         val fillIterator = fillMeshes.entries.iterator()
         while (fillIterator.hasNext()) {
             val entry = fillIterator.next()

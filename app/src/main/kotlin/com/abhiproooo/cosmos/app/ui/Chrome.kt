@@ -45,6 +45,7 @@ fun TopBar(
     state: EditorState,
     canvas: () -> CanvasView?,
     onAbout: () -> Unit,
+    onImportImage: () -> Unit,
 ) {
     Row(
         modifier = Modifier
@@ -66,6 +67,8 @@ fun TopBar(
             MenuRow("New Document", onClick = { close(); state.newDocument() })
             MenuRow("New Layer", onClick = { close(); state.addLayer() })
             MenuRow("New Material", onClick = { close(); state.addMaterial() })
+            MenuSeparator()
+            MenuRow("Import Reference Image", onClick = { close(); onImportImage() })
             MenuSeparator()
             MenuRow("Clear Layer", onClick = { close(); state.clearActiveLayer() })
         }

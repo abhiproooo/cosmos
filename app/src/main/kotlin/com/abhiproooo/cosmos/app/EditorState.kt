@@ -7,6 +7,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.abhiproooo.cosmos.core.Document
+import com.abhiproooo.cosmos.core.ImageRef
 import com.abhiproooo.cosmos.core.FlipMode
 import com.abhiproooo.cosmos.core.InterpolationSettings
 import com.abhiproooo.cosmos.core.Layer
@@ -19,7 +20,9 @@ import com.abhiproooo.cosmos.core.StrokePoint
 import com.abhiproooo.cosmos.core.Vec2
 import com.abhiproooo.cosmos.core.Vec3
 import kotlin.math.abs
+import kotlin.math.atan2
 import kotlin.math.cos
+import kotlin.math.round
 import kotlin.math.sin
 import kotlin.math.sqrt
 
@@ -94,6 +97,9 @@ class EditorState {
     /** Trim: how far past the lasso edge to look for another stroke, in world units. */
     var trimThreshold by mutableFloatStateOf(12f)
 
+    /** Snap constraint for shape and polyline tools. */
+    var shapeSnap by mutableStateOf(ShapeSnap.OFF)
+
     /** Carver: restrict carving to the active layer, like the tool's Active Layer option. */
     var carverActiveLayerOnly by mutableStateOf(true)
 
@@ -135,6 +141,258 @@ class EditorState {
     private var interpolationPlan: List<InterpolationPlan> = emptyList()
     private var tweakBase: Document? = null
     private var tweakOrigin: Vec2? = null
+
+    // ------------------------------------------------------- point editing
+
+    /** The stroke whose path is open for point editing, or null when none. */
+    var editStrokeId by mutableStateOf<Long?>(null)
+        private set
+
+    /** The point that started the current drag, or null when only selecting. */
+    var editPointIndex by mutableStateOf<Int?>(null)
+        private set
+
+    /** Points picked inside the open path. Dragging moves all of them. */
+    var editSelectedPoints by mutableStateOf<Set<Int>>(emptySet())
+        private set
+
+    /** When on, taps on the open path insert new points. */
+    var editAddPointMode by mutableStateOf(false)
+        private set
+
+    private var pointEditBase: Document? = null
+    private var editOrigin: Vec2? = null
+
+    /** The stroke currently open for point editing, or null. */
+    fun editStroke(): Stroke? {
+        val strokeId = editStrokeId ?: return null
+        val layer = activeLayer() ?: return null
+        return strokesOf(layer).firstOrNull { it.id == strokeId }
+    }
+
+    /** Opens [strokeId] for point editing and shows every point on it. */
+    fun beginStrokeEdit(strokeId: Long): Boolean {
+        val layer = activeLayer() ?: return false
+        if (layer.locked) {
+            notice = "Layer is locked"
+            return false
+        }
+        if (layer.isReference) {
+            notice = "Reference layer — draw on a drawing layer"
+            return false
+        }
+        val stroke = strokesOf(layer).firstOrNull { it.id == strokeId } ?: return false
+        if (stroke.points.size < 2) return false
+        editStrokeId = strokeId
+        editPointIndex = null
+        editSelectedPoints = emptySet()
+        editAddPointMode = false
+        pointEditBase = null
+        editOrigin = null
+        notice = "Tap points to pick · Add inserts · drag moves the picked points"
+        return true
+    }
+
+    /**
+     * Grabs point [pointIndex] of [strokeId] for a drag. Grabbing a point on
+     * another stroke switches the open path first, and a point grabbed outside
+     * the current pick becomes the only picked point.
+     */
+    fun beginPointEdit(strokeId: Long, pointIndex: Int, origin: Vec2): Boolean {
+        if (editStrokeId != strokeId && !beginStrokeEdit(strokeId)) return false
+        val stroke = editStroke() ?: return false
+        if (pointIndex !in stroke.points.indices) return false
+        if (editSelectedPoints.isEmpty() || pointIndex !in editSelectedPoints) {
+            editSelectedPoints = setOf(pointIndex)
+        }
+        editPointIndex = pointIndex
+        editOrigin = origin
+        pointEditBase = document
+        return true
+    }
+
+    /** Adds or removes one point from the pick. */
+    fun togglePointSelection(index: Int) {
+        editSelectedPoints = if (index in editSelectedPoints) {
+            editSelectedPoints - index
+        } else {
+            editSelectedPoints + index
+        }
+    }
+
+    /** Picks every point of the open path (Blender's Select All). */
+    fun selectAllPoints() {
+        val stroke = editStroke() ?: return
+        editSelectedPoints = stroke.points.indices.toSet()
+    }
+
+    /** Drops the point pick but keeps the path open. */
+    fun clearPointSelection() {
+        editSelectedPoints = emptySet()
+        editPointIndex = null
+    }
+
+    /** Turns insert-by-tap on or off for the open path. */
+    fun toggleAddPointMode() {
+        editAddPointMode = !editAddPointMode
+    }
+
+    /** Moves every picked point by the drag delta, in one undo step. */
+    fun dragSelectedPoints(world: Vec2) {
+        val base = pointEditBase ?: return
+        val origin = editOrigin ?: return
+        val strokeId = editStrokeId ?: return
+        if (editSelectedPoints.isEmpty()) return
+
+        val dx = world.x - origin.x
+        val dy = world.y - origin.y
+        if (abs(dx) < 1e-4f && abs(dy) < 1e-4f) return
+
+        val layer = activeLayer() ?: return
+        val stroke = strokesOf(layer).firstOrNull { it.id == strokeId } ?: return
+        val points = stroke.points.toMutableList()
+        for (index in editSelectedPoints) {
+            if (index !in points.indices) continue
+            val p = points[index]
+            points[index] = p.copy(
+                position = Vec3(p.position.x + dx, p.position.y + dy, p.position.z),
+            )
+        }
+        document = base.editDrawing(layer.id, currentFrame) { list ->
+            list.map { if (it.id == strokeId) it.copy(points = points) else it }
+        }
+        revision++
+    }
+
+    /** Ends the drag but keeps the path open so its points stay visible. */
+    fun endPointEdit() {
+        val base = pointEditBase ?: return
+        editPointIndex = null
+        editOrigin = null
+        pointEditBase = null
+        if (document !== base) pushUndo(base)
+    }
+
+    /** Inserts a new point at the tap, picking it for the next drag. */
+    fun addPointOnSegment(world: Vec2, radius: Float): Boolean {
+        val layer = activeLayer() ?: return false
+        if (layer.locked) {
+            notice = "Layer is locked"
+            return false
+        }
+        val stroke = editStroke() ?: return false
+        val points = stroke.points
+        if (points.size < 2) return false
+
+        val radiusSq = radius * radius
+        var bestSegment = -1
+        var bestT = 0f
+        var bestDist = radiusSq
+        val segments = if (stroke.closed) points.size else points.size - 1
+        for (i in 0 until segments) {
+            val a = points[i].position
+            val b = points[(i + 1) % points.size].position
+            val abx = b.x - a.x
+            val aby = b.y - a.y
+            val len2 = abx * abx + aby * aby
+            val t = if (len2 < 1e-6f) 0f else {
+                (((world.x - a.x) * abx + (world.y - a.y) * aby) / len2).coerceIn(0f, 1f)
+            }
+            val cx = a.x + abx * t
+            val cy = a.y + aby * t
+            val dx = world.x - cx
+            val dy = world.y - cy
+            val dist = dx * dx + dy * dy
+            if (dist <= bestDist) {
+                bestDist = dist
+                bestSegment = i
+                bestT = t
+            }
+        }
+        if (bestSegment < 0) {
+            notice = "Tap on the path to insert a point"
+            return false
+        }
+
+        val a = points[bestSegment]
+        val b = points[(bestSegment + 1) % points.size]
+        val inserted = StrokePoint(
+            position = Vec3(
+                a.position.x + (b.position.x - a.position.x) * bestT,
+                a.position.y + (b.position.y - a.position.y) * bestT,
+                a.position.z + (b.position.z - a.position.z) * bestT,
+            ),
+            pressure = a.pressure + (b.pressure - a.pressure) * bestT,
+        )
+        val insertAt = bestSegment + 1
+        val updated = points.toMutableList()
+        updated.add(insertAt, inserted)
+        mutate { it.editDrawing(layer.id, currentFrame) { list ->
+            list.map { s -> if (s.id == stroke.id) s.copy(points = updated) else s }
+        } }
+        editSelectedPoints = setOf(insertAt)
+        editPointIndex = null
+        pointEditBase = null
+        editOrigin = null
+        return true
+    }
+
+    /** Deletes every picked point; drops the stroke when too little is left. */
+    fun deleteSelectedPoints() {
+        if (editSelectedPoints.isEmpty()) {
+            notice = "Pick points to delete"
+            return
+        }
+        val layer = activeLayer() ?: return
+        if (layer.locked) {
+            notice = "Layer is locked"
+            return
+        }
+        val stroke = editStroke() ?: return
+        val remaining = stroke.points.filterIndexed { index, _ -> index !in editSelectedPoints }
+        if (remaining.size < 2) {
+            val strokeId = stroke.id
+            mutate { it.editDrawing(layer.id, currentFrame) { list ->
+                list.filterNot { s -> s.id == strokeId }
+            } }
+            clearPointEditSelection()
+            notice = "Path deleted"
+            return
+        }
+        mutate { it.editDrawing(layer.id, currentFrame) { list ->
+            list.map { s -> if (s.id == stroke.id) s.copy(points = remaining) else s }
+        } }
+        editSelectedPoints = emptySet()
+        editPointIndex = null
+        pointEditBase = null
+        editOrigin = null
+        notice = "Point deleted"
+    }
+
+    /** Drops the open path without touching geometry. */
+    fun clearPointEditSelection() {
+        editStrokeId = null
+        editPointIndex = null
+        editSelectedPoints = emptySet()
+        editAddPointMode = false
+        editOrigin = null
+        pointEditBase = null
+    }
+
+    /** Restores the pre-drag document and closes the path. */
+    fun cancelPointEdit() {
+        val base = pointEditBase
+        editStrokeId = null
+        editPointIndex = null
+        editSelectedPoints = emptySet()
+        editAddPointMode = false
+        editOrigin = null
+        pointEditBase = null
+        if (base != null) {
+            document = base
+            revision++
+        }
+    }
 
     val canUndo: Boolean get() = undoStack.isNotEmpty()
     val canRedo: Boolean get() = redoStack.isNotEmpty()
@@ -190,6 +448,7 @@ class EditorState {
 
     fun selectTool(tool: Tool) {
         if (interpolating) cancelInterpolation()
+        if (tool != Tool.SELECT_TWEAK) clearPointEditSelection()
         when {
             tool.isSelect -> activeSelectTool = tool
             tool.isShape -> activeShapeTool = tool
@@ -320,6 +579,31 @@ class EditorState {
         activeLayerId = id
     }
 
+    /**
+     * Adds a tracing reference below every drawing layer. The layer is not
+     * drawable; artwork goes on a normal layer above it.
+     */
+    fun addImageLayer(
+        path: String,
+        x: Float,
+        y: Float,
+        width: Float,
+        height: Float,
+    ) {
+        val id = nextLayerId++
+        val name = "Reference $id"
+        val ref = ImageRef(path = path, x = x, y = y, width = width, height = height)
+        mutate { it.addImageLayer(name, id, ref) }
+        notice = "Reference added under your layers — draw on a drawing layer"
+    }
+
+    /** Edits the active reference layer's placement or size. */
+    fun updateReference(block: (ImageRef) -> ImageRef) {
+        val layer = activeLayer() ?: return
+        val image = layer.image ?: return
+        mutate { it.updateLayer(layer.id) { l -> l.copy(image = block(image)) } }
+    }
+
     fun removeActiveLayer() {
         val layer = activeLayer() ?: return
         if (document.layers.size <= 1) {
@@ -384,6 +668,10 @@ class EditorState {
             notice = "Layer is locked"
             return
         }
+        if (layer.isReference) {
+            notice = "Reference layer — draw on a drawing layer"
+            return
+        }
         if (document.material(stroke.materialId)?.locked == true) {
             notice = "Material is locked"
             return
@@ -395,6 +683,10 @@ class EditorState {
         val layer = activeLayer() ?: return
         if (layer.locked) {
             notice = "Layer is locked"
+            return
+        }
+        if (layer.isReference) {
+            notice = "Reference layer — draw on a drawing layer"
             return
         }
         mutate { it.clearLayer(layer.id, currentFrame) }
@@ -438,6 +730,10 @@ class EditorState {
         val layer = activeLayer() ?: return
         if (layer.locked) {
             notice = "Layer is locked"
+            return
+        }
+        if (layer.isReference) {
+            notice = "Reference layer — draw on a drawing layer"
             return
         }
         var changed = false
@@ -493,6 +789,10 @@ class EditorState {
         val layer = activeLayer() ?: return false
         if (layer.locked) {
             notice = "Layer is locked"
+            return false
+        }
+        if (layer.isReference) {
+            notice = "Reference layer — draw on a drawing layer"
             return false
         }
         val material = activeMaterial() ?: return false
@@ -626,6 +926,70 @@ class EditorState {
         selectedStrokeIds = ids
         notice = "${ids.size} stroke(s) selected"
         return ids
+    }
+
+    /** Nearest path point across the active layer, or null if none within [radius]. */
+    fun findPointAt(world: Vec2, radius: Float): Pair<Long, Int>? {
+        val layer = activeLayer() ?: return null
+        var best: Pair<Long, Int>? = null
+        var bestDist = radius * radius
+        for (stroke in strokesOf(layer).asReversed()) {
+            for (i in stroke.points.indices) {
+                val p = stroke.points[i]
+                val dx = p.position.x - world.x
+                val dy = p.position.y - world.y
+                val d = dx * dx + dy * dy
+                if (d <= bestDist) {
+                    bestDist = d
+                    best = stroke.id to i
+                }
+            }
+        }
+        return best
+    }
+
+    /** Nearest path outline across the active layer, or null if none within [radius]. */
+    fun findStrokeAt(world: Vec2, radius: Float): Long? {
+        val layer = activeLayer() ?: return null
+        var best: Long? = null
+        var bestDist = Float.MAX_VALUE
+        for (stroke in strokesOf(layer).asReversed()) {
+            val limit = radius + stroke.settings.width * 0.5f
+            val limitSq = limit * limit
+            var distSq = Float.MAX_VALUE
+            val points = stroke.points
+            if (points.size == 1) {
+                val dx = points[0].position.x - world.x
+                val dy = points[0].position.y - world.y
+                distSq = dx * dx + dy * dy
+            } else {
+                val segments = if (stroke.closed) points.size else points.size - 1
+                for (i in 0 until segments) {
+                    val a = points[i].position
+                    val b = points[(i + 1) % points.size].position
+                    val d = segmentDistanceSq(world, a, b)
+                    if (d < distSq) distSq = d
+                }
+            }
+            if (distSq <= limitSq && distSq < bestDist) {
+                bestDist = distSq
+                best = stroke.id
+            }
+        }
+        return best
+    }
+
+    /** Squared distance from [p] to the segment a-b. */
+    private fun segmentDistanceSq(p: Vec2, a: Vec3, b: Vec3): Float {
+        val abx = b.x - a.x
+        val aby = b.y - a.y
+        val len2 = abx * abx + aby * aby
+        val t = if (len2 < 1e-6f) 0f else {
+            (((p.x - a.x) * abx + (p.y - a.y) * aby) / len2).coerceIn(0f, 1f)
+        }
+        val dx = p.x - (a.x + abx * t)
+        val dy = p.y - (a.y + aby * t)
+        return dx * dx + dy * dy
     }
 
     fun selectTweakAt(world: Vec2, radius: Float) {
@@ -973,6 +1337,21 @@ class EditorState {
         }
         val live = document.layers.flatMap { strokesOf(it) }.map { it.id }.toSet()
         selectedStrokeIds = selectedStrokeIds.intersect(live)
+    }
+
+    /** Applies the shape snap constraint, keeping [to] on an axis or 45° ray from [from]. */
+    fun snapShapePoint(from: Vec2, to: Vec2): Vec2 {
+        if (shapeSnap == ShapeSnap.OFF) return to
+        val dx = to.x - from.x
+        val dy = to.y - from.y
+        if (shapeSnap == ShapeSnap.AXIS) {
+            return if (abs(dx) >= abs(dy)) Vec2(to.x, from.y) else Vec2(from.x, to.y)
+        }
+        val length = sqrt(dx * dx + dy * dy)
+        if (length < 1e-4f) return to
+        val step = (Math.PI / 4.0).toFloat()
+        val angle = round(atan2(dy, dx) / step) * step
+        return Vec2(from.x + cos(angle) * length, from.y + sin(angle) * length)
     }
 
     companion object {

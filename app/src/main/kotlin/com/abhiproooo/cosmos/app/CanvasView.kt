@@ -111,6 +111,7 @@ class CanvasView(
             MotionEvent.ACTION_CANCEL -> {
                 cancelActiveStroke()
                 state.cancelInterpolation()
+                state.cancelPointEdit()
                 state.marquee = null
                 marqueeScreen = ArrayList()
                 state.endTweakDrag()
@@ -120,12 +121,43 @@ class CanvasView(
         return true
     }
 
+    /**
+     * Edit Mode tap: grab a point, insert one on the open path, pick a path,
+     * or clear the pick when the tap lands on empty canvas.
+     */
+    private fun handleEditTap(world: Vec2) {
+        val pointHit = state.findPointAt(world, 16f / camera.zoom)
+        if (pointHit != null) {
+            state.beginPointEdit(pointHit.first, pointHit.second, world)
+            return
+        }
+        if (state.editAddPointMode && state.addPointOnSegment(world, 22f / camera.zoom)) {
+            return
+        }
+        val strokeHit = state.findStrokeAt(world, 12f / camera.zoom)
+        if (strokeHit != null) {
+            state.beginStrokeEdit(strokeHit)
+        } else {
+            state.clearPointEditSelection()
+            state.deselectAll()
+        }
+    }
+
     private fun beginTool(event: MotionEvent) {
         if (state.activeTool != Tool.SHAPE_POLYLINE && polylinePoints.isNotEmpty()) {
             commitPolyline(closed = false)
         }
 
         val world = camera.screenToWorld(event.x, event.y)
+        val layer = state.activeLayer()
+        if (layer?.isReference == true &&
+            state.activeTool != Tool.CURSOR &&
+            !state.activeTool.isSelect &&
+            state.activeTool != Tool.EYEDROPPER
+        ) {
+            state.notice = "Reference layer — draw on a drawing layer"
+            return
+        }
         when (state.activeTool) {
             Tool.BRUSH, Tool.SHAPE_CURVE -> beginFreehand(event)
             Tool.ERASE -> state.eraseAt(world, eraseRadius())
@@ -133,8 +165,12 @@ class CanvasView(
             Tool.EYEDROPPER -> state.pickMaterialAt(world, 14f / camera.zoom)
             Tool.CURSOR -> state.cursorWorld = world
             Tool.SELECT_TWEAK -> {
-                state.selectTweakAt(world, 14f / camera.zoom)
-                state.beginTweakDrag(world)
+                if (state.editMode) {
+                    handleEditTap(world)
+                } else {
+                    state.selectTweakAt(world, 14f / camera.zoom)
+                    state.beginTweakDrag(world)
+                }
             }
             Tool.SELECT_BOX, Tool.SELECT_CIRCLE, Tool.SELECT_LASSO -> {
                 marqueeScreen = arrayListOf(Vec2(event.x, event.y))
@@ -165,7 +201,13 @@ class CanvasView(
             Tool.BRUSH, Tool.SHAPE_CURVE -> appendFreehand(event)
             Tool.ERASE -> state.eraseAt(world, eraseRadius())
             Tool.CURSOR -> state.cursorWorld = world
-            Tool.SELECT_TWEAK -> state.dragTweak(world)
+            Tool.SELECT_TWEAK -> {
+                if (!state.editMode) {
+                    state.dragTweak(world)
+                } else if (state.editPointIndex != null) {
+                    state.dragSelectedPoints(world)
+                }
+            }
             Tool.SHAPE_BOX, Tool.SHAPE_CIRCLE, Tool.SHAPE_LINE, Tool.SHAPE_ARC ->
                 activeStroke = previewShape(downWorld, world)
             Tool.SELECT_BOX, Tool.SELECT_CIRCLE -> updateMarquee(Vec2(event.x, event.y))
@@ -193,7 +235,9 @@ class CanvasView(
             Tool.TRIM -> commitCutLasso(trim = true)
             Tool.CARVER -> commitCutLasso(trim = false)
             Tool.INTERPOLATE -> state.commitInterpolation()
-            Tool.SELECT_TWEAK -> state.endTweakDrag()
+            Tool.SELECT_TWEAK -> {
+                if (state.editMode) state.endPointEdit() else state.endTweakDrag()
+            }
             else -> Unit
         }
     }
@@ -270,7 +314,22 @@ class CanvasView(
 
     // --------------------------------------------------------------- shapes
 
-    private fun previewShape(start: Vec2, end: Vec2): Stroke {
+    private fun previewShape(start: Vec2, rawEnd: Vec2): Stroke {
+        val square = state.shapeSnap != ShapeSnap.OFF
+        val end = when (state.activeTool) {
+            Tool.SHAPE_BOX, Tool.SHAPE_CIRCLE -> {
+                if (!square) {
+                    rawEnd
+                } else {
+                    val side = max(abs(rawEnd.x - start.x), abs(rawEnd.y - start.y))
+                    Vec2(
+                        start.x + (if (rawEnd.x < start.x) -side else side),
+                        start.y + (if (rawEnd.y < start.y) -side else side),
+                    )
+                }
+            }
+            else -> state.snapShapePoint(start, rawEnd)
+        }
         val minX = min(start.x, end.x)
         val maxX = max(start.x, end.x)
         val minY = min(start.y, end.y)
@@ -342,7 +401,9 @@ class CanvasView(
         if (polylinePoints.size >= 3 && (nearFirst || doubleTap)) {
             commitPolyline(closed = nearFirst)
         } else {
-            polylinePoints.add(StrokePoint(Vec3(world.x, world.y, 0f), 1f))
+            val last = polylinePoints.last().position
+            val snapped = state.snapShapePoint(Vec2(last.x, last.y), world)
+            polylinePoints.add(StrokePoint(Vec3(snapped.x, snapped.y, 0f), 1f))
             lastPolylineTap = now
             updatePolylinePreview()
         }
@@ -490,6 +551,31 @@ class CanvasView(
         activeStroke = null
         activePoints.clear()
         state.marquee = null
+    }
+
+    fun worldToScreen(world: Vec2): Vec2 = camera.worldToScreen(world)
+
+    /**
+     * World rectangle for a reference bitmap: as large as 70% of the visible
+     * canvas allows, centred on the current view.
+     */
+    fun referenceRect(pixelWidth: Int, pixelHeight: Int): FloatArray {
+        val aspect = if (pixelWidth > 0 && pixelHeight > 0) {
+            pixelWidth.toFloat() / pixelHeight.toFloat()
+        } else {
+            1f
+        }
+        val viewW = surfaceWidth / camera.zoom
+        val viewH = surfaceHeight / camera.zoom
+        var w = viewW * 0.7f
+        var h = w / aspect
+        if (h > viewH * 0.7f) {
+            h = viewH * 0.7f
+            w = h * aspect
+        }
+        val x = camera.offsetX + (viewW - w) * 0.5f
+        val y = camera.offsetY + (viewH - h) * 0.5f
+        return floatArrayOf(x, y, w, h)
     }
 
     fun resetView() {
