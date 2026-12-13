@@ -33,6 +33,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -122,6 +123,8 @@ fun CosmosApp(state: EditorState) {
                 )
                 SelectionOverlay(state)
                 PointEditOverlay(state, canvasView::worldToScreen)
+                CurveTweakOverlay(state, canvasView::worldToScreen)
+                CurveToolBar(state, canvasView)
                 EditPointBar(state)
                 NoticeOverlay(state)
             }
@@ -207,23 +210,116 @@ private fun PointEditOverlay(state: EditorState, worldToScreen: (Vec2) -> Vec2) 
         for (i in stroke.points.indices) {
             val p = stroke.points[i]
             val screen = worldToScreen(Vec2(p.position.x, p.position.y))
+            val center = Offset(screen.x, screen.y)
             val grabbing = i == pointIndex
             val picked = i in selected
+            val radius = if (grabbing) 7.5.dp.toPx() else if (picked) 6.dp.toPx() else 4.5.dp.toPx()
+            // Dark rim first so the handle stays readable on light artwork.
+            drawCircle(Blender.window, center = center, radius = radius + 1.2.dp.toPx())
             drawCircle(
                 color = when {
-                    grabbing -> Blender.warning
-                    picked -> Blender.warning
+                    grabbing || picked -> Blender.warning
                     else -> Blender.accentLight
                 },
-                center = Offset(screen.x, screen.y),
-                radius = if (grabbing) 6.5.dp.toPx() else if (picked) 5.dp.toPx() else 3.5.dp.toPx(),
+                center = center,
+                radius = radius,
             )
             if (!picked && !grabbing) {
-                drawCircle(
-                    color = Blender.window,
-                    center = Offset(screen.x, screen.y),
-                    radius = 1.4.dp.toPx(),
-                )
+                drawCircle(Blender.window, center = center, radius = 1.6.dp.toPx())
+            }
+        }
+    }
+}
+
+/**
+ * The Curve tool's live manipulators: sampled stroke points as cyan dots,
+ * two Bézier handles as diamonds joined to their endpoints, and the
+ * endpoints themselves. The active handle turns amber.
+ */
+@Composable
+private fun CurveTweakOverlay(state: EditorState, worldToScreen: (Vec2) -> Vec2) {
+    val curve = state.curveTweak ?: return
+    val active = state.curveActiveHandle
+    val samples = state.curveStrokePoints()
+
+    Canvas(modifier = Modifier.fillMaxSize()) {
+        for (p in samples) {
+            val s = worldToScreen(p)
+            drawCircle(Blender.accentLight, center = Offset(s.x, s.y), radius = 2.6.dp.toPx())
+        }
+
+        val start = worldToScreen(curve.start)
+        val end = worldToScreen(curve.end)
+        val h1 = worldToScreen(curve.h1)
+        val h2 = worldToScreen(curve.h2)
+
+        drawLine(Blender.accentLight.copy(alpha = 0.55f), start, h1, strokeWidth = 1.dp.toPx())
+        drawLine(Blender.accentLight.copy(alpha = 0.55f), end, h2, strokeWidth = 1.dp.toPx())
+
+        drawDiamond(h1, active == 0)
+        drawDiamond(h2, active == 1)
+        drawCircle(
+            color = if (active == 2) Blender.warning else Blender.accentText,
+            radius = 3.5.dp.toPx(),
+            center = Offset(start.x, start.y),
+        )
+        drawCircle(
+            color = if (active == 3) Blender.warning else Blender.accentText,
+            radius = 3.5.dp.toPx(),
+            center = Offset(end.x, end.y),
+        )
+    }
+}
+
+private fun DrawScope.drawDiamond(center: Offset, active: Boolean) {
+    val radius = if (active) 7.dp.toPx() else 5.5.dp.toPx()
+    val path = Path().apply {
+        moveTo(center.x, center.y - radius)
+        lineTo(center.x + radius, center.y)
+        lineTo(center.x, center.y + radius)
+        lineTo(center.x - radius, center.y)
+        close()
+    }
+    drawPath(path, color = if (active) Blender.warning else Blender.accentLight)
+    drawPath(path, color = Blender.window, style = Stroke(width = 1.dp.toPx()))
+}
+
+/** Bottom bar for the Curve tool: subdivisions, extend, confirm, cancel. */
+@Composable
+private fun CurveToolBar(state: EditorState, canvas: CanvasView) {
+    if (state.curveTweak == null) return
+
+    Box(
+        modifier = Modifier.fillMaxSize().padding(bottom = 40.dp),
+        contentAlignment = Alignment.BottomCenter,
+    ) {
+        Row(
+            modifier = Modifier
+                .background(Blender.popup.copy(alpha = 0.95f), RoundedCornerShape(5.dp))
+                .padding(horizontal = 5.dp, vertical = 3.dp),
+            horizontalArrangement = Arrangement.spacedBy(3.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            EditBarButton("−") {
+                state.setCurveSubdivisions(state.curveSubdivisions - 1)
+                canvas.refreshCurvePreview()
+            }
+            Text(text = "${state.curveSubdivisions}", fontSize = 10.sp, color = Blender.textDim)
+            EditBarButton("+") {
+                state.setCurveSubdivisions(state.curveSubdivisions + 1)
+                canvas.refreshCurvePreview()
+            }
+            EditBarButton("Extend") {
+                state.extendCurve()
+                canvas.refreshCurvePreview()
+            }
+            EditBarButton("Confirm") {
+                state.confirmCurve()
+                canvas.refreshCurvePreview()
+            }
+            EditBarButton("Cancel") {
+                state.cancelCurve()
+                canvas.refreshCurvePreview()
             }
         }
     }

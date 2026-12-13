@@ -90,7 +90,11 @@ class CanvasView(
             }
 
             MotionEvent.ACTION_POINTER_DOWN -> {
-                cancelActiveStroke()
+                if (state.curveTweak != null) {
+                    state.endCurveHandleDrag()
+                } else {
+                    cancelActiveStroke()
+                }
                 state.cancelInterpolation()
                 startGesture(event)
             }
@@ -110,6 +114,7 @@ class CanvasView(
 
             MotionEvent.ACTION_CANCEL -> {
                 cancelActiveStroke()
+                state.cancelCurve()
                 state.cancelInterpolation()
                 state.cancelPointEdit()
                 state.marquee = null
@@ -159,7 +164,26 @@ class CanvasView(
             return
         }
         when (state.activeTool) {
-            Tool.BRUSH, Tool.SHAPE_CURVE -> beginFreehand(event)
+            Tool.BRUSH -> beginFreehand(event)
+            Tool.SHAPE_CURVE -> {
+                when {
+                    state.curveTweak == null -> {
+                        activeStrokeId = state.newStrokeId()
+                        state.beginCurve(world)
+                        refreshCurvePreview()
+                    }
+                    // Extended from the bar: the next drag continues the chain.
+                    state.curveCreating -> {
+                        state.dragCurve(world)
+                        refreshCurvePreview()
+                    }
+                    else -> {
+                        if (!state.beginCurveHandleDrag(world, 18f / camera.zoom)) {
+                            state.notice = "Drag a handle, or Confirm or Cancel the curve"
+                        }
+                    }
+                }
+            }
             Tool.ERASE -> state.eraseAt(world, eraseRadius())
             Tool.FILL -> state.fillAt(world)
             Tool.EYEDROPPER -> state.pickMaterialAt(world, 14f / camera.zoom)
@@ -198,7 +222,13 @@ class CanvasView(
         lastScreenX = event.x
         lastScreenY = event.y
         when (state.activeTool) {
-            Tool.BRUSH, Tool.SHAPE_CURVE -> appendFreehand(event)
+            Tool.BRUSH -> appendFreehand(event)
+            Tool.SHAPE_CURVE -> {
+                if (state.curveActiveHandle != null) {
+                    state.dragCurve(world)
+                    refreshCurvePreview()
+                }
+            }
             Tool.ERASE -> state.eraseAt(world, eraseRadius())
             Tool.CURSOR -> state.cursorWorld = world
             Tool.SELECT_TWEAK -> {
@@ -228,7 +258,21 @@ class CanvasView(
         lastScreenY = event.y
         when (state.activeTool) {
             Tool.BRUSH -> commitFreehand(allowClose = true)
-            Tool.SHAPE_CURVE -> commitFreehand(allowClose = true)
+            Tool.SHAPE_CURVE -> {
+                if (state.curveCreating) {
+                    val curve = state.curveTweak
+                    val dx = if (curve == null) 0f else curve.end.x - curve.start.x
+                    val dy = if (curve == null) 0f else curve.end.y - curve.start.y
+                    if (curve == null || sqrt(dx * dx + dy * dy) < 2f) {
+                        state.cancelCurve()
+                        refreshCurvePreview()
+                    } else {
+                        state.finishCurveDrag()
+                    }
+                } else {
+                    state.endCurveHandleDrag()
+                }
+            }
             Tool.SHAPE_BOX, Tool.SHAPE_CIRCLE, Tool.SHAPE_LINE, Tool.SHAPE_ARC ->
                 commitActiveStroke()
             Tool.SELECT_BOX, Tool.SELECT_CIRCLE, Tool.SELECT_LASSO -> commitMarquee()
@@ -551,6 +595,21 @@ class CanvasView(
         activeStroke = null
         activePoints.clear()
         state.marquee = null
+    }
+
+    /** Rebuilds the live Curve-tool preview from the editor state. */
+    fun refreshCurvePreview() {
+        if (state.curveTweak == null) {
+            activeStroke = null
+            return
+        }
+        val points = state.curveStrokePoints()
+        activeStroke = Stroke(
+            id = activeStrokeId,
+            points = points.map { StrokePoint(Vec3(it.x, it.y, 0f), 1f) },
+            settings = state.strokeSettings(),
+            materialId = state.activeMaterial()?.id ?: 1L,
+        )
     }
 
     fun worldToScreen(world: Vec2): Vec2 = camera.worldToScreen(world)

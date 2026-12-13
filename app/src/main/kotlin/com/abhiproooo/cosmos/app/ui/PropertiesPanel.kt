@@ -620,6 +620,26 @@ private fun ToolTab(state: EditorState) {
             )
         }
 
+        Tool.SHAPE_CURVE -> {
+            PropertyRow("Subdivisions") {
+                NumberField(
+                    value = state.curveSubdivisions.toFloat(),
+                    onChange = { state.setCurveSubdivisions(it.toInt()) },
+                    modifier = Modifier.fillMaxWidth(),
+                    min = 2f,
+                    max = 512f,
+                    step = 1f,
+                    decimals = 0,
+                )
+            }
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = "Drag from start to end, then move the two cyan handles. Extend chains another curve from the end. Confirm commits the whole stroke; Cancel drops it.",
+                fontSize = 10.sp,
+                color = Blender.textFaint,
+            )
+        }
+
         Tool.SHAPE_BOX, Tool.SHAPE_CIRCLE, Tool.SHAPE_LINE,
         Tool.SHAPE_POLYLINE, Tool.SHAPE_ARC -> {
             PropertyRow("Snap") {
