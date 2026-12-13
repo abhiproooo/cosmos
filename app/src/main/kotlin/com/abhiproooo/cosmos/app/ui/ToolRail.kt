@@ -4,15 +4,20 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -22,6 +27,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -40,18 +46,24 @@ import com.abhiproooo.cosmos.app.Tool
 fun ToolRail(state: EditorState, modifier: Modifier = Modifier) {
     var selectOpen by remember { mutableStateOf(false) }
     var shapeOpen by remember { mutableStateOf(false) }
+    val scroll = rememberScrollState()
+    val density = LocalDensity.current
 
-    Column(
+    BoxWithConstraints(
         modifier = modifier
             .width(42.dp)
             .fillMaxHeight()
             .background(Blender.panel),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Top,
     ) {
-        Spacer(modifier = Modifier.height(4.dp))
-
-        RailButton(
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(scroll),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Top,
+        ) {
+            Spacer(modifier = Modifier.height(4.dp))
+            RailButton(
             glyph = Glyph.CURSOR,
             active = state.activeTool == Tool.CURSOR,
             onClick = { state.selectTool(Tool.CURSOR) },
@@ -138,13 +150,29 @@ fun ToolRail(state: EditorState, modifier: Modifier = Modifier) {
             onClick = { state.selectTool(Tool.INTERPOLATE) },
         )
 
-        Spacer(modifier = Modifier.weight(1f))
-        Text(
-            text = "${Tool.total}",
-            fontSize = 8.sp,
-            color = Blender.textFaint,
-            modifier = Modifier.padding(bottom = 6.dp),
-        )
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = "${Tool.total}",
+                fontSize = 8.sp,
+                color = Blender.textFaint,
+                modifier = Modifier.padding(bottom = 6.dp),
+            )
+        }
+
+        if (scroll.maxValue > 0) {
+            val viewportPx = with(density) { maxHeight.toPx() }
+            val fraction = (viewportPx / (viewportPx + scroll.maxValue)).coerceIn(0.1f, 1f)
+            val thumbHeight = maxHeight * fraction
+            val offset = (maxHeight - thumbHeight) * (scroll.value.toFloat() / scroll.maxValue)
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .offset(y = offset)
+                    .width(2.dp)
+                    .height(thumbHeight)
+                    .background(Blender.textFaint.copy(alpha = 0.55f), RoundedCornerShape(1.dp)),
+            )
+        }
     }
 }
 
