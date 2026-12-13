@@ -248,10 +248,10 @@ private fun CurveTweakOverlay(state: EditorState, worldToScreen: (Vec2) -> Vec2)
             drawCircle(Blender.accentLight, center = Offset(s.x, s.y), radius = 2.6.dp.toPx())
         }
 
-        val start = worldToScreen(curve.start)
-        val end = worldToScreen(curve.end)
-        val h1 = worldToScreen(curve.h1)
-        val h2 = worldToScreen(curve.h2)
+        val start = worldToScreen(curve.start).toOffset()
+        val end = worldToScreen(curve.end).toOffset()
+        val h1 = worldToScreen(curve.h1).toOffset()
+        val h2 = worldToScreen(curve.h2).toOffset()
 
         drawLine(Blender.accentLight.copy(alpha = 0.55f), start, h1, strokeWidth = 1.dp.toPx())
         drawLine(Blender.accentLight.copy(alpha = 0.55f), end, h2, strokeWidth = 1.dp.toPx())
@@ -270,6 +270,8 @@ private fun CurveTweakOverlay(state: EditorState, worldToScreen: (Vec2) -> Vec2)
         )
     }
 }
+
+private fun Vec2.toOffset(): Offset = Offset(x, y)
 
 private fun DrawScope.drawDiamond(center: Offset, active: Boolean) {
     val radius = if (active) 7.dp.toPx() else 5.5.dp.toPx()
