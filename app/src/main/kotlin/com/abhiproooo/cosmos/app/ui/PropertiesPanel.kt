@@ -31,6 +31,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -59,7 +60,7 @@ fun PropertiesPanel(state: EditorState, modifier: Modifier = Modifier) {
                     detectDragGestures { change, drag ->
                         change.consume()
                         state.propertiesWidthDp =
-                            (state.propertiesWidthDp - drag.x / density.density).coerceIn(170f, 420f)
+                            (state.propertiesWidthDp - drag.x / density.density).coerceIn(200f, 420f)
                     }
                 },
             contentAlignment = Alignment.Center,
@@ -223,7 +224,7 @@ private fun LayerTab(state: EditorState) {
         NumberField(
             value = layer.opacityAt(frame),
             onChange = { state.setActiveLayerOpacity(it) },
-            modifier = Modifier.width(118.dp),
+            modifier = Modifier.fillMaxWidth(),
             min = 0f,
             max = 1f,
             step = 0.05f,
@@ -234,7 +235,7 @@ private fun LayerTab(state: EditorState) {
         NumberField(
             value = layer.lineOpacity,
             onChange = { state.setActiveLayerLineOpacity(it) },
-            modifier = Modifier.width(118.dp),
+            modifier = Modifier.fillMaxWidth(),
             min = 0f,
             max = 1f,
             step = 0.05f,
@@ -245,7 +246,7 @@ private fun LayerTab(state: EditorState) {
         NumberField(
             value = layer.fillOpacity,
             onChange = { state.setActiveLayerFillOpacity(it) },
-            modifier = Modifier.width(118.dp),
+            modifier = Modifier.fillMaxWidth(),
             min = 0f,
             max = 1f,
             step = 0.05f,
@@ -319,7 +320,7 @@ private fun MaterialTab(state: EditorState) {
         Box {
             Row(
                 modifier = Modifier
-                    .width(118.dp)
+                    .fillMaxWidth()
                     .height(24.dp)
                     .background(Blender.field, RoundedCornerShape(3.dp))
                     .clickable { lineOpen = true }
@@ -428,7 +429,7 @@ private fun BrushTab(state: EditorState) {
         NumberField(
             value = state.brushSize,
             onChange = { state.brushSize = it },
-            modifier = Modifier.width(118.dp),
+            modifier = Modifier.fillMaxWidth(),
             min = 1f,
             max = 48f,
             step = 1f,
@@ -439,7 +440,7 @@ private fun BrushTab(state: EditorState) {
         NumberField(
             value = state.brushStrength,
             onChange = { state.brushStrength = it },
-            modifier = Modifier.width(118.dp),
+            modifier = Modifier.fillMaxWidth(),
             min = 0f,
             max = 1f,
             step = 0.05f,
@@ -481,7 +482,7 @@ private fun ToolTab(state: EditorState) {
                 NumberField(
                     value = state.trimThreshold,
                     onChange = { state.trimThreshold = it },
-                    modifier = Modifier.width(118.dp),
+                    modifier = Modifier.fillMaxWidth(),
                     min = 0f,
                     max = 40f,
                     step = 1f,
@@ -541,7 +542,7 @@ private fun ToolTab(state: EditorState) {
                 NumberField(
                     value = state.interpolateIterations.toFloat(),
                     onChange = { state.interpolateIterations = it.toInt().coerceIn(1, 16) },
-                    modifier = Modifier.width(118.dp),
+                    modifier = Modifier.fillMaxWidth(),
                     min = 1f,
                     max = 16f,
                     step = 1f,
@@ -576,7 +577,7 @@ private fun ChoiceField(
     Box {
         Row(
             modifier = Modifier
-                .width(118.dp)
+                .fillMaxWidth()
                 .height(24.dp)
                 .background(Blender.field, RoundedCornerShape(3.dp))
                 .clickable { open = true }
@@ -623,9 +624,13 @@ private fun PropertyRow(label: String, content: @Composable () -> Unit) {
             text = label,
             fontSize = 12.sp,
             color = Blender.text,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
         )
-        content()
+        Box(modifier = Modifier.weight(1.6f), contentAlignment = Alignment.CenterEnd) {
+            content()
+        }
     }
 }
 

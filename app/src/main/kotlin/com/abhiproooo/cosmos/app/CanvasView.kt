@@ -554,6 +554,8 @@ class CanvasView(
         }
 
         override fun onDrawFrame(gl: GL10?) {
+            val backdrop = state.canvasBackground
+            GLES30.glClearColor(backdrop.r, backdrop.g, backdrop.b, 1f)
             GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT)
             val viewProj = Mat4.screenOrtho(
                 width = surfaceWidth.toFloat(),

@@ -59,3 +59,10 @@ enum class PropertiesTab(val label: String) {
     BRUSH("Brush"),
     TOOL("Tool"),
 }
+
+/** Viewport backdrop presets written straight into glClearColor. */
+enum class CanvasBackground(val label: String, val r: Float, val g: Float, val b: Float) {
+    BLACK("Black", 0.22f, 0.22f, 0.22f),
+    WHITE("White", 0.93f, 0.93f, 0.91f),
+    GREEN("Green", 0.14f, 0.29f, 0.19f),
+}

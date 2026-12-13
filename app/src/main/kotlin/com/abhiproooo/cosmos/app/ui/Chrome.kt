@@ -35,6 +35,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.PopupProperties
+import com.abhiproooo.cosmos.app.CanvasBackground
 import com.abhiproooo.cosmos.app.CanvasView
 import com.abhiproooo.cosmos.app.EditorState
 import com.abhiproooo.cosmos.app.Tool
@@ -173,6 +174,7 @@ fun ViewportHeader(
 ) {
     var modeOpen by remember { mutableStateOf(false) }
     var originOpen by remember { mutableStateOf(false) }
+    var backgroundOpen by remember { mutableStateOf(false) }
 
     Row(
         modifier = Modifier
@@ -259,6 +261,31 @@ fun ViewportHeader(
         }
 
         Spacer(modifier = Modifier.weight(1f))
+
+        Box {
+            HeaderDropdownButton(
+                glyph = Glyph.MONITOR,
+                label = state.canvasBackground.label,
+                open = backgroundOpen,
+                onClick = { backgroundOpen = true },
+            )
+            CosmosDropdown(
+                expanded = backgroundOpen,
+                onDismissRequest = { backgroundOpen = false },
+                width = 170,
+            ) {
+                for (backdrop in CanvasBackground.values()) {
+                    MenuRow(
+                        label = backdrop.label,
+                        checked = state.canvasBackground == backdrop,
+                        onClick = {
+                            backgroundOpen = false
+                            state.canvasBackground = backdrop
+                        },
+                    )
+                }
+            }
+        }
 
         Box {
             HeaderDropdownButton(
