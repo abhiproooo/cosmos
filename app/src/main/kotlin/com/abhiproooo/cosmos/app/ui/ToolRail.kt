@@ -43,13 +43,13 @@ fun ToolRail(state: EditorState, modifier: Modifier = Modifier) {
 
     Column(
         modifier = modifier
-            .width(46.dp)
+            .width(42.dp)
             .fillMaxHeight()
             .background(Blender.panel),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Top,
     ) {
-        Spacer(modifier = Modifier.height(5.dp))
+        Spacer(modifier = Modifier.height(4.dp))
 
         RailButton(
             glyph = Glyph.CURSOR,
@@ -163,7 +163,7 @@ private fun RailButton(
     Box(
         modifier = Modifier
             .padding(vertical = 2.dp)
-            .size(width = 42.dp, height = 38.dp)
+            .size(width = 38.dp, height = 34.dp)
             .background(
                 if (active) Blender.accent else Blender.header,
                 RoundedCornerShape(5.dp),
@@ -173,7 +173,7 @@ private fun RailButton(
     ) {
         CosmosIcon(
             glyph = glyph,
-            modifier = Modifier.size(20.dp),
+            modifier = Modifier.size(18.dp),
             tint = if (active) Blender.accentText else Blender.text,
         )
         if (onCaret != null) {
@@ -205,7 +205,7 @@ private fun ToolGroupMenu(
     DropdownMenu(
         expanded = expanded,
         onDismissRequest = onDismiss,
-        offset = DpOffset(46.dp, (-8).dp),
+        offset = DpOffset(42.dp, (-8).dp),
         modifier = Modifier
             .width(190.dp)
             .background(Blender.popup),

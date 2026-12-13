@@ -28,7 +28,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpOffset
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -66,11 +68,13 @@ fun ChromeTextButton(
     modifier: Modifier = Modifier,
     active: Boolean = false,
     enabled: Boolean = true,
+    height: Dp = 24.dp,
+    fontSize: TextUnit = 12.sp,
     onClick: () -> Unit,
 ) {
     Box(
         modifier = modifier
-            .height(24.dp)
+            .height(height)
             .background(if (active) Blender.accent else Color.Transparent, RoundedCornerShape(4.dp))
             .clickable(enabled = enabled, onClick = onClick)
             .padding(horizontal = 7.dp),
@@ -78,7 +82,7 @@ fun ChromeTextButton(
     ) {
         Text(
             text = label,
-            fontSize = 12.sp,
+            fontSize = fontSize,
             color = if (!enabled) Blender.textFaint else if (active) Blender.accentText else Blender.text,
             maxLines = 1,
         )

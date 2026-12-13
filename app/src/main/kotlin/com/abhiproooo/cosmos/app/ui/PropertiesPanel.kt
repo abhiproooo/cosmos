@@ -41,7 +41,7 @@ import com.abhiproooo.cosmos.core.LineType
 fun PropertiesPanel(state: EditorState, modifier: Modifier = Modifier) {
     Row(
         modifier = modifier
-            .width(292.dp)
+            .width(268.dp)
             .fillMaxHeight()
             .background(Blender.panel),
     ) {
