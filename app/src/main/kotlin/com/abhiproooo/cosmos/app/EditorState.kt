@@ -562,6 +562,7 @@ class EditorState {
                     materialId = activeMaterial()?.id ?: 1L,
                 )
             )
+            notice = "Saved · Edit Mode → Tweak → tap the stroke to edit its points"
         }
         clearCurve()
     }
@@ -713,6 +714,7 @@ class EditorState {
                     closed = shapeTweakClosed(),
                 )
             )
+            notice = "Saved · Edit Mode → Tweak → tap the stroke to edit its points"
         }
         clearShapeTweak()
     }
