@@ -3,6 +3,7 @@ package com.abhiproooo.cosmos.app.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -28,6 +29,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -39,12 +42,36 @@ import com.abhiproooo.cosmos.core.LineType
 
 @Composable
 fun PropertiesPanel(state: EditorState, modifier: Modifier = Modifier) {
+    val density = LocalDensity.current
+
     Row(
         modifier = modifier
-            .width(268.dp)
+            .width(state.propertiesWidthDp.dp)
             .fillMaxHeight()
             .background(Blender.panel),
     ) {
+        Box(
+            modifier = Modifier
+                .width(7.dp)
+                .fillMaxHeight()
+                .background(Blender.window)
+                .pointerInput(Unit) {
+                    detectDragGestures { change, drag ->
+                        change.consume()
+                        state.propertiesWidthDp =
+                            (state.propertiesWidthDp - drag.x / density.density).coerceIn(170f, 420f)
+                    }
+                },
+            contentAlignment = Alignment.Center,
+        ) {
+            Box(
+                modifier = Modifier
+                    .width(2.dp)
+                    .height(46.dp)
+                    .background(Blender.line, RoundedCornerShape(1.dp)),
+            )
+        }
+
         Column(modifier = Modifier.weight(1f).fillMaxHeight()) {
             Row(
                 modifier = Modifier

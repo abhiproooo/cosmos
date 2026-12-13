@@ -75,6 +75,7 @@ class EditorState {
 
     var propertiesTab by mutableStateOf(PropertiesTab.LAYER)
     var propertiesVisible by mutableStateOf(true)
+    var propertiesWidthDp by mutableFloatStateOf(268f)
     var timelineHeightDp by mutableFloatStateOf(58f)
     var fullCanvas by mutableStateOf(false)
     var cursorWorld by mutableStateOf<Vec2?>(null)
