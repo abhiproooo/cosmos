@@ -49,17 +49,17 @@ fun TopBar(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(24.dp)
+            .height(20.dp)
             .background(Blender.header),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(
             modifier = Modifier
-                .size(width = 32.dp, height = 24.dp)
+                .size(width = 28.dp, height = 20.dp)
                 .clickable(onClick = onAbout),
             contentAlignment = Alignment.Center,
         ) {
-            CosmosIcon(Glyph.COSMOS_LOGO, modifier = Modifier.size(17.dp), tint = Blender.text)
+            CosmosIcon(Glyph.COSMOS_LOGO, modifier = Modifier.size(15.dp), tint = Blender.text)
         }
 
         MenubarMenu("File") { close ->
@@ -127,7 +127,7 @@ fun TopBar(
 private fun WorkspaceTab(label: String, active: Boolean, onClick: () -> Unit) {
     Box(
         modifier = Modifier
-            .height(20.dp)
+            .height(18.dp)
             .padding(horizontal = 2.dp)
             .background(if (active) Blender.headerLight else Color.Transparent, RoundedCornerShape(4.dp))
             .border(
@@ -136,7 +136,7 @@ private fun WorkspaceTab(label: String, active: Boolean, onClick: () -> Unit) {
                 shape = RoundedCornerShape(4.dp),
             )
             .clickable(onClick = onClick)
-            .padding(horizontal = 8.dp),
+            .padding(horizontal = 6.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(text = label, fontSize = 10.sp, color = if (active) Blender.text else Blender.textDim)
@@ -153,8 +153,8 @@ private fun MenubarMenu(
         ChromeTextButton(
             label = label,
             active = open,
-            height = 20.dp,
-            fontSize = 11.sp,
+            height = 18.dp,
+            fontSize = 10.sp,
             onClick = { open = true },
         )
         CosmosDropdown(
@@ -179,7 +179,7 @@ fun ViewportHeader(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(28.dp)
+            .height(22.dp)
             .background(Blender.header),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(2.dp),
@@ -322,7 +322,7 @@ fun DatablockHeader(state: EditorState, canvas: () -> CanvasView?) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(30.dp)
+            .height(24.dp)
             .background(Blender.header),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -396,11 +396,11 @@ fun DatablockHeader(state: EditorState, canvas: () -> CanvasView?) {
 
         Spacer(modifier = Modifier.weight(1f))
 
-        Text(text = "Size", fontSize = 10.sp, color = Blender.textDim)
+        Text(text = "Size", fontSize = 9.sp, color = Blender.textDim)
         NumberField(
             value = state.brushSize,
             onChange = { state.brushSize = it },
-            modifier = Modifier.width(96.dp),
+            modifier = Modifier.width(88.dp),
             min = 1f,
             max = 48f,
             step = 1f,
@@ -419,16 +419,16 @@ private fun HeaderDropdownButton(
 ) {
     Row(
         modifier = Modifier
-            .height(22.dp)
+            .height(18.dp)
             .background(if (open) Blender.fieldHover else Blender.headerLight, RoundedCornerShape(4.dp))
             .clickable(onClick = onClick)
-            .padding(horizontal = 6.dp),
+            .padding(horizontal = 5.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(3.dp),
     ) {
-        CosmosIcon(glyph, modifier = Modifier.size(13.dp), tint = Blender.text)
-        Text(text = label, fontSize = 11.sp, color = Blender.text)
-        CosmosIcon(Glyph.CHEVRON_DOWN, modifier = Modifier.size(9.dp), tint = Blender.textDim)
+        CosmosIcon(glyph, modifier = Modifier.size(12.dp), tint = Blender.text)
+        Text(text = label, fontSize = 10.sp, color = Blender.text)
+        CosmosIcon(Glyph.CHEVRON_DOWN, modifier = Modifier.size(8.dp), tint = Blender.textDim)
     }
 }
 
@@ -444,32 +444,32 @@ private fun DatablockButton(
     Row(
         modifier = Modifier
             .width(width)
-            .height(24.dp)
+            .height(20.dp)
             .background(if (open) Blender.fieldHover else Blender.field, RoundedCornerShape(4.dp))
             .clickable(onClick = onClick)
-            .padding(horizontal = 6.dp),
+            .padding(horizontal = 5.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(3.dp),
     ) {
         if (swatch != null) {
             Box(
                 modifier = Modifier
-                    .size(12.dp)
+                    .size(11.dp)
                     .background(Color(swatch), CircleShape)
                     .border(1.dp, Blender.border, CircleShape),
             )
         } else {
-            CosmosIcon(glyph, modifier = Modifier.size(13.dp), tint = Blender.textDim)
+            CosmosIcon(glyph, modifier = Modifier.size(12.dp), tint = Blender.textDim)
         }
         Text(
             text = label,
-            fontSize = 11.sp,
+            fontSize = 10.sp,
             color = Blender.text,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
         )
-        CosmosIcon(Glyph.CHEVRON_DOWN, modifier = Modifier.size(10.dp), tint = Blender.textDim)
+        CosmosIcon(Glyph.CHEVRON_DOWN, modifier = Modifier.size(9.dp), tint = Blender.textDim)
     }
 }
 
@@ -477,14 +477,14 @@ private fun DatablockButton(
 private fun IconToggle(glyph: Glyph, active: Boolean, onClick: () -> Unit) {
     Box(
         modifier = Modifier
-            .size(22.dp)
+            .size(18.dp)
             .background(if (active) Blender.field else Color.Transparent, RoundedCornerShape(4.dp))
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
         CosmosIcon(
             glyph = glyph,
-            modifier = Modifier.size(14.dp),
+            modifier = Modifier.size(12.dp),
             tint = if (active) Blender.text else Blender.textFaint,
         )
     }
