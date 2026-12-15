@@ -360,6 +360,8 @@ private fun CurveOverlay(state: EditorState, worldToScreen: (Vec2) -> Vec2) {
     }
 }
 
+private fun Vec2.toOffset(): Offset = Offset(x, y)
+
 private fun DrawScope.drawHandleDot(center: Offset) {
     drawCircle(Blender.window, center = center, radius = 4.dp.toPx())
     drawCircle(Blender.accentLight, center = center, radius = 2.8.dp.toPx())
