@@ -99,8 +99,8 @@ object CurveEvaluator {
                 }
                 HandleType.VECTOR -> {
                     out[i] = p.copy(
-                        left = prev?.let { p.position + (it - p.position) / 3f } ?: p.left,
-                        right = next?.let { p.position + (it - p.position) / 3f } ?: p.right,
+                        left = prev?.let { p.position + (it - p.position) * (1f / 3f) } ?: p.left,
+                        right = next?.let { p.position + (it - p.position) * (1f / 3f) } ?: p.right,
                     )
                 }
                 else -> Unit
