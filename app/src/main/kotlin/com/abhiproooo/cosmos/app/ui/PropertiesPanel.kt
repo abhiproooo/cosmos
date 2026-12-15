@@ -39,7 +39,10 @@ import com.abhiproooo.cosmos.app.EditorState
 import com.abhiproooo.cosmos.app.PropertiesTab
 import com.abhiproooo.cosmos.app.ShapeSnap
 import com.abhiproooo.cosmos.app.Tool
+import com.abhiproooo.cosmos.core.CurveFill
+import com.abhiproooo.cosmos.core.CurveKind
 import com.abhiproooo.cosmos.core.FlipMode
+import com.abhiproooo.cosmos.core.HandleType
 import com.abhiproooo.cosmos.core.LineType
 
 @Composable
@@ -621,20 +624,85 @@ private fun ToolTab(state: EditorState) {
         }
 
         Tool.SHAPE_CURVE -> {
-            PropertyRow("Subdivisions") {
+            val curve = state.curve
+            SectionHeader("Curve")
+            PropertyRow("Type") {
+                ChoiceField(
+                    value = curve.data.kind.label,
+                    options = CurveKind.values().map { it.label },
+                    onPick = { curve.setKind(CurveKind.values()[it]) },
+                )
+            }
+            PropertyRow("Resolution") {
                 NumberField(
-                    value = state.curveSubdivisions.toFloat(),
-                    onChange = { state.updateCurveSubdivisions(it.toInt()) },
+                    value = curve.data.resolution.toFloat(),
+                    onChange = { curve.setResolution(it.toInt()) },
                     modifier = Modifier.fillMaxWidth(),
                     min = 2f,
-                    max = 512f,
+                    max = 128f,
                     step = 1f,
                     decimals = 0,
                 )
             }
+            if (curve.data.kind == CurveKind.NURBS) {
+                PropertyRow("Order") {
+                    NumberField(
+                        value = curve.data.order.toFloat(),
+                        onChange = { curve.setOrder(it.toInt()) },
+                        modifier = Modifier.fillMaxWidth(),
+                        min = 2f,
+                        max = 8f,
+                        step = 1f,
+                        decimals = 0,
+                    )
+                }
+            }
+            CheckRow("Cyclic", curve.data.cyclic) { curve.toggleCyclic() }
+            PropertyRow("Fill") {
+                ChoiceField(
+                    value = curve.data.fill.label,
+                    options = CurveFill.values().map { it.label },
+                    onPick = { curve.setFill(CurveFill.values()[it]) },
+                )
+            }
+
+            SectionHeader("Point")
+            PropertyRow("Handle") {
+                ChoiceField(
+                    value = curve.activePoint?.handleType?.label ?: HandleType.AUTO.label,
+                    options = HandleType.values().map { it.label },
+                    onPick = { curve.setHandleType(HandleType.values()[it]) },
+                )
+            }
+            CheckRow("Snap Grid", curve.snapToGrid) { curve.toggleSnap() }
+            PropertyRow("Grid") {
+                NumberField(
+                    value = curve.gridSpacing,
+                    onChange = { curve.gridSpacing = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    min = 1f,
+                    max = 512f,
+                    step = 4f,
+                    decimals = 0,
+                )
+            }
+            CheckRow("Proportional", curve.proportional) { curve.toggleProportional() }
+            PropertyRow("Radius") {
+                NumberField(
+                    value = curve.proportionalRadius,
+                    onChange = { curve.proportionalRadius = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    min = 1f,
+                    max = 2000f,
+                    step = 8f,
+                    decimals = 0,
+                )
+            }
+            CheckRow("Show Indices", curve.showIndices) { curve.showIndices = !curve.showIndices }
+
             Spacer(modifier = Modifier.height(4.dp))
             Text(
-                text = "Drag from start to end, then move the two cyan handles. Extend chains another curve from the end. Confirm commits the whole stroke; Cancel drops it.",
+                text = "Tap empty canvas to add a point. Drag points and handles. Double-tap a point to delete, long-press the curve to insert, long-press a handle to cycle its type. Box selects. Done commits as a stroke.",
                 fontSize = 10.sp,
                 color = Blender.textFaint,
             )

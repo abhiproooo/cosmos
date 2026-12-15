@@ -34,6 +34,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -50,12 +51,14 @@ import com.abhiproooo.cosmos.app.ui.TimelinePanel
 import com.abhiproooo.cosmos.app.ui.ToolRail
 import com.abhiproooo.cosmos.app.ui.TopBar
 import com.abhiproooo.cosmos.app.ui.ViewportHeader
+import com.abhiproooo.cosmos.core.CurveKind
 import com.abhiproooo.cosmos.core.Vec2
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import kotlin.math.floor
 
 @Composable
 fun CosmosApp(state: EditorState) {
@@ -123,9 +126,9 @@ fun CosmosApp(state: EditorState) {
                 )
                 SelectionOverlay(state)
                 PointEditOverlay(state, canvasView::worldToScreen)
-                CurveTweakOverlay(state, canvasView::worldToScreen)
+                CurveOverlay(state, canvasView::worldToScreen)
                 ShapeTweakOverlay(state, canvasView::worldToScreen)
-                CurveToolBar(state, canvasView)
+                CurveBar(state, canvasView)
                 ShapeTweakBar(state, canvasView)
                 EditPointBar(state)
                 NoticeOverlay(state)
@@ -290,59 +293,110 @@ private fun ShapeTweakBar(state: EditorState, canvas: CanvasView) {
 }
 
 /**
- * The Curve tool's live manipulators: two Bézier handles as cyan diamonds
- * joined to their endpoints, and the endpoints themselves. The active
- * handle turns amber. Only these four points are shown, whatever the
- * subdivision count.
+ * Curve tool overlay: control points (orange when selected), Bezier handles
+ * for selected points, an optional grid with X/Y axes, and point indices.
  */
 @Composable
-private fun CurveTweakOverlay(state: EditorState, worldToScreen: (Vec2) -> Vec2) {
-    val curve = state.curveTweak ?: return
-    val active = state.curveActiveHandle
+private fun CurveOverlay(state: EditorState, worldToScreen: (Vec2) -> Vec2) {
+    val curve = state.curve.data
+    val selected = state.curve.selected
+    val active = state.curve.activeIndex
+    if (curve.points.isEmpty() && !state.curve.snapToGrid) return
 
     Canvas(modifier = Modifier.fillMaxSize()) {
-        val start = worldToScreen(curve.start).toOffset()
-        val end = worldToScreen(curve.end).toOffset()
-        val h1 = worldToScreen(curve.h1).toOffset()
-        val h2 = worldToScreen(curve.h2).toOffset()
+        if (state.curve.snapToGrid) drawCurveGrid(state, worldToScreen)
 
-        drawLine(Blender.accentLight.copy(alpha = 0.55f), start, h1, strokeWidth = 1.dp.toPx())
-        drawLine(Blender.accentLight.copy(alpha = 0.55f), end, h2, strokeWidth = 1.dp.toPx())
+        // Handles belong to selected (or active) points.
+        if (curve.kind == CurveKind.BEZIER) {
+            for (i in curve.points.indices) {
+                if (i !in selected && i != active) continue
+                val point = curve.points[i]
+                val center = worldToScreen(point.position).toOffset()
+                val left = worldToScreen(point.left).toOffset()
+                val right = worldToScreen(point.right).toOffset()
+                drawLine(Blender.accentLight.copy(alpha = 0.55f), center, left, 1.dp.toPx())
+                drawLine(Blender.accentLight.copy(alpha = 0.55f), center, right, 1.dp.toPx())
+                drawHandleDot(left)
+                drawHandleDot(right)
+            }
+        }
 
-        drawDiamond(h1, active == 0)
-        drawDiamond(h2, active == 1)
-        drawCircle(
-            color = if (active == 2) Blender.warning else Blender.accentText,
-            radius = 3.5.dp.toPx(),
-            center = Offset(start.x, start.y),
-        )
-        drawCircle(
-            color = if (active == 3) Blender.warning else Blender.accentText,
-            radius = 3.5.dp.toPx(),
-            center = Offset(end.x, end.y),
-        )
+        for (i in curve.points.indices) {
+            val position = worldToScreen(curve.points[i].position).toOffset()
+            val isSelected = i in selected
+            val isActive = i == active
+            val radius = when {
+                isActive -> 6.5.dp.toPx()
+                isSelected -> 5.5.dp.toPx()
+                else -> 4.dp.toPx()
+            }
+            drawCircle(Blender.window, center = position, radius = radius + 1.2.dp.toPx())
+            drawCircle(
+                color = if (isSelected) Blender.warning else Blender.accentLight,
+                center = position,
+                radius = radius,
+            )
+            if (isActive) {
+                drawCircle(Blender.accentText, center = position, radius = 2.dp.toPx())
+            }
+        }
+
+        if (state.curve.showIndices && curve.points.isNotEmpty()) {
+            val paint = android.graphics.Paint().apply {
+                color = android.graphics.Color.WHITE
+                textSize = 10.sp.toPx()
+                isAntiAlias = true
+            }
+            for (i in curve.points.indices) {
+                val position = worldToScreen(curve.points[i].position)
+                drawContext.canvas.nativeCanvas.drawText(
+                    "$i",
+                    position.x + 8.dp.toPx(),
+                    position.y - 8.dp.toPx(),
+                    paint,
+                )
+            }
+        }
     }
 }
 
-private fun Vec2.toOffset(): Offset = Offset(x, y)
-
-private fun DrawScope.drawDiamond(center: Offset, active: Boolean) {
-    val radius = if (active) 7.dp.toPx() else 5.5.dp.toPx()
-    val path = Path().apply {
-        moveTo(center.x, center.y - radius)
-        lineTo(center.x + radius, center.y)
-        lineTo(center.x, center.y + radius)
-        lineTo(center.x - radius, center.y)
-        close()
-    }
-    drawPath(path, color = if (active) Blender.warning else Blender.accentLight)
-    drawPath(path, color = Blender.window, style = Stroke(width = 1.dp.toPx()))
+private fun DrawScope.drawHandleDot(center: Offset) {
+    drawCircle(Blender.window, center = center, radius = 4.dp.toPx())
+    drawCircle(Blender.accentLight, center = center, radius = 2.8.dp.toPx())
 }
 
-/** Bottom bar for the Curve tool: subdivisions, extend, confirm, cancel. */
+/** Grid + X/Y axes for the Curve tool, shown while snapping is on. */
+private fun DrawScope.drawCurveGrid(state: EditorState, worldToScreen: (Vec2) -> Vec2) {
+    val origin = worldToScreen(Vec2(0f, 0f))
+    val unit = worldToScreen(Vec2(1f, 0f)).x - origin.x
+    if (unit <= 0f) return
+
+    val step = state.curve.gridSpacing.coerceAtLeast(1f) * unit
+    if (step > 4f) {
+        val grid = Color(0x33FFFFFF)
+        var x = origin.x - floor(origin.x / step) * step
+        while (x < size.width) {
+            drawLine(grid, Offset(x, 0f), Offset(x, size.height), 1f)
+            x += step
+        }
+        var y = origin.y - floor(origin.y / step) * step
+        while (y < size.height) {
+            drawLine(grid, Offset(0f, y), Offset(size.width, y), 1f)
+            y += step
+        }
+    }
+    if (origin.x in 0f..size.width) {
+        drawLine(Color(0xFFB3564A), Offset(origin.x, 0f), Offset(origin.x, size.height), 1.4f)
+    }
+    if (origin.y in 0f..size.height) {
+        drawLine(Color(0xFF5E9E52), Offset(0f, origin.y), Offset(size.width, origin.y), 1.4f)
+    }
+}
+
+/** Curve tool action bar: undo/redo, selection, box, snap, confirm and cancel. */
 @Composable
-private fun CurveToolBar(state: EditorState, canvas: CanvasView) {
-    if (state.curveTweak == null) return
+private fun CurveBar(state: EditorState, canvas: CanvasView) {
+    if (state.activeTool != Tool.SHAPE_CURVE) return
 
     Box(
         modifier = Modifier.fillMaxSize().padding(bottom = 40.dp),
@@ -355,24 +409,27 @@ private fun CurveToolBar(state: EditorState, canvas: CanvasView) {
             horizontalArrangement = Arrangement.spacedBy(3.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            EditBarButton("−") {
-                state.updateCurveSubdivisions(state.curveSubdivisions - 1)
+            EditBarButton("↶", enabled = state.curve.canUndo) {
+                state.curve.undo()
                 canvas.refreshCurvePreview()
             }
-            Text(text = "${state.curveSubdivisions}", fontSize = 10.sp, color = Blender.textDim)
-            EditBarButton("+") {
-                state.updateCurveSubdivisions(state.curveSubdivisions + 1)
+            EditBarButton("↷", enabled = state.curve.canRedo) {
+                state.curve.redo()
                 canvas.refreshCurvePreview()
             }
-            EditBarButton("Extend") {
-                state.extendCurve()
+            EditBarButton("All") { state.curve.selectAll() }
+            EditBarButton("None") { state.curve.clearSelection() }
+            EditBarButton("Del") {
+                state.curve.deleteSelected()
                 canvas.refreshCurvePreview()
             }
-            EditBarButton("Confirm") {
-                state.confirmCurve()
+            EditBarButton("Box", active = state.curve.boxMode) { state.curve.toggleBoxMode() }
+            EditBarButton("Snap", active = state.curve.snapToGrid) { state.curve.toggleSnap() }
+            EditBarButton("Done") {
+                state.commitCurve()
                 canvas.refreshCurvePreview()
             }
-            EditBarButton("Cancel") {
+            EditBarButton("X") {
                 state.cancelCurve()
                 canvas.refreshCurvePreview()
             }
@@ -420,17 +477,29 @@ private fun EditPointBar(state: EditorState) {
 private fun EditBarButton(
     label: String,
     active: Boolean = false,
+    enabled: Boolean = true,
     onClick: () -> Unit,
 ) {
     Box(
         modifier = Modifier
             .height(22.dp)
-            .background(if (active) Blender.accent else Blender.headerLight, RoundedCornerShape(4.dp))
-            .clickable(onClick = onClick)
+            .background(
+                when {
+                    active -> Blender.accent
+                    enabled -> Blender.headerLight
+                    else -> Blender.headerLight.copy(alpha = 0.4f)
+                },
+                RoundedCornerShape(4.dp),
+            )
+            .clickable(enabled = enabled, onClick = onClick)
             .padding(horizontal = 7.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Text(text = label, fontSize = 10.sp, color = Blender.text)
+        Text(
+            text = label,
+            fontSize = 10.sp,
+            color = if (enabled) Blender.text else Blender.textDim.copy(alpha = 0.5f),
+        )
     }
 }
 

@@ -90,8 +90,9 @@ class CanvasView(
             }
 
             MotionEvent.ACTION_POINTER_DOWN -> {
-                if (state.curveTweak != null) {
-                    state.endCurveHandleDrag()
+                if (state.curve.hasCurve) {
+                    state.curve.endDrag()
+                    curveDragging = false
                 } else if (state.shapeTweak != null) {
                     state.endShapeHandleDrag()
                 } else {
@@ -117,6 +118,7 @@ class CanvasView(
             MotionEvent.ACTION_CANCEL -> {
                 cancelActiveStroke()
                 state.cancelCurve()
+                resetCurveInput()
                 state.cancelShapeTweak()
                 state.cancelInterpolation()
                 state.cancelPointEdit()
@@ -157,7 +159,7 @@ class CanvasView(
         }
         // A tweak owns the preview; otherwise drop any left over from a
         // confirmed or cancelled shape before the tool builds a new one.
-        if (state.shapeTweak == null && state.curveTweak == null) activeStroke = null
+        if (state.shapeTweak == null && !state.curve.hasCurve) activeStroke = null
 
         val world = camera.screenToWorld(event.x, event.y)
         val layer = state.activeLayer()
@@ -171,20 +173,7 @@ class CanvasView(
         }
         when (state.activeTool) {
             Tool.BRUSH -> beginFreehand(event)
-            Tool.SHAPE_CURVE -> {
-                when {
-                    state.curveTweak == null -> {
-                        activeStrokeId = state.newStrokeId()
-                        state.beginCurve(world)
-                        refreshCurvePreview()
-                    }
-                    else -> {
-                        if (!state.beginCurveHandleDrag(world, 18f / camera.zoom)) {
-                            state.notice = "Drag a handle, or Confirm or Cancel the curve"
-                        }
-                    }
-                }
-            }
+            Tool.SHAPE_CURVE -> beginCurveInput(event, world)
             Tool.ERASE -> state.eraseAt(world, eraseRadius())
             Tool.FILL -> state.fillAt(world)
             Tool.EYEDROPPER -> state.pickMaterialAt(world, 14f / camera.zoom)
@@ -232,12 +221,7 @@ class CanvasView(
         lastScreenY = event.y
         when (state.activeTool) {
             Tool.BRUSH -> appendFreehand(event)
-            Tool.SHAPE_CURVE -> {
-                if (state.curveActiveHandle != null) {
-                    state.dragCurve(world)
-                    refreshCurvePreview()
-                }
-            }
+            Tool.SHAPE_CURVE -> updateCurveInput(event, world)
             Tool.ERASE -> state.eraseAt(world, eraseRadius())
             Tool.CURSOR -> state.cursorWorld = world
             Tool.SELECT_TWEAK -> {
@@ -274,21 +258,7 @@ class CanvasView(
         val world = camera.screenToWorld(event.x, event.y)
         when (state.activeTool) {
             Tool.BRUSH -> commitFreehand(allowClose = true)
-            Tool.SHAPE_CURVE -> {
-                if (state.curveCreating) {
-                    val curve = state.curveTweak
-                    val dx = if (curve == null) 0f else curve.end.x - curve.start.x
-                    val dy = if (curve == null) 0f else curve.end.y - curve.start.y
-                    if (curve == null || sqrt(dx * dx + dy * dy) < 2f) {
-                        state.cancelCurve()
-                        refreshCurvePreview()
-                    } else {
-                        state.finishCurveDrag()
-                    }
-                } else {
-                    state.endCurveHandleDrag()
-                }
-            }
+            Tool.SHAPE_CURVE -> endCurveInput(world)
             Tool.SHAPE_BOX, Tool.SHAPE_CIRCLE, Tool.SHAPE_LINE, Tool.SHAPE_ARC -> {
                 if (state.shapeTweakHandle != null) {
                     state.endShapeHandleDrag()
@@ -312,6 +282,132 @@ class CanvasView(
             }
             else -> Unit
         }
+    }
+
+    // ------------------------------------------------------------ curve tool
+
+    private var curveDownTime = 0L
+    private var curveDownWorld = Vec2.ZERO
+    private var curvePendingInsert = false
+    private var curveDragging = false
+    private var curveHandleHeld: Int? = null
+    private var lastCurveTapPoint: Int? = null
+    private var lastCurveTapTime = 0L
+
+    private fun curveRadius(): Float = 16f / camera.zoom
+
+    private fun resetCurveInput() {
+        curvePendingInsert = false
+        curveDragging = false
+        curveHandleHeld = null
+        lastCurveTapPoint = null
+    }
+
+    /** Press: pick a point or handle, add a point, or arm an insert. */
+    private fun beginCurveInput(event: MotionEvent, world: Vec2) {
+        curveDownTime = System.currentTimeMillis()
+        curveDownWorld = world
+        curvePendingInsert = false
+        curveDragging = false
+        curveHandleHeld = null
+
+        if (state.curve.boxMode) {
+            marqueeScreen = arrayListOf(Vec2(event.x, event.y))
+            updateMarquee(Vec2(event.x, event.y))
+            return
+        }
+
+        val radius = curveRadius()
+        val point = state.curve.hitPoint(world, radius)
+        val handle = state.curve.hitHandle(world, radius)
+
+        // Double-tapping a point deletes it.
+        if (point != null && point == lastCurveTapPoint &&
+            curveDownTime - lastCurveTapTime < 320L
+        ) {
+            state.curve.deletePoint(point)
+            lastCurveTapPoint = null
+            refreshCurvePreview()
+            return
+        }
+        lastCurveTapPoint = point
+        lastCurveTapTime = curveDownTime
+
+        if (handle != null) curveHandleHeld = handle
+        if (state.curve.beginDrag(world, radius)) {
+            curveDragging = true
+            if (point != null || handle != null) {
+                performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP)
+            }
+        } else if (state.curve.distanceToCurve(world) <= radius) {
+            // Pressed on the curve: short tap adds, long press inserts.
+            curvePendingInsert = true
+        } else {
+            if (!state.curve.hasCurve) activeStrokeId = state.newStrokeId()
+            state.curve.addPoint(world)
+            state.curve.beginDrag(world, radius)
+            curveDragging = true
+        }
+        refreshCurvePreview()
+    }
+
+    /** Move: drag the pick, pull a point off the curve, or grow the marquee. */
+    private fun updateCurveInput(event: MotionEvent, world: Vec2) {
+        if (state.curve.boxMode) {
+            marqueeScreen.add(Vec2(event.x, event.y))
+            updateMarquee(Vec2(event.x, event.y))
+            return
+        }
+        if (curveDragging) {
+            state.curve.dragTo(world)
+            refreshCurvePreview()
+            return
+        }
+        if (curvePendingInsert && (world - curveDownWorld).length() > 12f / camera.zoom) {
+            curvePendingInsert = false
+            state.curve.addPoint(curveDownWorld)
+            state.curve.beginDrag(curveDownWorld, curveRadius())
+            curveDragging = true
+            state.curve.dragTo(world)
+            refreshCurvePreview()
+        }
+    }
+
+    /** Release: finish the drag, insert or add, delete, or select in the box. */
+    private fun endCurveInput(world: Vec2) {
+        val held = System.currentTimeMillis() - curveDownTime
+        val wasDragging = curveDragging
+        val pending = curvePendingInsert
+        val handleHeld = curveHandleHeld
+        val moved = (world - curveDownWorld).length()
+        curveDragging = false
+        curvePendingInsert = false
+        curveHandleHeld = null
+
+        if (state.curve.boxMode) {
+            if (moved < 2f / camera.zoom) {
+                val hit = state.curve.hitPoint(world, curveRadius())
+                if (hit != null) state.curve.selectOnly(hit) else state.curve.clearSelection()
+            } else {
+                state.curve.selectInBox(downWorld, world)
+            }
+            state.marquee = null
+            marqueeScreen = ArrayList()
+            return
+        }
+
+        if (wasDragging) {
+            state.curve.endDrag()
+            // A held handle cycles its type instead of moving.
+            if (handleHeld != null && held >= 500L && moved < 8f / camera.zoom) {
+                state.curve.cycleHandleType()
+            }
+        } else if (pending && held >= 500L) {
+            state.curve.insertAt(curveDownWorld, curveRadius())
+        } else if (pending) {
+            state.curve.addPoint(curveDownWorld)
+        }
+        refreshCurvePreview()
     }
 
     // ------------------------------------------------------------- freehand
@@ -516,6 +612,12 @@ class CanvasView(
                 current,
                 Vec2(start.x, current.y),
             )
+            Tool.SHAPE_CURVE -> listOf(
+                start,
+                Vec2(current.x, start.y),
+                current,
+                Vec2(start.x, current.y),
+            )
             Tool.SELECT_CIRCLE -> {
                 val cx = start.x
                 val cy = start.y
@@ -620,11 +722,11 @@ class CanvasView(
 
     /** Rebuilds the live Curve-tool preview from the editor state. */
     fun refreshCurvePreview() {
-        if (state.curveTweak == null) {
+        if (!state.curve.hasCurve) {
             activeStroke = null
             return
         }
-        val points = state.curveStrokePoints()
+        val points = state.curve.sampled()
         activeStroke = Stroke(
             id = activeStrokeId,
             points = points.map { StrokePoint(Vec3(it.x, it.y, 0f), 1f) },

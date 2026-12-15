@@ -1,0 +1,464 @@
+package com.abhiproooo.cosmos.app
+
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import com.abhiproooo.cosmos.core.CurveData
+import com.abhiproooo.cosmos.core.CurveEvaluator
+import com.abhiproooo.cosmos.core.CurveFill
+import com.abhiproooo.cosmos.core.CurveKind
+import com.abhiproooo.cosmos.core.CurvePoint
+import com.abhiproooo.cosmos.core.HandleType
+import com.abhiproooo.cosmos.core.Vec2
+import kotlin.math.round
+import kotlin.math.sqrt
+
+/**
+ * Editable state of the Curve tool: control points, selection, handle
+ * dragging and its own undo stack.
+ *
+ * All geometry lives in [CurveData]; the editor only stores the transient
+ * interaction state (pick, drag origin, modes). Undo snapshots are immutable
+ * [CurveData] values, capped at [UNDO_LIMIT] steps.
+ */
+class CurveEditor {
+
+    var data by mutableStateOf(CurveData())
+        private set
+
+    var selected by mutableStateOf<Set<Int>>(emptySet())
+        private set
+
+    /** The point whose handles are active, or null. */
+    var activeIndex by mutableStateOf<Int?>(null)
+        private set
+
+    /** 0 = left handle, 1 = right handle, null = none. */
+    var activeHandle by mutableStateOf<Int?>(null)
+        private set
+
+    var boxMode by mutableStateOf(false)
+        private set
+
+    var snapToGrid by mutableStateOf(false)
+    var gridSpacing by mutableFloatStateOf(32f)
+    var proportional by mutableStateOf(false)
+    var proportionalRadius by mutableFloatStateOf(96f)
+    var showIndices by mutableStateOf(false)
+
+    private val undoStack = ArrayDeque<CurveData>()
+    private val redoStack = ArrayDeque<CurveData>()
+
+    private var dragBase: CurveData? = null
+    private var dragOrigin: Vec2? = null
+    private var dragPoint: Int? = null
+    private var dragHandle: Int? = null
+
+    val canUndo: Boolean get() = undoStack.isNotEmpty()
+    val canRedo: Boolean get() = redoStack.isNotEmpty()
+    val hasCurve: Boolean get() = data.points.isNotEmpty()
+    val activePoint: CurvePoint? get() = activeIndex?.let { data.points.getOrNull(it) }
+
+    /** The curve as a sampled polyline, with auto handles resolved. */
+    fun sampled(): List<Vec2> = CurveEvaluator.sample(data)
+
+    fun toggleBoxMode() {
+        boxMode = !boxMode
+    }
+
+    fun toggleSnap() {
+        snapToGrid = !snapToGrid
+    }
+
+    fun toggleProportional() {
+        proportional = !proportional
+    }
+
+    // ------------------------------------------------------------ selection
+
+    fun selectOnly(index: Int) {
+        selected = setOf(index)
+        activeIndex = index
+        activeHandle = null
+    }
+
+    fun selectAll() {
+        selected = data.points.indices.toSet()
+        activeIndex = selected.firstOrNull()
+        activeHandle = null
+    }
+
+    fun clearSelection() {
+        selected = emptySet()
+        activeIndex = null
+        activeHandle = null
+    }
+
+    /** Selects every point inside the world rectangle [a]..[b]. */
+    fun selectInBox(a: Vec2, b: Vec2) {
+        val minX = minOf(a.x, b.x)
+        val maxX = maxOf(a.x, b.x)
+        val minY = minOf(a.y, b.y)
+        val maxY = maxOf(a.y, b.y)
+        val hits = data.points.indices.filter {
+            val p = data.points[it].position
+            p.x in minX..maxX && p.y in minY..maxY
+        }.toSet()
+        selected = hits
+        activeIndex = hits.firstOrNull()
+        activeHandle = null
+    }
+
+    /** Nearest control point to [world] within [radius]. */
+    fun hitPoint(world: Vec2, radius: Float): Int? {
+        var best: Int? = null
+        var bestDistance = radius * radius
+        for (i in data.points.indices) {
+            val p = data.points[i].position
+            val dx = p.x - world.x
+            val dy = p.y - world.y
+            val d = dx * dx + dy * dy
+            if (d <= bestDistance) {
+                bestDistance = d
+                best = i
+            }
+        }
+        return best
+    }
+
+    /** Handle (0 left, 1 right) of the active point near [world], or null. */
+    fun hitHandle(world: Vec2, radius: Float): Int? {
+        val index = activeIndex ?: return null
+        val point = data.points.getOrNull(index) ?: return null
+        val radiusSq = radius * radius
+        val leftDx = point.left.x - world.x
+        val leftDy = point.left.y - world.y
+        val left = leftDx * leftDx + leftDy * leftDy
+        val rightDx = point.right.x - world.x
+        val rightDy = point.right.y - world.y
+        val right = rightDx * rightDx + rightDy * rightDy
+        return when {
+            left <= radiusSq && left <= right -> 0
+            right <= radiusSq -> 1
+            else -> null
+        }
+    }
+
+    /** Distance from [world] to the sampled curve, in world units. */
+    fun distanceToCurve(world: Vec2): Float {
+        val samples = sampled()
+        if (samples.size < 2) return Float.MAX_VALUE
+        var best = Float.MAX_VALUE
+        for (i in 0 until samples.size - 1) {
+            val a = samples[i]
+            val b = samples[i + 1]
+            val abx = b.x - a.x
+            val aby = b.y - a.y
+            val lengthSq = abx * abx + aby * aby
+            val t = if (lengthSq < 1e-6f) 0f else {
+                (((world.x - a.x) * abx + (world.y - a.y) * aby) / lengthSq).coerceIn(0f, 1f)
+            }
+            val dx = world.x - (a.x + abx * t)
+            val dy = world.y - (a.y + aby * t)
+            val d = dx * dx + dy * dy
+            if (d < best) best = d
+        }
+        return sqrt(best)
+    }
+
+    // ---------------------------------------------------------------- edits
+
+    /** Adds a point at [world] and makes it the active one. */
+    fun addPoint(world: Vec2) {
+        pushUndo()
+        val next = CurveEvaluator.resolved(data.copy(points = data.points + CurvePoint(position = snap(world))))
+        data = next
+        selectOnly(data.points.lastIndex)
+    }
+
+    fun deletePoint(index: Int) {
+        if (index !in data.points.indices) return
+        selected = setOf(index)
+        deleteSelected()
+    }
+
+    fun deleteSelected() {
+        if (selected.isEmpty()) return
+        pushUndo()
+        val remaining = data.points.filterIndexed { index, _ -> index !in selected }
+        data = CurveEvaluator.resolved(data.copy(points = remaining))
+        clearSelection()
+    }
+
+    /** Inserts a point on the nearest segment to [world] within [radius]. */
+    fun insertAt(world: Vec2, radius: Float): Boolean {
+        if (data.points.size < 2) return false
+        val segments = if (data.cyclic) data.points.size else data.points.size - 1
+        var bestSegment = -1
+        var bestT = 0f
+        var bestDistance = radius * radius
+        val steps = 24
+
+        for (i in 0 until segments) {
+            val a = data.points[i]
+            val b = data.points[(i + 1) % data.points.size]
+            for (s in 0..steps) {
+                val t = s.toFloat() / steps
+                val p = when (data.kind) {
+                    CurveKind.BEZIER -> CurveEvaluator.bezier(a.position, a.right, b.left, b.position, t)
+                    else -> Vec2(
+                        a.position.x + (b.position.x - a.position.x) * t,
+                        a.position.y + (b.position.y - a.position.y) * t,
+                    )
+                }
+                val dx = p.x - world.x
+                val dy = p.y - world.y
+                val d = dx * dx + dy * dy
+                if (d <= bestDistance) {
+                    bestDistance = d
+                    bestSegment = i
+                    bestT = t
+                }
+            }
+        }
+        if (bestSegment < 0) return false
+
+        pushUndo()
+        val a = data.points[bestSegment]
+        val b = data.points[(bestSegment + 1) % data.points.size]
+        val points = data.points.toMutableList()
+        val insertIndex = bestSegment + 1
+        if (data.kind == CurveKind.BEZIER) {
+            val split = CurveEvaluator.splitBezier(a, b, bestT)
+            points[bestSegment] = a.copy(right = split.previousRight)
+            val nextIndex = insertIndex % points.size
+            points[nextIndex] = b.copy(left = split.nextLeft)
+            points.add(
+                insertIndex,
+                CurvePoint(split.position, split.left, split.right, HandleType.ALIGNED),
+            )
+        } else {
+            points.add(
+                insertIndex,
+                CurvePoint(
+                    Vec2(
+                        a.position.x + (b.position.x - a.position.x) * bestT,
+                        a.position.y + (b.position.y - a.position.y) * bestT,
+                    )
+                ),
+            )
+        }
+        data = CurveEvaluator.resolved(data.copy(points = points))
+        selectOnly(insertIndex)
+        return true
+    }
+
+    /** Cycles the active point through Free, Aligned, Vector and Auto. */
+    fun cycleHandleType() {
+        val index = activeIndex ?: return
+        val point = data.points.getOrNull(index) ?: return
+        setHandleType(point.handleType.let { HandleType.values()[(it.ordinal + 1) % HandleType.values().size] })
+    }
+
+    fun setHandleType(type: HandleType) {
+        val indices = if (selected.isEmpty()) listOfNotNull(activeIndex) else selected.toList()
+        if (indices.isEmpty()) return
+        pushUndo()
+        val points = data.points.toMutableList()
+        for (index in indices) {
+            points[index] = points[index].copy(handleType = type)
+        }
+        data = CurveEvaluator.resolved(data.copy(points = points))
+    }
+
+    // ------------------------------------------------------- drag handling
+
+    /**
+     * Starts dragging a handle (of the active point) or a control point.
+     * Points in the current selection move together.
+     */
+    fun beginDrag(world: Vec2, radius: Float): Boolean {
+        val handle = hitHandle(world, radius)
+        val point = if (handle != null) activeIndex else hitPoint(world, radius)
+        if (point == null) return false
+        if (handle == null && point !in selected) selectOnly(point)
+        if (handle != null) activeHandle = handle
+        dragBase = data
+        dragOrigin = world
+        dragPoint = point
+        dragHandle = handle
+        return true
+    }
+
+    /** Updates the drag from [world]; the base curve is never compounded. */
+    fun dragTo(world: Vec2) {
+        val base = dragBase ?: return
+        val origin = dragOrigin ?: return
+        val primary = dragPoint ?: return
+        var dx = world.x - origin.x
+        var dy = world.y - origin.y
+
+        val handle = dragHandle
+        if (handle != null) {
+            val basePoint = base.points[primary]
+            val start = if (handle == 0) basePoint.left else basePoint.right
+            val target = snap(Vec2(start.x + dx, start.y + dy))
+            val points = base.points.toMutableList()
+            points[primary] = handleDrag(basePoint, handle, target)
+            data = CurveEvaluator.resolved(base.copy(points = points))
+            return
+        }
+
+        if (snapToGrid) {
+            val target = snap(Vec2(base.points[primary].position.x + dx, base.points[primary].position.y + dy))
+            dx = target.x - base.points[primary].position.x
+            dy = target.y - base.points[primary].position.y
+        }
+
+        val center = base.points[primary].position
+        val points = base.points.toMutableList()
+        for (i in base.points.indices) {
+            val p = base.points[i]
+            val weight = when {
+                i in selected -> 1f
+                proportional -> {
+                    val distance = (p.position - center).length()
+                    if (distance >= proportionalRadius) {
+                        0f
+                    } else {
+                        val t = 1f - distance / proportionalRadius
+                        t * t * (3f - 2f * t)
+                    }
+                }
+                else -> 0f
+            }
+            if (weight <= 0f) continue
+            val move = Vec2(dx * weight, dy * weight)
+            points[i] = p.copy(
+                position = p.position + move,
+                left = p.left + move,
+                right = p.right + move,
+            )
+        }
+        data = CurveEvaluator.resolved(base.copy(points = points))
+    }
+
+    /** Ends a drag and records it as one undo step. */
+    fun endDrag() {
+        val base = dragBase
+        dragBase = null
+        dragOrigin = null
+        dragPoint = null
+        dragHandle = null
+        if (base != null && base != data) {
+            undoStack.addLast(base)
+            while (undoStack.size > UNDO_LIMIT) undoStack.removeFirst()
+            redoStack.clear()
+        }
+    }
+
+    /** Applies the handle-type rules to a dragged handle. */
+    private fun handleDrag(point: CurvePoint, handle: Int, target: Vec2): CurvePoint {
+        val type = when (point.handleType) {
+            HandleType.AUTO, HandleType.VECTOR -> HandleType.FREE
+            else -> point.handleType
+        }
+        var updated = when (handle) {
+            0 -> point.copy(left = target, handleType = type)
+            else -> point.copy(right = target, handleType = type)
+        }
+        if (type == HandleType.ALIGNED) {
+            val other = if (handle == 0) updated.right else updated.left
+            val otherLength = (other - updated.position).length()
+            val direction = target - updated.position
+            if (direction.length() > 1e-4f) {
+                val mirrored = updated.position - direction.normalized() * otherLength
+                updated = if (handle == 0) updated.copy(right = mirrored) else updated.copy(left = mirrored)
+            }
+        }
+        return updated
+    }
+
+    private fun snap(p: Vec2): Vec2 {
+        if (!snapToGrid) return p
+        val spacing = gridSpacing.coerceAtLeast(1f)
+        return Vec2(round(p.x / spacing) * spacing, round(p.y / spacing) * spacing)
+    }
+
+    // --------------------------------------------------------------- undo
+
+    fun undo() {
+        if (undoStack.isEmpty()) return
+        val previous = undoStack.removeLast()
+        redoStack.addLast(data)
+        data = previous
+        sanitizeSelection()
+    }
+
+    fun redo() {
+        if (redoStack.isEmpty()) return
+        val next = redoStack.removeLast()
+        undoStack.addLast(data)
+        data = next
+        sanitizeSelection()
+    }
+
+    private fun pushUndo() {
+        undoStack.addLast(data)
+        while (undoStack.size > UNDO_LIMIT) undoStack.removeFirst()
+        redoStack.clear()
+    }
+
+    private fun sanitizeSelection() {
+        selected = selected.filter { it in data.points.indices }.toSet()
+        val active = activeIndex
+        if (active == null || active !in data.points.indices) {
+            activeIndex = selected.firstOrNull()
+        }
+        if (activeHandle != null && activeIndex == null) activeHandle = null
+    }
+
+    // ---------------------------------------------------------- properties
+
+    fun setKind(kind: CurveKind) {
+        pushUndo()
+        data = CurveEvaluator.resolved(data.copy(kind = kind))
+    }
+
+    fun setResolution(resolution: Int) {
+        data = data.copy(resolution = resolution.coerceIn(2, 128))
+    }
+
+    fun setOrder(order: Int) {
+        data = data.copy(order = order.coerceIn(2, 8))
+    }
+
+    fun toggleCyclic() {
+        pushUndo()
+        data = CurveEvaluator.resolved(data.copy(cyclic = !data.cyclic))
+    }
+
+    fun setFill(fill: CurveFill) {
+        pushUndo()
+        data = data.copy(fill = fill)
+    }
+
+    /** Resets everything for the next curve. */
+    fun clear() {
+        data = CurveData()
+        selected = emptySet()
+        activeIndex = null
+        activeHandle = null
+        undoStack.clear()
+        redoStack.clear()
+        dragBase = null
+        dragOrigin = null
+        dragPoint = null
+        dragHandle = null
+    }
+
+    private companion object {
+        const val UNDO_LIMIT = 60
+    }
+}

@@ -6,6 +6,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.abhiproooo.cosmos.core.CurveFill
 import com.abhiproooo.cosmos.core.Document
 import com.abhiproooo.cosmos.core.ImageRef
 import com.abhiproooo.cosmos.core.FlipMode
@@ -36,6 +37,9 @@ class EditorState {
 
     var document by mutableStateOf(Document())
         private set
+
+    /** Live state of the Curve tool (points, handles, its own undo). */
+    val curve = CurveEditor()
 
     var revision by mutableIntStateOf(0)
         private set
@@ -394,212 +398,6 @@ class EditorState {
         }
     }
 
-    // ---------------------------------------------------------- curve tool
-
-    /**
-     * The live Curve-tool stroke: a cubic Bézier from [start] to [end] with
-     * the two cyan manipulators [h1] and [h2], sampled into [subdivisions]
-     * segments. The chain from earlier extrudes is kept separately.
-     */
-    data class CurveTweak(
-        val start: Vec2,
-        val end: Vec2,
-        val h1: Vec2,
-        val h2: Vec2,
-        val subdivisions: Int,
-    ) {
-        /** Samples the cubic into world points, inclusive of both ends. */
-        fun sample(): List<Vec2> {
-            val n = subdivisions.coerceIn(2, 512)
-            return (0..n).map { i ->
-                val t = i.toFloat() / n
-                val u = 1f - t
-                val a = u * u * u
-                val b = 3f * u * u * t
-                val c = 3f * u * t * t
-                val d = t * t * t
-                Vec2(
-                    a * start.x + b * h1.x + c * h2.x + d * end.x,
-                    a * start.y + b * h1.y + c * h2.y + d * end.y,
-                )
-            }
-        }
-    }
-
-    /** The curve being tweaked, or null when the Curve tool is idle. */
-    var curveTweak by mutableStateOf<CurveTweak?>(null)
-        private set
-
-    /** Points from curves already extruded in this stroke. */
-    var curveChain by mutableStateOf<List<Vec2>>(emptyList())
-        private set
-
-    /** 0 = first handle, 1 = second handle, 2 = start, 3 = end, null = none. */
-    var curveActiveHandle by mutableStateOf<Int?>(null)
-        private set
-
-    /** True during the initial click-drag, when the end point follows the finger. */
-    var curveCreating by mutableStateOf(false)
-        private set
-
-    /** Points generated between curve control points (the manual's Subdivisions). */
-    var curveSubdivisions by mutableIntStateOf(32)
-
-    /** Starts a new curve at [world]; the end follows the finger until release. */
-    fun beginCurve(world: Vec2) {
-        clearShapeTweak()
-        curveChain = emptyList()
-        curveTweak = CurveTweak(world, world, world, world, curveSubdivisions)
-        curveActiveHandle = 3
-        curveCreating = true
-    }
-
-    /** Moves the grabbed handle (or the end during creation) to [world]. */
-    fun dragCurve(world: Vec2) {
-        val curve = curveTweak ?: return
-        val handle = curveActiveHandle ?: return
-        curveTweak = when (handle) {
-            0 -> curve.copy(h1 = world)
-            1 -> curve.copy(h2 = world)
-            2 -> curve.copy(start = world)
-            3 -> {
-                if (curveCreating) {
-                    val h1 = Vec2(
-                        curve.start.x + (world.x - curve.start.x) / 3f,
-                        curve.start.y + (world.y - curve.start.y) / 3f,
-                    )
-                    val h2 = Vec2(
-                        curve.start.x + (world.x - curve.start.x) * 2f / 3f,
-                        curve.start.y + (world.y - curve.start.y) * 2f / 3f,
-                    )
-                    curve.copy(end = world, h1 = h1, h2 = h2)
-                } else {
-                    curve.copy(end = world)
-                }
-            }
-            else -> curve
-        }
-    }
-
-    /** Nearest curve handle to [world] within [radius], or null. */
-    fun curveHandleAt(world: Vec2, radius: Float): Int? {
-        val curve = curveTweak ?: return null
-        val candidates = listOf(
-            0 to curve.h1,
-            1 to curve.h2,
-            2 to curve.start,
-            3 to curve.end,
-        )
-        var best: Int? = null
-        var bestDist = radius * radius
-        for ((index, p) in candidates) {
-            val dx = p.x - world.x
-            val dy = p.y - world.y
-            val d = dx * dx + dy * dy
-            if (d <= bestDist) {
-                bestDist = d
-                best = index
-            }
-        }
-        return best
-    }
-
-    /** Grabs a handle for dragging; false when the tap missed every handle. */
-    fun beginCurveHandleDrag(world: Vec2, radius: Float): Boolean {
-        val hit = curveHandleAt(world, radius) ?: return false
-        curveActiveHandle = hit
-        return true
-    }
-
-    fun endCurveHandleDrag() {
-        curveActiveHandle = null
-    }
-
-    /** Ends the creation drag and leaves both manipulators on screen. */
-    fun finishCurveDrag() {
-        curveCreating = false
-        curveActiveHandle = null
-    }
-
-    /** Changes the subdivision count and re-samples the live curve. */
-    fun updateCurveSubdivisions(count: Int) {
-        curveSubdivisions = count.coerceIn(2, 512)
-        curveTweak = curveTweak?.copy(subdivisions = curveSubdivisions)
-    }
-
-    /** Every world point of the live curve, including extruded chains. */
-    fun curveStrokePoints(): List<Vec2> {
-        val curve = curveTweak ?: return curveChain
-        val samples = curve.sample()
-        val all = if (curveChain.isEmpty()) samples else curveChain + samples.drop(1)
-        // An extended-but-not-yet-dragged curve repeats its start point.
-        val deduped = ArrayList<Vec2>(all.size)
-        for (p in all) {
-            if (deduped.isEmpty() || (p - deduped.last()).length() > 1e-5f) deduped.add(p)
-        }
-        return deduped
-    }
-
-    /**
-     * Appends the current curve to the chain and extrudes a new segment from
-     * its end, continuing the tangent. The new segment arrives with its own
-     * two manipulators so it can be tweaked straight away; the junction point
-     * is shared by both segments, like Blender's E extrude.
-     */
-    fun extendCurve() {
-        val curve = curveTweak ?: return
-        val samples = curve.sample()
-        curveChain = if (curveChain.isEmpty()) samples else curveChain + samples.drop(1)
-
-        val tangent = curve.end - curve.h2
-        val chord = curve.end - curve.start
-        val direction = when {
-            tangent.length() > 1e-3f -> tangent
-            chord.length() > 1e-3f -> chord
-            else -> Vec2(1f, 0f)
-        }
-        val unit = direction.normalized()
-        val length = if (chord.length() < 1e-3f) 40f else (chord.length() * 0.5f).coerceIn(8f, 200f)
-
-        val start = curve.end
-        val end = Vec2(start.x + unit.x * length, start.y + unit.y * length)
-        val h1 = Vec2(start.x + unit.x * length / 3f, start.y + unit.y * length / 3f)
-        val h2 = Vec2(start.x + unit.x * length * 2f / 3f, start.y + unit.y * length * 2f / 3f)
-
-        curveTweak = CurveTweak(start, end, h1, h2, curveSubdivisions)
-        curveActiveHandle = null
-        curveCreating = false
-    }
-
-    /** Commits the live curve as one stroke and resets the tool. */
-    fun confirmCurve() {
-        val points = curveStrokePoints()
-        if (points.size >= 2) {
-            addStroke(
-                Stroke(
-                    id = newStrokeId(),
-                    points = points.map { StrokePoint(Vec3(it.x, it.y, 0f), 1f) },
-                    settings = strokeSettings(),
-                    materialId = activeMaterial()?.id ?: 1L,
-                )
-            )
-            notice = "Saved · Edit Mode → Tweak → tap the stroke to edit its points"
-        }
-        clearCurve()
-    }
-
-    /** Discards the live curve. */
-    fun cancelCurve() {
-        clearCurve()
-    }
-
-    private fun clearCurve() {
-        curveTweak = null
-        curveChain = emptyList()
-        curveActiveHandle = null
-        curveCreating = false
-    }
-
     // ------------------------------------------------------- shape tweak
 
     /**
@@ -627,7 +425,6 @@ class EditorState {
         ) {
             return false
         }
-        if (curveTweak != null) clearCurve()
         val points = if (tool == Tool.SHAPE_ARC) {
             listOf(start, end, arcControl(start, end))
         } else {
@@ -750,6 +547,39 @@ class EditorState {
         shapeTweakHandle = null
     }
 
+    // --------------------------------------------------------------- curve
+
+    /** Commits the curve editor's samples into the active layer as a stroke. */
+    fun commitCurve() {
+        val sampled = curve.sampled()
+        val points = if (curve.data.isClosed && sampled.size >= 2 &&
+            (sampled.first() - sampled.last()).length() > 1e-3f
+        ) {
+            sampled + sampled.first()
+        } else {
+            sampled
+        }
+        if (points.size >= 2) {
+            addStroke(
+                Stroke(
+                    id = newStrokeId(),
+                    points = points.map { StrokePoint(Vec3(it.x, it.y, 0f), 1f) },
+                    settings = strokeSettings(),
+                    materialId = activeMaterial()?.id ?: 1L,
+                    closed = curve.data.isClosed,
+                    fillOnly = curve.data.fill == CurveFill.BACK,
+                )
+            )
+            notice = "Saved · Edit Mode → Tweak → tap the stroke to edit its points"
+        }
+        curve.clear()
+    }
+
+    /** Discards the curve being edited. */
+    fun cancelCurve() {
+        curve.clear()
+    }
+
     val canUndo: Boolean get() = undoStack.isNotEmpty()
     val canRedo: Boolean get() = redoStack.isNotEmpty()
 
@@ -804,7 +634,7 @@ class EditorState {
 
     fun selectTool(tool: Tool) {
         if (interpolating) cancelInterpolation()
-        if (curveTweak != null && tool != Tool.SHAPE_CURVE) confirmCurve()
+        if (curve.hasCurve && tool != Tool.SHAPE_CURVE) commitCurve()
         if (shapeTweak != null && tool != shapeTweak?.tool) confirmShapeTweak()
         if (tool != Tool.SELECT_TWEAK) clearPointEditSelection()
         when {
@@ -834,7 +664,7 @@ class EditorState {
 
     fun newDocument() {
         cancelInterpolation()
-        clearCurve()
+        curve.clear()
         clearShapeTweak()
         mutate { Document() }
         activeLayerId = 1L
