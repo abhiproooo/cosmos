@@ -56,10 +56,10 @@ class EditorState {
     var curveWeldTolerance by mutableFloatStateOf(16f)
         private set
 
-    fun setCurveWeldTolerance(tolerance: Float) {
+    fun updateCurveWeldTolerance(tolerance: Float) {
         val t = tolerance.coerceAtLeast(0.01f)
         curveWeldTolerance = t
-        curve.setWeldTolerance(t)
+        curve.updateWeldTolerance(t)
     }
 
     /** Viewport centre in world units; curve primitives are inserted here. */

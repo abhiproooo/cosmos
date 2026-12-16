@@ -703,7 +703,7 @@ class CanvasView(
     /** Publishes the viewport centre so primitives spawn where the user looks. */
     private fun syncViewCenter() {
         state.viewCenterWorld = camera.screenToWorld(surfaceWidth * 0.5f, surfaceHeight * 0.5f)
-        state.setCurveWeldTolerance(16f * resources.displayMetrics.density / camera.zoom)
+        state.updateCurveWeldTolerance(16f * resources.displayMetrics.density / camera.zoom)
     }
 
     private fun startGesture(event: MotionEvent) {

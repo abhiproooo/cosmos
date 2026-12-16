@@ -157,7 +157,7 @@ class CurveEditor {
         weldTolerance = tolerance.coerceAtLeast(0f)
     }
 
-    fun setWeldTolerance(tolerance: Float) {
+    fun updateWeldTolerance(tolerance: Float) {
         weldTolerance = tolerance.coerceAtLeast(0f)
     }
 
