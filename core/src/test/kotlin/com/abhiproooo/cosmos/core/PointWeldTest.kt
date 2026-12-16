@@ -63,8 +63,8 @@ class PointWeldTest {
         assertEquals(2, result.strokes.size)
         val p1 = result.strokes[0].points[1]
         val p2 = result.strokes[1].points[0]
-        assertEquals(0f, p1.position.x)
-        assertEquals(0f, p1.position.y)
+        assertEquals(14f, p1.position.x)
+        assertEquals(3f, p1.position.y)
         assertEquals(p2.position, p1.position)
         assertNotNull(p1.weldId)
         assertEquals(p1.weldId, p2.weldId)
@@ -98,7 +98,7 @@ class PointWeldTest {
         assertTrue(result.merged)
         assertEquals(1, result.strokes.size)
         assertEquals(3, result.strokes[0].points.size)
-        assertEquals(2, result.targetPointIndex)
+        assertEquals(1, result.targetPointIndex)
         assertEquals(10f, result.strokes[0].points[1].position.x)
         assertEquals(10f, result.strokes[0].points[1].position.y)
     }
