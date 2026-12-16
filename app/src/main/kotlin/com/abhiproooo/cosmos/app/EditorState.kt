@@ -6,8 +6,10 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.abhiproooo.cosmos.core.CurveEvaluator
 import com.abhiproooo.cosmos.core.CurveFill
 import com.abhiproooo.cosmos.core.CurvePrimitive
+import com.abhiproooo.cosmos.core.CurvePrimitives
 import com.abhiproooo.cosmos.core.CurveStroke
 import com.abhiproooo.cosmos.core.Document
 import com.abhiproooo.cosmos.core.ImageRef
@@ -130,8 +132,37 @@ class EditorState {
     var previewDocument by mutableStateOf<Document?>(null)
         private set
 
+    private var hiddenCache: Document? = null
+    private var hiddenCacheSource: Document? = null
+    private var hiddenCacheStroke: Long? = null
+
     /** What the viewport and renderer should show right now. */
-    val displayDocument: Document get() = previewDocument ?: document
+    val displayDocument: Document
+        get() {
+            previewDocument?.let { return it }
+            // While a committed curve is open, the live preview is its only
+            // visible copy. Keeping the old stroke on screen would leave a
+            // ghost behind every anchor drag (the "onion skin" effect).
+            val editing = curve.editingStrokeId
+            if (activeTool == Tool.SHAPE_CURVE && editing != null && curve.hasCurve) {
+                val source = document
+                val cached = hiddenCache
+                if (cached != null && hiddenCacheSource === source && hiddenCacheStroke == editing) {
+                    return cached
+                }
+                // The viewport asks for this every frame, so the hidden-stroke
+                // copy is cached per document snapshot and edited stroke id.
+                val hidden = source.withoutStroke(editing)
+                hiddenCache = hidden
+                hiddenCacheSource = source
+                hiddenCacheStroke = editing
+                return hidden
+            }
+            hiddenCache = null
+            hiddenCacheSource = null
+            hiddenCacheStroke = null
+            return document
+        }
 
     private val undoStack = ArrayDeque<Document>()
     private val redoStack = ArrayDeque<Document>()
@@ -548,21 +579,58 @@ class EditorState {
         shapeTweakHandle = null
     }
 
-    /** Commits the tweaked shape as a stroke. */
+    /**
+     * Commits the tweaked shape as a stroke.
+     *
+     * Box and line keep their sampled points. Circle and arc are committed as
+     * curve-backed strokes with four and two control points, so a later Tweak
+     * tap reopens the Curve tool instead of exposing the 40/33 samples the
+     * preview uses. The sampled points remain the render cache, exactly as for
+     * a curve drawn with the Curve tool.
+     */
     fun confirmShapeTweak() {
         val tweak = shapeTweak ?: return
-        val points = shapeTweakPoints()
-        if (points.size >= 2) {
+        val handles = tweak.points
+        val curveData = when (tweak.tool) {
+            Tool.SHAPE_CIRCLE -> {
+                val a = handles[0]
+                val b = handles[1]
+                CurvePrimitives.bezierEllipse(
+                    center = Vec2((a.x + b.x) * 0.5f, (a.y + b.y) * 0.5f),
+                    radiusX = abs(b.x - a.x) * 0.5f,
+                    radiusY = abs(b.y - a.y) * 0.5f,
+                )
+            }
+            Tool.SHAPE_ARC -> CurvePrimitives.bezierArc(handles[0], handles[1], handles[2])
+            else -> null
+        }
+        if (curveData != null) {
+            val built = CurveStroke.of(CurveEvaluator.samples(curveData), strokeSettings())
             addStroke(
                 Stroke(
                     id = newStrokeId(),
-                    points = points.map { StrokePoint(Vec3(it.x, it.y, 0f), 1f) },
-                    settings = strokeSettings(),
+                    points = built.points,
+                    settings = built.settings,
                     materialId = activeMaterial()?.id ?: 1L,
-                    closed = shapeTweakClosed(),
+                    closed = curveData.isClosed,
+                    curve = curveData,
                 )
             )
-            notice = "Saved · Edit Mode → Tweak → tap the stroke to edit its points"
+            notice = "Saved · Tweak → tap the shape to edit its curve"
+        } else {
+            val points = shapeTweakPoints()
+            if (points.size >= 2) {
+                addStroke(
+                    Stroke(
+                        id = newStrokeId(),
+                        points = points.map { StrokePoint(Vec3(it.x, it.y, 0f), 1f) },
+                        settings = strokeSettings(),
+                        materialId = activeMaterial()?.id ?: 1L,
+                        closed = shapeTweakClosed(),
+                    )
+                )
+                notice = "Saved · Edit Mode → Tweak → tap the stroke to edit its points"
+            }
         }
         clearShapeTweak()
     }

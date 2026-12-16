@@ -1,6 +1,7 @@
 package com.abhiproooo.cosmos.core
 
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
 
@@ -372,17 +373,28 @@ object CurvePrimitives {
         }
 
     /** Four Bezier anchors, handles along the tangent, closed. */
-    fun bezierCircle(center: Vec2, radius: Float): CurveData {
-        val k = radius * ARC_HANDLE
+    fun bezierCircle(center: Vec2, radius: Float): CurveData =
+        bezierEllipse(center, radius, radius)
+
+    /**
+     * The four-arc Bezier ellipse used by both the Curve circle primitive and
+     * the Circle shape tool. Handles are scaled independently on each axis, so
+     * a non-uniform drag stays a true ellipse rather than becoming a circle.
+     */
+    fun bezierEllipse(center: Vec2, radiusX: Float, radiusY: Float): CurveData {
+        val rx = abs(radiusX)
+        val ry = abs(radiusY)
+        val kx = rx * ARC_HANDLE
+        val ky = ry * ARC_HANDLE
         val points = (0 until 4).map { i ->
             val angle = i * (PI / 2).toFloat()
             val cosA = cos(angle)
             val sinA = sin(angle)
-            val position = Vec2(center.x + cosA * radius, center.y + sinA * radius)
-            // Counter-clockwise tangent (-sin, cos). "right" leaves the point
-            // towards the next one, "left" arrives from the previous one, so
-            // the two handles carry opposite tangent signs.
-            val tangent = Vec2(-sinA * k, cosA * k)
+            val position = Vec2(center.x + cosA * rx, center.y + sinA * ry)
+            // Counter-clockwise tangent (-sin, cos), scaled per axis. "right"
+            // leaves the point towards the next one, "left" arrives from the
+            // previous one, so the two handles carry opposite tangent signs.
+            val tangent = Vec2(-sinA * kx, cosA * ky)
             CurvePoint(
                 position = position,
                 left = position - tangent,
@@ -391,6 +403,26 @@ object CurvePrimitives {
             )
         }
         return CurveData(points = points, cyclic = true)
+    }
+
+    /**
+     * A quadratic arc as one exact cubic segment: the control point [control]
+     * is folded into the two cubic handles at 2/3 of each end's span. The
+     * unused outer handles mirror the tangent, so the arc stays smooth when it
+     * is later edited in the Curve tool.
+     */
+    fun bezierArc(start: Vec2, end: Vec2, control: Vec2): CurveData {
+        val c1 = start + (control - start) * (2f / 3f)
+        val c2 = end + (control - end) * (2f / 3f)
+        val startMirror = start - (c1 - start)
+        val endMirror = end - (c2 - end)
+        return CurveData(
+            points = listOf(
+                CurvePoint(start, left = startMirror, right = c1, handleType = HandleType.ALIGNED),
+                CurvePoint(end, left = c2, right = endMirror, handleType = HandleType.ALIGNED),
+            ),
+            cyclic = false,
+        )
     }
 
     /** Five open Bezier anchors in a smooth S, auto handles. */

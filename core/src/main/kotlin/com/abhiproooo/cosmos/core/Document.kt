@@ -203,6 +203,37 @@ data class Document(
     ): Document = editDrawing(layerId, frame) { strokes -> strokes.filterNot { it.id in ids } }
 
     /**
+     * A view with [strokeId] removed from every drawing, without touching the
+     * undo stack or the document itself. The Curve tool uses this to hide the
+     * committed stroke it is editing: the live preview is the only copy on
+     * screen, so moving an anchor cannot leave the old shape behind as an
+     * accidental onion skin.
+     */
+    fun withoutStroke(strokeId: Long): Document {
+        var changed = false
+
+        fun keep(list: List<Stroke>): List<Stroke> {
+            if (list.none { it.id == strokeId }) return list
+            changed = true
+            return list.filterNot { it.id == strokeId }
+        }
+
+        val next = layers.map { layer ->
+            if (layer.drawings.isEmpty()) {
+                val strokes = keep(layer.strokes)
+                if (strokes === layer.strokes) layer else layer.copy(strokes = strokes)
+            } else {
+                val drawings = layer.drawings.map { key ->
+                    val strokes = keep(key.strokes)
+                    if (strokes === key.strokes) key else key.copy(strokes = strokes)
+                }
+                if (drawings == layer.drawings) layer else layer.copy(drawings = drawings)
+            }
+        }
+        return if (changed) copy(layers = next) else this
+    }
+
+    /**
      * Translates every selected stroke on the drawing shown at [frame], plus
      * fills whose boundary is one of the moved strokes. Locked materials are
      * left alone. Used by the Tweak drag so one gesture is one undo step.

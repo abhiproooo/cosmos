@@ -176,9 +176,16 @@ and their relationship is fixed:
 
 Rules, in order of importance:
 
-1. **Only the Curve tool writes `curve`**, and it writes `curve`, `points` and
-   `settings` together as one immutable snapshot. There is no incremental
-   "update the curve, patch the points" path to get wrong.
+1. **Only curve-aware commits write `curve`**: the Curve tool, and the Circle
+   and Arc shape tools when their post-draw tweak is confirmed. They write
+   `curve`, `points` and `settings` together as one immutable snapshot. There
+   is no incremental "update the curve, patch the points" path to get wrong.
+   - Circle commits as `CurvePrimitives.bezierEllipse` (4 aligned anchors on
+     the ellipse's axes, cyclic).
+   - Arc commits as `CurvePrimitives.bezierArc` (the drag's quadratic folded
+     into 2 aligned anchors, open).
+   - Box, Line and Polyline stay plain polylines, so their point editing is
+     unchanged.
 2. **The radius mapping is stateless.** Pressure is `radius / 8` and width is
    `8 × brush width`, so re-sampling depends on nothing outside the stroke.
    Changing one point's radius cannot silently resize every other point — which
@@ -206,3 +213,11 @@ Rules, in order of importance:
    act on the curve editor's stack; committing clears it and records one
    document snapshot replacing the whole stroke, so curve and points can never
    be undone separately.
+9. **The edited stroke is hidden while its preview is live.** While the Curve
+   tool holds a loaded stroke (`editingStrokeId != null`), `displayDocument`
+   removes that stroke from the shown document, so the committed shape is not
+   drawn underneath its live preview. Without this the old shape stayed on
+   screen and read as an onion-skin ghost whenever an anchor moved. The hidden
+   copy is cached per document snapshot and edited stroke id, and only the
+   display view is changed — the document and undo stack keep the stroke until
+   Done replaces it or X discards the edit.

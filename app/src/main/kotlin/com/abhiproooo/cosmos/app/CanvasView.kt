@@ -141,8 +141,12 @@ class CanvasView(
      */
     private fun handleEditTap(world: Vec2) {
         // A curve stroke opens the Curve tool instead of the point editor, so
-        // its anchors and handles stay editable after commit.
-        if (state.openCurveStrokeAt(world, 14f / camera.zoom)) return
+        // its anchors and handles stay editable after commit. Refresh now so
+        // the hidden committed stroke is replaced by the preview in this frame.
+        if (state.openCurveStrokeAt(world, 14f / camera.zoom)) {
+            refreshCurvePreview()
+            return
+        }
         val pointHit = state.findPointAt(world, 16f / camera.zoom)
         if (pointHit != null) {
             state.beginPointEdit(pointHit.first, pointHit.second, world)
@@ -154,6 +158,7 @@ class CanvasView(
         val strokeHit = state.findStrokeAt(world, 12f / camera.zoom)
         if (strokeHit != null) {
             state.beginStrokeEdit(strokeHit)
+            if (state.curve.hasCurve) refreshCurvePreview()
         } else {
             state.clearPointEditSelection()
             state.deselectAll()

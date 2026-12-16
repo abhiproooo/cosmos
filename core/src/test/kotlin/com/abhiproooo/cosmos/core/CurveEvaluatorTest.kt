@@ -184,6 +184,39 @@ class CurveEvaluatorTest {
     }
 
     @Test
+    fun `bezier ellipse follows both radii`() {
+        val center = Vec2(10f, -5f)
+        val rx = 80f
+        val ry = 40f
+        val curve = CurvePrimitives.bezierEllipse(center, rx, ry).copy(resolution = 64)
+        assertEquals(4, curve.points.size)
+        assertTrue(curve.cyclic)
+        CurveEvaluator.sample(curve).forEach { sample ->
+            val x = (sample.x - center.x) / rx
+            val y = (sample.y - center.y) / ry
+            assertEquals(1f, x * x + y * y, 0.002f)
+        }
+    }
+
+    @Test
+    fun `bezier arc is the exact quadratic it was built from`() {
+        val a = Vec2(0f, 0f)
+        val b = Vec2(100f, 0f)
+        val control = Vec2(50f, 80f)
+        val curve = CurvePrimitives.bezierArc(a, b, control).copy(resolution = 32)
+        val samples = CurveEvaluator.sample(curve)
+        assertEquals(33, samples.size)
+        samples.forEachIndexed { i, sample ->
+            val t = i.toFloat() / 32f
+            val u = 1f - t
+            val x = u * u * a.x + 2f * u * t * control.x + t * t * b.x
+            val y = u * u * a.y + 2f * u * t * control.y + t * t * b.y
+            assertEquals(x, sample.x, 0.01f)
+            assertEquals(y, sample.y, 0.01f)
+        }
+    }
+
+    @Test
     fun `bezier path is five open auto points`() {
         val curve = CurvePrimitives.bezierPath(Vec2.ZERO, 100f)
         assertEquals(5, curve.points.size)
