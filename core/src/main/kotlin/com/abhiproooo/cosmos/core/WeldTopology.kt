@@ -638,7 +638,9 @@ object WeldTopology {
     private fun refine(a: Cubic, b: Cubic, t0: Float, u0: Float): Pair<Float, Float>? {
         var t = t0.coerceIn(0f, 1f)
         var u = u0.coerceIn(0f, 1f)
-        repeat(24) {
+        var iter = 0
+        while (iter < 24) {
+            iter++
             val pa = evalCubic(a, t)
             val pb = evalCubic(b, u)
             val rx = pa.x - pb.x
@@ -654,7 +656,7 @@ object WeldTopology {
             du = du.coerceIn(-0.25f, 0.25f)
             t = (t + dt).coerceIn(0f, 1f)
             u = (u + du).coerceIn(0f, 1f)
-            if (abs(dt) < 1e-7f && abs(du) < 1e-7f) return@repeat
+            if (abs(dt) < 1e-7f && abs(du) < 1e-7f) break
         }
         val pa = evalCubic(a, t)
         val pb = evalCubic(b, u)
