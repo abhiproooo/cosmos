@@ -21,6 +21,7 @@ import com.abhiproooo.cosmos.core.InterpolationSettings
 import com.abhiproooo.cosmos.core.Layer
 import com.abhiproooo.cosmos.core.Material
 import com.abhiproooo.cosmos.core.OpacityKey
+import com.abhiproooo.cosmos.core.PointWeld
 import com.abhiproooo.cosmos.core.Polygons
 import com.abhiproooo.cosmos.core.RegionFill
 import com.abhiproooo.cosmos.core.Stroke
@@ -217,6 +218,18 @@ class EditorState {
     var editAddPointMode by mutableStateOf(false)
         private set
 
+    /**
+     * Edit Mode option: when on, dropping a dragged point near another point
+     * welds them (points on separate strokes share a weld id and move together;
+     * points on one stroke merge). Off by default.
+     */
+    var pointWeldEnabled by mutableStateOf(false)
+        private set
+
+    /** World position of the point the dragged point would weld to, if any. */
+    var pointWeldAt by mutableStateOf<Vec2?>(null)
+        private set
+
     private var pointEditBase: Document? = null
     private var editOrigin: Vec2? = null
 
@@ -255,6 +268,7 @@ class EditorState {
         editAddPointMode = false
         pointEditBase = null
         editOrigin = null
+        pointWeldAt = null
         notice = "Tap points to pick · Add inserts · drag moves the picked points"
         return true
     }
@@ -276,6 +290,7 @@ class EditorState {
         editPointIndex = pointIndex
         editOrigin = origin
         pointEditBase = document
+        pointWeldAt = null
         return true
     }
 
@@ -305,6 +320,17 @@ class EditorState {
         editAddPointMode = !editAddPointMode
     }
 
+    /** Turns Weld on Drop on or off for plain-stroke point editing. */
+    fun togglePointWeld() {
+        pointWeldEnabled = !pointWeldEnabled
+        pointWeldAt = null
+        notice = if (pointWeldEnabled) {
+            "Weld on Drop: drag a point onto another point to weld them"
+        } else {
+            "Weld on Drop off"
+        }
+    }
+
     /** Moves every picked point by the drag delta, in one undo step. */
     fun dragSelectedPoints(world: Vec2) {
         val base = pointEditBase ?: return
@@ -321,39 +347,87 @@ class EditorState {
         // Always drag from the document captured on press. Reading the live
         // stroke and adding the total delta again applies the movement once per
         // move event, which flings the point across the canvas on a small drag.
+        // Plain-stroke weld peers on other strokes move in the same pass.
         document = base.editDrawing(layer.id, currentFrame) { list ->
-            list.map { stroke ->
-                if (stroke.id != strokeId) {
-                    stroke
-                } else {
-                    stroke.copy(
-                        points = stroke.points.mapIndexed { index, point ->
-                            if (index !in editSelectedPoints) {
-                                point
-                            } else {
-                                point.copy(
-                                    position = Vec3(
-                                        point.position.x + dx,
-                                        point.position.y + dy,
-                                        point.position.z,
-                                    ),
-                                )
-                            }
-                        },
-                    )
-                }
-            }
+            PointWeld.translate(list, strokeId, editSelectedPoints, dx, dy)
         }
         revision++
+        if (pointWeldEnabled) updatePointWeldCue(strokeId) else pointWeldAt = null
+    }
+
+    /** Updates the ring cue at the point a drop would weld to, if any. */
+    private fun updatePointWeldCue(strokeId: Long) {
+        val index = editPointIndex
+        val layer = activeLayer()
+        if (index == null || layer == null) {
+            pointWeldAt = null
+            return
+        }
+        val target = PointWeld.findTarget(
+            strokes = strokesOf(layer),
+            dragStrokeId = strokeId,
+            dragIndex = index,
+            tolerance = curveWeldTolerance,
+        ) { stroke -> document.material(stroke.materialId)?.locked == true }
+        pointWeldAt = target?.let { Vec2(it.position.x, it.position.y) }
     }
 
     /** Ends the drag but keeps the path open so its points stay visible. */
     fun endPointEdit() {
         val base = pointEditBase ?: return
+        val dragged = document !== base
+        val sourceStrokeId = editStrokeId
+        val sourcePoint = editPointIndex
+        pointWeldAt = null
+        var weldedNotice: String? = null
+
+        if (pointWeldEnabled && dragged && sourceStrokeId != null && sourcePoint != null) {
+            val layer = activeLayer()
+            if (layer != null && !layer.locked && !layer.isReference) {
+                val locked: (Stroke) -> Boolean = { stroke ->
+                    document.material(stroke.materialId)?.locked == true
+                }
+                val strokes = strokesOf(layer)
+                val target = PointWeld.findTarget(
+                    strokes = strokes,
+                    dragStrokeId = sourceStrokeId,
+                    dragIndex = sourcePoint,
+                    tolerance = curveWeldTolerance,
+                    locked = locked,
+                )
+                if (target != null) {
+                    val result = PointWeld.weld(
+                        strokes = strokes,
+                        dragStrokeId = sourceStrokeId,
+                        dragIndex = sourcePoint,
+                        targetStrokeId = target.strokeId,
+                        targetPointIndex = target.pointIndex,
+                        newWeldId = newStrokeId(),
+                        locked = locked,
+                    )
+                    if (result != null) {
+                        document = document.editDrawing(layer.id, currentFrame) { result.strokes }
+                        if (result.merged) {
+                            if (result.removedStroke) {
+                                clearPointEditSelection()
+                                weldedNotice = "Welded · point merged; emptied path removed"
+                            } else {
+                                editSelectedPoints = setOf(result.targetPointIndex)
+                                weldedNotice = "Welded · point merged into its neighbour"
+                            }
+                        } else {
+                            editSelectedPoints = setOf(sourcePoint)
+                            weldedNotice = "Welded · points now move together"
+                        }
+                    }
+                }
+            }
+        }
         editPointIndex = null
         editOrigin = null
         pointEditBase = null
         if (document !== base) pushUndo(base)
+        if (weldedNotice != null) notice = weldedNotice
     }
 
     /** Inserts a new point at the tap, picking it for the next drag. */
@@ -460,6 +534,7 @@ class EditorState {
         editAddPointMode = false
         editOrigin = null
         pointEditBase = null
+        pointWeldAt = null
     }
 
     /** Restores the pre-drag document and closes the path. */
@@ -471,6 +546,7 @@ class EditorState {
         editAddPointMode = false
         editOrigin = null
         pointEditBase = null
+        pointWeldAt = null
         if (base != null) {
             document = base
             revision++
@@ -481,8 +557,8 @@ class EditorState {
 
     /**
      * A drag shape kept live after release for adjustment. [points] are the
-     * editable handles: opposite corners for box and circle, the two ends for
-     * line, and both ends plus the curve control for arc.
+     * editable handles: opposite corners for box and circle, and the two ends
+     * for line.
      */
     data class ShapeTweak(
         val tool: Tool,
@@ -500,16 +576,11 @@ class EditorState {
     /** Starts the post-draw tweak for a just-dragged shape. */
     fun beginShapeTweak(tool: Tool, start: Vec2, end: Vec2): Boolean {
         if (tool != Tool.SHAPE_BOX && tool != Tool.SHAPE_CIRCLE &&
-            tool != Tool.SHAPE_LINE && tool != Tool.SHAPE_ARC
+            tool != Tool.SHAPE_LINE
         ) {
             return false
         }
-        val points = if (tool == Tool.SHAPE_ARC) {
-            listOf(start, end, arcControl(start, end))
-        } else {
-            listOf(start, end)
-        }
-        shapeTweak = ShapeTweak(tool, points)
+        shapeTweak = ShapeTweak(tool, listOf(start, end))
         shapeTweakHandle = null
         return true
     }
@@ -537,19 +608,6 @@ class EditorState {
                     Vec2(cx + cos(angle) * rx, cy + sin(angle) * ry)
                 }
                 ring + ring.first()
-            }
-            Tool.SHAPE_ARC -> {
-                val a = pts[0]
-                val b = pts[1]
-                val c = pts[2]
-                (0..32).map { i ->
-                    val t = i.toFloat() / 32f
-                    val u = 1f - t
-                    Vec2(
-                        u * u * a.x + 2f * u * t * c.x + t * t * b.x,
-                        u * u * a.y + 2f * u * t * c.y + t * t * b.y,
-                    )
-                }
             }
             else -> emptyList()
         }
@@ -600,11 +658,11 @@ class EditorState {
     /**
      * Commits the tweaked shape as a stroke.
      *
-     * Box and line keep their sampled points. Circle and arc are committed as
-     * curve-backed strokes with four and two control points, so a later Tweak
-     * tap reopens the Curve tool instead of exposing the 40/33 samples the
-     * preview uses. The sampled points remain the render cache, exactly as for
-     * a curve drawn with the Curve tool.
+     * Box and line keep their sampled points. Circle is committed as a
+     * curve-backed stroke with four control points, so a later Tweak tap
+     * reopens the Curve tool instead of exposing the 40 samples the preview
+     * uses. The sampled points remain the render cache, exactly as for a curve
+     * drawn with the Curve tool.
      */
     fun confirmShapeTweak() {
         val tweak = shapeTweak ?: return
@@ -619,7 +677,6 @@ class EditorState {
                     radiusY = abs(b.y - a.y) * 0.5f,
                 )
             }
-            Tool.SHAPE_ARC -> CurvePrimitives.bezierArc(handles[0], handles[1], handles[2])
             else -> null
         }
         if (curveData != null) {
@@ -911,7 +968,6 @@ class EditorState {
         selectedStrokeIds = emptySet()
         notice = when (tool) {
             Tool.SHAPE_POLYLINE -> "Tap points · tap the first point to close · double-tap to finish"
-            Tool.SHAPE_ARC -> "Drag from one end of the arc to the other"
             Tool.SELECT_TWEAK -> "Tap a stroke to edit its points · All picks every point"
             Tool.SELECT_BOX -> "Drag a box around strokes"
             Tool.SELECT_CIRCLE -> "Drag a circle around strokes"
@@ -1978,39 +2034,6 @@ class EditorState {
                 val a = (i.toFloat() / segments) * (Math.PI * 2).toFloat()
                 Vec3(center.x + cos(a) * radiusX, center.y + sin(a) * radiusY, 0f)
             }
-
-        /** Builds an arc bulging above the chord from [a] to [b]. */
-        /** Control point of the Arc tool's quadratic curve through [a] and [b]. */
-        fun arcControl(a: Vec2, b: Vec2): Vec2 {
-            val dx = b.x - a.x
-            val dy = b.y - a.y
-            val length = sqrt(dx * dx + dy * dy)
-            if (length < 1e-4f) return a
-            return Vec2(
-                (a.x + b.x) * 0.5f + (-dy / length) * length * 0.28f,
-                (a.y + b.y) * 0.5f + (dx / length) * length * 0.28f,
-            )
-        }
-
-        fun arcPoints(a: Vec2, b: Vec2, segments: Int = 32): List<Vec3> {
-            val dx = b.x - a.x
-            val dy = b.y - a.y
-            val length = sqrt(dx * dx + dy * dy)
-            if (length < 1e-4f) return listOf(Vec3(a.x, a.y, 0f))
-            val c = arcControl(a, b)
-            val cx = c.x
-            val cy = c.y
-            // Quadratic Bezier through the control point, sampled uniformly.
-            return (0..segments).map { i ->
-                val t = i.toFloat() / segments
-                val u = 1f - t
-                Vec3(
-                    u * u * a.x + 2f * u * t * cx + t * t * b.x,
-                    u * u * a.y + 2f * u * t * cy + t * t * b.y,
-                    0f,
-                )
-            }
-        }
 
         fun distance(a: Vec3, b: Vec2): Float =
             abs(sqrt((a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y)))

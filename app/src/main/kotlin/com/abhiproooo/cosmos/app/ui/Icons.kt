@@ -27,7 +27,6 @@ enum class Glyph {
     SHAPE_CIRCLE,
     SHAPE_LINE,
     SHAPE_POLYLINE,
-    SHAPE_ARC,
     SHAPE_CURVE,
     EYEDROPPER,
     TRIM,
@@ -217,16 +216,6 @@ private fun DrawScope.drawGlyph(glyph: Glyph, tint: Color, s: Float, w: Float) {
             circle(0.62f, 0.66f, 0.055f, filled = true)
             circle(0.88f, 0.26f, 0.055f, filled = true)
         }
-
-        Glyph.SHAPE_ARC -> drawArc(
-            color = tint,
-            startAngle = 195f,
-            sweepAngle = 150f,
-            useCenter = false,
-            topLeft = p(0.14f, 0.28f),
-            size = Size(0.72f * s, 0.52f * s),
-            style = Stroke(width = w, cap = StrokeCap.Round),
-        )
 
         Glyph.SHAPE_CURVE -> path({
             moveTo(0.12f * s, 0.72f * s)

@@ -233,12 +233,21 @@ private fun PointEditOverlay(state: EditorState, worldToScreen: (Vec2) -> Vec2) 
                 drawCircle(Blender.window, center = center, radius = 1.6.dp.toPx())
             }
         }
+        state.pointWeldAt?.let { target ->
+            val center = worldToScreen(target).toOffset()
+            drawCircle(
+                color = Blender.warning,
+                center = center,
+                radius = 11.dp.toPx(),
+                style = Stroke(width = 2.dp.toPx()),
+            )
+        }
     }
 }
 
 /**
- * Handles of a just-drawn box, circle, line or arc: one dot per editable
- * point, amber while dragged.
+ * Handles of a just-drawn box, circle or line: one dot per editable point,
+ * amber while dragged.
  */
 @Composable
 private fun ShapeTweakOverlay(state: EditorState, worldToScreen: (Vec2) -> Vec2) {

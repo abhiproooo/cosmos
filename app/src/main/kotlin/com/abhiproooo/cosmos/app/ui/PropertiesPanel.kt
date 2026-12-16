@@ -728,7 +728,7 @@ private fun ToolTab(state: EditorState) {
         }
 
         Tool.SHAPE_BOX, Tool.SHAPE_CIRCLE, Tool.SHAPE_LINE,
-        Tool.SHAPE_POLYLINE, Tool.SHAPE_ARC -> {
+        Tool.SHAPE_POLYLINE -> {
             PropertyRow("Snap") {
                 ChoiceField(
                     value = state.shapeSnap.label,

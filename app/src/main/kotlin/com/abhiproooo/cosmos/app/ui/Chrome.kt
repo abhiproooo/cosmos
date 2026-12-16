@@ -287,6 +287,19 @@ fun ViewportHeader(
             MenuRow("Next Material", onClick = { close(); state.cycleMaterial(1) })
         }
 
+        if (state.editMode) {
+            MenubarMenu("Weld") { close ->
+                MenuRow(
+                    "Weld on Drop",
+                    checked = state.pointWeldEnabled,
+                    onClick = {
+                        close()
+                        state.togglePointWeld()
+                    },
+                )
+            }
+        }
+
         Spacer(modifier = Modifier.weight(1f))
 
         Box {

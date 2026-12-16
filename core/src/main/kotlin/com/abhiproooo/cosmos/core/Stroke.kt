@@ -4,6 +4,11 @@ package com.abhiproooo.cosmos.core
 data class StrokePoint(
     val position: Vec3,
     val pressure: Float = 1f,
+    /**
+     * Shared id for plain-stroke points welded in Edit Mode (see [PointWeld]).
+     * Curve anchors keep their own weld id on [CurvePoint.weldId].
+     */
+    val weldId: Long? = null,
 ) {
     val x: Float get() = position.x
     val y: Float get() = position.y

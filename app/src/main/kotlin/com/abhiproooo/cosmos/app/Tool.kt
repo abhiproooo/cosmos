@@ -5,7 +5,7 @@ package com.abhiproooo.cosmos.app
  * behaviour; nothing is a placeholder.
  *
  * The draw tools follow the Blender 5.3 manual's toolbar order:
- * Brush, Erase, Fill, Trim, Carver, Eyedropper, Line, Polyline, Arc, Curve,
+ * Brush, Erase, Fill, Trim, Carver, Eyedropper, Line, Polyline, Curve,
  * Box, Circle, Interpolate.
  */
 enum class Tool(val label: String) {
@@ -23,7 +23,6 @@ enum class Tool(val label: String) {
     SHAPE_CIRCLE("Circle"),
     SHAPE_LINE("Line"),
     SHAPE_POLYLINE("Polyline"),
-    SHAPE_ARC("Arc"),
     SHAPE_CURVE("Curve"),
     EYEDROPPER("Eyedropper"),
     INTERPOLATE("Interpolate"),
@@ -34,24 +33,24 @@ enum class Tool(val label: String) {
 
     val isShape: Boolean
         get() = this == SHAPE_BOX || this == SHAPE_CIRCLE || this == SHAPE_LINE ||
-            this == SHAPE_POLYLINE || this == SHAPE_ARC || this == SHAPE_CURVE
+            this == SHAPE_POLYLINE || this == SHAPE_CURVE
 
     val isDragShape: Boolean
-        get() = this == SHAPE_BOX || this == SHAPE_CIRCLE || this == SHAPE_LINE || this == SHAPE_ARC
+        get() = this == SHAPE_BOX || this == SHAPE_CIRCLE || this == SHAPE_LINE
 
     /** Tools with their own settings section in the Tool properties tab. */
     val hasToolSettings: Boolean
         get() = this == TRIM || this == CARVER || this == INTERPOLATE ||
             this == SHAPE_BOX || this == SHAPE_CIRCLE || this == SHAPE_LINE ||
-            this == SHAPE_POLYLINE || this == SHAPE_ARC || this == SHAPE_CURVE
+            this == SHAPE_POLYLINE || this == SHAPE_CURVE
 
     companion object {
         val selectTools = listOf(SELECT_TWEAK, SELECT_BOX, SELECT_CIRCLE, SELECT_LASSO)
         val shapeTools = listOf(
-            SHAPE_BOX, SHAPE_CIRCLE, SHAPE_LINE, SHAPE_POLYLINE, SHAPE_ARC, SHAPE_CURVE,
+            SHAPE_BOX, SHAPE_CIRCLE, SHAPE_LINE, SHAPE_POLYLINE, SHAPE_CURVE,
         )
         val drawTools = listOf(BRUSH, ERASE, FILL, TRIM, CARVER)
-        val total = 18
+        val total = 17
     }
 }
 

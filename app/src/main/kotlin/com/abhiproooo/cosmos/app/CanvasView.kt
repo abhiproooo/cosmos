@@ -208,7 +208,7 @@ class CanvasView(
             }
             Tool.INTERPOLATE -> state.beginInterpolation()
             Tool.SHAPE_POLYLINE -> beginPolyline(world)
-            Tool.SHAPE_BOX, Tool.SHAPE_CIRCLE, Tool.SHAPE_LINE, Tool.SHAPE_ARC -> {
+            Tool.SHAPE_BOX, Tool.SHAPE_CIRCLE, Tool.SHAPE_LINE -> {
                 if (state.shapeTweak != null &&
                     state.beginShapeHandleDrag(world, 18f / camera.zoom)
                 ) {
@@ -243,7 +243,7 @@ class CanvasView(
                     state.dragSelectedPoints(world)
                 }
             }
-            Tool.SHAPE_BOX, Tool.SHAPE_CIRCLE, Tool.SHAPE_LINE, Tool.SHAPE_ARC -> {
+            Tool.SHAPE_BOX, Tool.SHAPE_CIRCLE, Tool.SHAPE_LINE -> {
                 if (state.shapeTweakHandle != null) {
                     state.dragShapeHandle(world)
                     refreshShapeTweakPreview()
@@ -271,7 +271,7 @@ class CanvasView(
         when (state.activeTool) {
             Tool.BRUSH -> commitFreehand(allowClose = true)
             Tool.SHAPE_CURVE -> endCurveInput(world)
-            Tool.SHAPE_BOX, Tool.SHAPE_CIRCLE, Tool.SHAPE_LINE, Tool.SHAPE_ARC -> {
+            Tool.SHAPE_BOX, Tool.SHAPE_CIRCLE, Tool.SHAPE_LINE -> {
                 if (state.shapeTweakHandle != null) {
                     state.endShapeHandleDrag()
                 } else {
@@ -562,8 +562,7 @@ class CanvasView(
                 }
                 ring + ring.first() to true
             }
-            Tool.SHAPE_LINE -> listOf(point(start.x, start.y), point(end.x, end.y)) to false
-            else -> EditorState.arcPoints(start, end).map { point(it.x, it.y) } to false
+            else -> listOf(point(start.x, start.y), point(end.x, end.y)) to false
         }
 
         return Stroke(

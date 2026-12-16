@@ -184,15 +184,13 @@ and their relationship is fixed:
 Rules, in order of importance:
 
 1. **Only curve-aware commits write `curve`**: the Curve tool, and the Circle
-   and Arc shape tools when their post-draw tweak is confirmed. They write
-   `curve`, `points` and `settings` together as one immutable snapshot. There
-   is no incremental "update the curve, patch the points" path to get wrong.
+   shape tool when its post-draw tweak is confirmed. They write `curve`,
+   `points` and `settings` together as one immutable snapshot. There is no
+   incremental "update the curve, patch the points" path to get wrong.
    - Circle commits as `CurvePrimitives.bezierEllipse` (4 aligned anchors on
      the ellipse's axes, cyclic).
-   - Arc commits as `CurvePrimitives.bezierArc` (the drag's quadratic folded
-     into 2 aligned anchors, open).
    - Box, Line and Polyline stay plain polylines, so their point editing is
-     unchanged.
+     unchanged. (The Arc tool was removed.)
 2. **The radius mapping is stateless.** Pressure is `radius / 8` and width is
    `8 × brush width`, so re-sampling depends on nothing outside the stroke.
    Changing one point's radius cannot silently resize every other point — which
@@ -330,3 +328,23 @@ the same id on the drawing.
   On commit, the edited curve’s stored weld ids place their peer anchors on
   other strokes at the edited positions before the drawing is re-resolved, so
   moving a welded anchor moves every attached curve.
+
+## Plain-stroke point welding
+
+Plain strokes (Box, Line, Polyline and freehand) have no curve topology, so
+welding them is an explicit Edit Mode option:
+
+- **Weld on Drop.** The `Weld` menu sits beside `Stroke` in the viewport header
+  and is shown only in Edit Mode. It holds a ticked option, `Weld on Drop`,
+  off by default. While enabled, dragging a point in Edit Mode and dropping it
+  within the screen-consistent snap tolerance of another plain-stroke point
+  welds them; a ring marks the target while dragging.
+- **Across strokes.** The dragged point snaps onto the target and both carry a
+  shared `StrokePoint.weldId`; the strokes stay separate. Dragging any welded
+  point later moves every peer with the same id live, and welding unions
+  existing groups under one id.
+- **On one stroke.** The dragged point merges into the target and is removed.
+  Target indices shift accordingly, and a stroke left with fewer than two points
+  is removed.
+- **Scope.** Curve-backed, NURBS, locked-material and locked-layer strokes are
+  not sources or targets. Curve welding keeps using automatic topology above.

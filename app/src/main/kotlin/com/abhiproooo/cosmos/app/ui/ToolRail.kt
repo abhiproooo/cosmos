@@ -287,7 +287,6 @@ fun glyphFor(tool: Tool): Glyph = when (tool) {
     Tool.SHAPE_CIRCLE -> Glyph.SHAPE_CIRCLE
     Tool.SHAPE_LINE -> Glyph.SHAPE_LINE
     Tool.SHAPE_POLYLINE -> Glyph.SHAPE_POLYLINE
-    Tool.SHAPE_ARC -> Glyph.SHAPE_ARC
     Tool.SHAPE_CURVE -> Glyph.SHAPE_CURVE
     Tool.EYEDROPPER -> Glyph.EYEDROPPER
     Tool.TRIM -> Glyph.TRIM
