@@ -91,6 +91,10 @@ fun TopBar(
             MenuRow("Select All", onClick = { close(); state.selectAll() })
             MenuRow("Deselect All", onClick = { close(); state.deselectAll() })
             MenuRow("Delete Selected", enabled = state.selectedStrokeIds.isNotEmpty(), onClick = { close(); state.deleteSelected() })
+            MenuRow("Weld Selected", enabled = state.selectedStrokeIds.size >= 2, onClick = {
+                close()
+                canvas()?.weldSelectedStrokes()
+            })
         }
         MenubarMenu("Render") { close ->
             MenuRow("Frame All", onClick = { close(); canvas()?.frameAll() })
@@ -242,6 +246,10 @@ fun ViewportHeader(
             MenuRow("Delete Selected", enabled = state.selectedStrokeIds.isNotEmpty(), onClick = {
                 close()
                 state.deleteSelected()
+            })
+            MenuRow("Weld Selected", enabled = state.selectedStrokeIds.size >= 2, onClick = {
+                close()
+                canvas()?.weldSelectedStrokes()
             })
             MenuSeparator()
             MenuRow("Tweak", onClick = { close(); state.selectTool(Tool.SELECT_TWEAK) })

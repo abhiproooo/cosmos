@@ -783,6 +783,16 @@ class CanvasView(
         }
     }
 
+    /**
+     * Welds the selected strokes with a screen-consistent endpoint tolerance,
+     * so two ends that look like they touch on screen weld at any zoom level.
+     */
+    fun weldSelectedStrokes(): Boolean {
+        val ok = state.weldSelectedStrokes(24f / camera.zoom)
+        if (ok) refreshCurvePreview()
+        return ok
+    }
+
     /** Rebuilds the live post-draw shape preview from the editor state. */
     fun refreshShapeTweakPreview() {
         if (state.shapeTweak == null) {

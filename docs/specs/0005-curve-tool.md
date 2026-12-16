@@ -221,3 +221,47 @@ Rules, in order of importance:
    copy is cached per document snapshot and edited stroke id, and only the
    display view is changed — the document and undo stack keep the stroke until
    Done replaces it or X discards the edit.
+
+## Welding strokes
+
+**Weld Selected** (Select menu / Edit menu) joins the selected open strokes end
+to end into one stroke, in one document undo step. It is the bridge from two
+separately drawn arcs to a closed, fillable shape.
+
+- **Input rules.** At least two open strokes on the active drawing: no closed
+  or fill-only strokes, no locked layer/material, no NURBS curves. Bezier
+  curves, Poly curves and plain strokes (freehand, Line, Polyline, Box left
+  open) are accepted.
+- **Proximity rule.** Every weld must place two endpoints within the tolerance
+  passed in (the canvas uses 24 px at the current zoom, so ends that look like
+  they touch on screen weld at any zoom). If a remaining stroke has no endpoint
+  within tolerance of either end of the growing chain, the whole operation is
+  refused with a notice: welding never invents a bridge segment.
+- **Chaining.** Starting from the first selected stroke, repeatedly pick the
+  remaining stroke and orientation (natural or reversed) whose endpoint is
+  nearest either free end of the chain. Reversing a Bezier path swaps each
+  anchor's left/right handles. Prepend at the start works symmetrically.
+- **Welding two anchors.** Merging averages the two positions and shifts each
+  side's handle to the merged point, keeping the incoming stroke's left handle
+  and the outgoing stroke's right handle. Handle type: Vector + Vector stays
+  Vector (straight), Auto family + Auto family becomes Auto Clamped (smooth
+  recomputed join), otherwise Aligned (stored handles preserved, so two arcs
+  drawn with their own handles keep their exact shape up to the weld). Radius
+  and tilt are averaged.
+- **Closing.** If the finished chain has at least three anchors and its two
+  free ends are within tolerance, they are welded too and the curve becomes
+  cyclic (closed). Two arcs welded at both ends therefore become a two-anchor
+  cyclic Bezier curve, which is valid and fills. Two arcs welded at one end
+  stay an open three-anchor curve.
+- **Representation of the result.** If no selected stroke was curve-backed, the
+  result stays a plain polyline (points merged, `closed` set when it closed),
+  so Tweak point editing is unchanged. If any selected stroke was curve-backed,
+  the result is a Bezier `CurveData` with `curve` set, sampled through
+  `CurveStroke.of`; plain inputs become Vector-handle anchors so straight
+  segments stay straight. Each stroke's radius is rescaled from its own brush
+  width to the first selected stroke's brush width, so welding strokes of
+  different widths keeps their drawn thickness. The result keeps the first
+  selected stroke's material and style, replaces all inputs in the drawing and
+  stays selected.
+- **Failure is atomic.** Validation and chaining run before any document edit;
+  a rejected weld pushes no undo step and changes nothing.

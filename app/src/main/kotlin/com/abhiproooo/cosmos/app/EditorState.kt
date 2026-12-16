@@ -8,6 +8,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.abhiproooo.cosmos.core.CurveEvaluator
 import com.abhiproooo.cosmos.core.CurveFill
+import com.abhiproooo.cosmos.core.CurveJoin
 import com.abhiproooo.cosmos.core.CurvePrimitive
 import com.abhiproooo.cosmos.core.CurvePrimitives
 import com.abhiproooo.cosmos.core.CurveStroke
@@ -1072,6 +1073,72 @@ class EditorState {
         mutate { it.removeStrokes(ids, layer.id, currentFrame) }
         selectedStrokeIds = emptySet()
         notice = "Deleted ${ids.size} stroke(s)"
+    }
+
+    /**
+     * Welds the selected open strokes end to end into one stroke in a single
+     * undo step. Proximity to [tolerance] world units is required for every
+     * weld; when the two free ends of the chain also meet they are welded and
+     * the result is closed. The result replaces the selection on the active
+     * drawing and stays selected, so it can be edited in the Curve tool.
+     */
+    fun weldSelectedStrokes(tolerance: Float): Boolean {
+        val layer = activeLayer() ?: return false
+        if (layer.locked) {
+            notice = "Layer is locked"
+            return false
+        }
+        if (layer.isReference) {
+            notice = "Reference layer — draw on a drawing layer"
+            return false
+        }
+        if (selectedStrokeIds.size < 2) {
+            notice = "Select at least two open strokes to weld"
+            return false
+        }
+        val selected = strokesOf(layer).filter { it.id in selectedStrokeIds }
+        if (selected.size < 2) {
+            notice = "Select at least two strokes on this drawing"
+            return false
+        }
+        if (selected.any { document.material(it.materialId)?.locked == true }) {
+            notice = "Selected strokes are material-locked"
+            return false
+        }
+        val result = CurveJoin.join(selected, tolerance)
+        if (!result.ok) {
+            notice = when (result.failure) {
+                CurveJoin.Failure.CLOSED_STROKE -> "Weld needs open strokes — closed shapes cannot join"
+                CurveJoin.Failure.UNSUPPORTED_CURVE -> "Weld supports Bezier curves and paths, not NURBS"
+                CurveJoin.Failure.ENDS_TOO_FAR -> "Ends are too far apart to weld — zoom in or move them closer"
+                CurveJoin.Failure.TOO_FEW_STROKES -> "Select at least two open strokes to weld"
+                CurveJoin.Failure.DEGENERATE -> "A selected stroke has too few points to weld"
+                else -> "Could not weld the selected strokes"
+            }
+            return false
+        }
+        val joinedId = newStrokeId()
+        val joined = Stroke(
+            id = joinedId,
+            points = result.points,
+            settings = result.settings,
+            materialId = selected.first().materialId,
+            closed = result.closed,
+            curve = result.curve,
+        )
+        val ids = selected.map { it.id }.toSet()
+        mutate { doc ->
+            doc.editDrawing(layer.id, currentFrame) { list ->
+                list.filterNot { it.id in ids } + joined
+            }
+        }
+        selectedStrokeIds = setOf(joinedId)
+        notice = if (result.closed) {
+            "Welded ${selected.size} strokes into a closed shape · tap it to edit"
+        } else {
+            "Welded ${selected.size} strokes into one stroke"
+        }
+        return true
     }
 
     fun selectAll() {
