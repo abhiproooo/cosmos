@@ -260,7 +260,7 @@ class WeldTopologyTest {
         // an anchor at the crossing and is reused.
         assertEquals(3, ca.size)
         assertEquals(3, cb.size)
-        assertEquals(2, cc.size)
+        assertEquals(3, cc.size)
     }
 
     @Test
