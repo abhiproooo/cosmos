@@ -11,12 +11,18 @@ enum class CurveKind(val label: String) {
     POLY("Poly"),
 }
 
-/** How a Bezier point's two handles relate to each other. */
+/**
+ * How a Bezier point's two handles relate to each other.
+ *
+ * The order matches Blender's handle menu, so cycling follows the same path:
+ * Free, Vector, Aligned, Auto, Auto Clamped.
+ */
 enum class HandleType(val label: String) {
     FREE("Free"),
-    ALIGNED("Aligned"),
     VECTOR("Vector"),
+    ALIGNED("Aligned"),
     AUTO("Auto"),
+    AUTO_CLAMPED("Auto Clamped"),
 }
 
 /** What happens to the fill of a curve when it is committed. */
@@ -42,7 +48,7 @@ data class CurvePoint(
     val position: Vec2,
     val left: Vec2 = position,
     val right: Vec2 = position,
-    val handleType: HandleType = HandleType.AUTO,
+    val handleType: HandleType = HandleType.AUTO_CLAMPED,
     val weight: Float = 1f,
     val radius: Float = 1f,
     val tilt: Float = 0f,
@@ -67,6 +73,17 @@ data class CurveData(
     val fill: CurveFill = CurveFill.NONE,
 ) {
     val isClosed: Boolean get() = cyclic || fill != CurveFill.NONE
+
+    /** Moves every control point and handle by [dx], [dy]. */
+    fun translated(dx: Float, dy: Float): CurveData = copy(
+        points = points.map { p ->
+            p.copy(
+                position = Vec2(p.position.x + dx, p.position.y + dy),
+                left = Vec2(p.left.x + dx, p.left.y + dy),
+                right = Vec2(p.right.x + dx, p.right.y + dy),
+            )
+        }
+    )
 }
 
 /**
@@ -100,20 +117,8 @@ object CurveEvaluator {
             val prev = out.getOrNull(if (curve.cyclic) (i - 1 + n) % n else i - 1)?.position
             val next = out.getOrNull(if (curve.cyclic) (i + 1) % n else i + 1)?.position
             when (p.handleType) {
-                HandleType.AUTO -> {
-                    val from = prev ?: p.position
-                    val to = next ?: p.position
-                    val direction = to - from
-                    if (direction.length() > 1e-4f) {
-                        val unit = direction.normalized()
-                        val leftLength = (p.position - from).length() / 3f
-                        val rightLength = (to - p.position).length() / 3f
-                        out[i] = p.copy(
-                            left = p.position - unit * leftLength,
-                            right = p.position + unit * rightLength,
-                        )
-                    }
-                }
+                HandleType.AUTO -> out[i] = autoHandles(p, prev, next, clamp = false)
+                HandleType.AUTO_CLAMPED -> out[i] = autoHandles(p, prev, next, clamp = true)
                 HandleType.VECTOR -> {
                     out[i] = p.copy(
                         left = prev?.let { p.position + (it - p.position) * (1f / 3f) } ?: p.left,
@@ -124,6 +129,42 @@ object CurveEvaluator {
             }
         }
         return curve.copy(points = out)
+    }
+
+    /**
+     * Blender's auto handle rule: the handles follow the chord between the
+     * neighbours, each a third of its own side long.
+     *
+     * With [clamp] (Auto Clamped), a point that is a local minimum or maximum on
+     * an axis gets that axis removed from the handle direction, so the segment
+     * cannot overshoot the point. That is what stops sharp turns from looping.
+     */
+    private fun autoHandles(
+        p: CurvePoint,
+        prev: Vec2?,
+        next: Vec2?,
+        clamp: Boolean,
+    ): CurvePoint {
+        val from = prev ?: p.position
+        val to = next ?: p.position
+        var direction = to - from
+        if (direction.length() <= 1e-4f) return p
+
+        if (clamp && prev != null && next != null) {
+            var dx = direction.x
+            var dy = direction.y
+            if ((p.position.y - prev.y) * (p.position.y - next.y) > 0f) dy = 0f
+            if ((p.position.x - prev.x) * (p.position.x - next.x) > 0f) dx = 0f
+            if (dx != 0f || dy != 0f) direction = Vec2(dx, dy)
+        }
+
+        val unit = direction.normalized()
+        val leftLength = (p.position - from).length() / 3f
+        val rightLength = (to - p.position).length() / 3f
+        return p.copy(
+            left = p.position - unit * leftLength,
+            right = p.position + unit * rightLength,
+        )
     }
 
     /** One cubic Bezier sample at [t]. */
@@ -414,19 +455,25 @@ object CurveStroke {
 
     data class Result(val points: List<StrokePoint>, val settings: StrokeSettings)
 
+    /** Largest radius the editor allows; pressure is radius / MAX_RADIUS. */
+    const val MAX_RADIUS = 8f
+
     fun of(samples: List<CurveSample>, settings: StrokeSettings): Result {
         if (samples.isEmpty()) return Result(emptyList(), settings)
-        val maxRadius = samples.maxOf { it.radius }.coerceAtLeast(0.01f)
+        // Pressure is radius / MAX_RADIUS and width is MAX_RADIUS times the
+        // brush width, so the mapping is independent of the other points:
+        // editing one radius never resizes the rest of the stroke. Half width
+        // ends up at baseWidth / 2 * radius, i.e. radius 1 is the brush width.
         val points = samples.map { sample ->
             StrokePoint(
                 Vec3(sample.position.x, sample.position.y, 0f),
-                (sample.radius / maxRadius).coerceIn(0.02f, 1f),
+                (sample.radius / MAX_RADIUS).coerceIn(0f, 1f),
             )
         }
         return Result(
             points = points,
             settings = settings.copy(
-                width = settings.width * maxRadius,
+                width = settings.width * MAX_RADIUS,
                 minPressureScale = 0f,
             ),
         )

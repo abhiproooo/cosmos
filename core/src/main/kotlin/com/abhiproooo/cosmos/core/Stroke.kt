@@ -64,12 +64,25 @@ data class Stroke(
     val outlineOnly: Boolean = false,
     val mode: StrokeMode = StrokeMode.BOTH,
     val holes: List<List<StrokePoint>> = emptyList(),
+    /**
+     * The editable curve this stroke was built from, or null for a freehand
+     * stroke. When present, [points] is its sampled cache; see the curve
+     * contract in docs/specs/0005-curve-tool.md.
+     */
+    val curve: CurveData? = null,
 ) {
+    val isCurve: Boolean get() = curve != null
+
     fun ring(): List<Vec2> = points.map { it.xy() }
 
     fun holeRings(): List<List<Vec2>> = holes.map { hole -> hole.map { it.xy() } }
 
-    /** Moves every authored point, used by the Tweak tool's drag. */
+    /**
+     * Moves every authored point, used by the Tweak tool's drag.
+     *
+     * A curve's control points and handles move with the samples, so the two
+     * representations never drift apart.
+     */
     fun translated(dx: Float, dy: Float): Stroke = copy(
         points = points.map { p ->
             p.copy(position = Vec3(p.position.x + dx, p.position.y + dy, p.position.z))
@@ -79,5 +92,13 @@ data class Stroke(
                 p.copy(position = Vec3(p.position.x + dx, p.position.y + dy, p.position.z))
             }
         },
+        curve = curve?.translated(dx, dy),
     )
+
+    /**
+     * Replaces the sampled points. A curve no longer matches the new points, so
+     * it is dropped and the stroke continues as a polyline.
+     */
+    fun withPoints(newPoints: List<StrokePoint>): Stroke =
+        copy(points = newPoints, curve = null)
 }

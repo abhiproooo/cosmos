@@ -235,9 +235,85 @@ class CurveEvaluatorTest {
             CurveSample(Vec2(10f, 0f), 2f),
         )
         val result = CurveStroke.of(samples, StrokeSettings(width = 10f))
-        assertEquals(20f, result.settings.width, 0.001f)
-        assertEquals(0.5f, result.points[0].pressure, 0.001f)
-        assertEquals(1f, result.points[1].pressure, 0.001f)
+        // Pressure = radius / 8, width = 8 x brush width. Half width at the
+        // vertex is then baseWidth / 2 x radius.
+        assertEquals(80f, result.settings.width, 0.001f)
+        assertEquals(0.125f, result.points[0].pressure, 0.001f)
+        assertEquals(0.25f, result.points[1].pressure, 0.001f)
         assertEquals(0f, result.settings.minPressureScale, 0.001f)
+    }
+
+    @Test
+    fun `point radius does not rescale the other points`() {
+        val alone = CurveStroke.of(
+            listOf(CurveSample(Vec2.ZERO, 1f)),
+            StrokeSettings(width = 10f),
+        )
+        val withThickNeighbour = CurveStroke.of(
+            listOf(CurveSample(Vec2.ZERO, 1f), CurveSample(Vec2(10f, 0f), 4f)),
+            StrokeSettings(width = 10f),
+        )
+        assertEquals(alone.settings, withThickNeighbour.settings)
+        assertEquals(alone.points[0].pressure, withThickNeighbour.points[0].pressure, 0.0001f)
+    }
+
+    @Test
+    fun `auto clamped flattens an extremum instead of overshooting`() {
+        fun build(type: HandleType) = CurveData(
+            points = listOf(
+                CurvePoint(Vec2(0f, 0f), handleType = type),
+                CurvePoint(Vec2(10f, 10f), handleType = type),
+                CurvePoint(Vec2(20f, 5f), handleType = type),
+            ),
+        )
+        val clampedPoint = CurveEvaluator.resolved(build(HandleType.AUTO_CLAMPED)).points[1]
+        assertEquals(10f, clampedPoint.left.y, 0.001f)
+        assertEquals(10f, clampedPoint.right.y, 0.001f)
+
+        val clampedMax = CurveEvaluator.sample(build(HandleType.AUTO_CLAMPED)).maxOf { it.y }
+        val autoMax = CurveEvaluator.sample(build(HandleType.AUTO)).maxOf { it.y }
+        assertTrue(clampedMax <= 10.0001f, "clamped overshot to $clampedMax")
+        assertTrue(autoMax > clampedMax + 0.05f, "auto $autoMax was expected to overshoot $clampedMax")
+    }
+
+    @Test
+    fun `new points default to auto clamped`() {
+        assertEquals(HandleType.AUTO_CLAMPED, point(0f, 0f).handleType)
+        // The handle menu order matches Blender's: Free, Vector, Aligned,
+        // Auto, Auto Clamped.
+        assertEquals(
+            listOf("Free", "Vector", "Aligned", "Auto", "Auto Clamped"),
+            HandleType.values().map { it.label },
+        )
+    }
+
+    @Test
+    fun `translated curve keeps its sampled cache in sync`() {
+        val curve = CurvePrimitives.bezierCircle(Vec2.ZERO, 50f)
+        val built = CurveStroke.of(CurveEvaluator.samples(curve), StrokeSettings(width = 10f))
+        val stroke = Stroke(id = 7L, points = built.points, settings = built.settings, curve = curve)
+        val moved = stroke.translated(7f, -3f)
+        val expected = CurveStroke.of(
+            CurveEvaluator.samples(curve.translated(7f, -3f)),
+            StrokeSettings(width = 10f),
+        )
+        assertEquals(expected.points.size, moved.points.size)
+        for (i in expected.points.indices) {
+            assertEquals(expected.points[i].position.x, moved.points[i].position.x, 0.001f)
+            assertEquals(expected.points[i].position.y, moved.points[i].position.y, 0.001f)
+            assertEquals(expected.points[i].pressure, moved.points[i].pressure, 0.001f)
+        }
+        assertEquals(curve.translated(7f, -3f), moved.curve)
+    }
+
+    @Test
+    fun `topology edits drop the curve instead of leaving it stale`() {
+        val curve = CurvePrimitives.bezierCircle(Vec2.ZERO, 40f)
+        val built = CurveStroke.of(CurveEvaluator.samples(curve), StrokeSettings(width = 8f))
+        val stroke = Stroke(id = 3L, points = built.points, settings = built.settings, curve = curve)
+        assertTrue(stroke.isCurve)
+        val trimmed = stroke.withPoints(stroke.points.take(10))
+        assertEquals(null, trimmed.curve)
+        assertTrue(!trimmed.isCurve)
     }
 }

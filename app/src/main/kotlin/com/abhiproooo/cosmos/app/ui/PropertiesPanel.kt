@@ -721,7 +721,7 @@ private fun ToolTab(state: EditorState) {
 
             Spacer(modifier = Modifier.height(4.dp))
             Text(
-                text = "Tap empty canvas to add a point. Drag points and handles. Double-tap a point to delete, long-press the curve to insert, long-press a handle to cycle its type. Box selects. Done commits as a stroke.",
+                text = "Tap empty canvas to add a point. Drag points and handles. Double-tap a point to delete, long-press the curve to insert, long-press a handle to cycle its type. Box selects. Done saves the curve; Tweak → tap it to edit its anchors again.",
                 fontSize = 10.sp,
                 color = Blender.textFaint,
             )

@@ -13,6 +13,7 @@ import com.abhiproooo.cosmos.core.CurvePrimitive
 import com.abhiproooo.cosmos.core.CurvePrimitives
 import com.abhiproooo.cosmos.core.CurveSample
 import com.abhiproooo.cosmos.core.HandleType
+import com.abhiproooo.cosmos.core.Stroke
 import com.abhiproooo.cosmos.core.Vec2
 import kotlin.math.round
 import kotlin.math.sqrt
@@ -50,6 +51,13 @@ class CurveEditor {
     var proportionalRadius by mutableFloatStateOf(96f)
     var showIndices by mutableStateOf(false)
 
+    /**
+     * The committed stroke this curve was loaded from, or null for a new
+     * curve. Commit replaces that stroke instead of adding a second one.
+     */
+    var editingStrokeId by mutableStateOf<Long?>(null)
+        private set
+
     private val undoStack = ArrayDeque<CurveData>()
     private val redoStack = ArrayDeque<CurveData>()
 
@@ -68,6 +76,26 @@ class CurveEditor {
 
     /** Samples with the per-point radius that drives stroke thickness. */
     fun samples(): List<CurveSample> = CurveEvaluator.samples(data)
+
+    /**
+     * Loads an existing curve stroke for editing. Returns false when the
+     * stroke carries no curve (freehand strokes are edited as points instead).
+     */
+    fun load(stroke: Stroke): Boolean {
+        val curve = stroke.curve ?: return false
+        data = curve
+        editingStrokeId = stroke.id
+        selected = emptySet()
+        activeIndex = null
+        activeHandle = null
+        undoStack.clear()
+        redoStack.clear()
+        dragBase = null
+        dragOrigin = null
+        dragPoint = null
+        dragHandle = null
+        return true
+    }
 
     /**
      * Replaces the curve with a primitive centred on [center]. The previous
@@ -378,10 +406,16 @@ class CurveEditor {
         }
     }
 
-    /** Applies the handle-type rules to a dragged handle. */
+    /**
+     * Applies the handle-type rules to a dragged handle.
+     *
+     * Grabbing a derived handle (Auto, Auto Clamped, Vector) keeps the point
+     * smooth: it becomes Aligned, so the other side follows and the join does
+     * not develop a kink.
+     */
     private fun handleDrag(point: CurvePoint, handle: Int, target: Vec2): CurvePoint {
         val type = when (point.handleType) {
-            HandleType.AUTO, HandleType.VECTOR -> HandleType.FREE
+            HandleType.AUTO, HandleType.AUTO_CLAMPED, HandleType.VECTOR -> HandleType.ALIGNED
             else -> point.handleType
         }
         var updated = when (handle) {
@@ -486,6 +520,7 @@ class CurveEditor {
     /** Resets everything for the next curve. */
     fun clear() {
         data = CurveData()
+        editingStrokeId = null
         selected = emptySet()
         activeIndex = null
         activeHandle = null

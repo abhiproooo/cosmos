@@ -118,11 +118,14 @@ object StrokeInterpolator {
             points = smooth(points, settings.iterations, from.closed || to.closed)
         }
 
+        // The blended points no longer match any source curve; the breakdown
+        // stroke is a plain polyline.
         return from.copy(
             id = id,
             points = points,
             closed = from.closed || to.closed,
             holes = blendHoles(from.holes, to.holes, count, t),
+            curve = null,
         )
     }
 

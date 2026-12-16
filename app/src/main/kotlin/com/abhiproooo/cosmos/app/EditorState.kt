@@ -191,6 +191,14 @@ class EditorState {
             return false
         }
         val stroke = strokesOf(layer).firstOrNull { it.id == strokeId } ?: return false
+        if (stroke.curve != null) {
+            // A curve is edited as a curve, never as its sampled points.
+            if (curve.hasCurve) commitCurve()
+            if (!curve.load(stroke)) return false
+            selectTool(Tool.SHAPE_CURVE)
+            notice = "Editing curve · Done saves, X discards"
+            return true
+        }
         if (stroke.points.size < 2) return false
         editStrokeId = strokeId
         editPointIndex = null
@@ -208,6 +216,8 @@ class EditorState {
      * the current pick becomes the only picked point.
      */
     fun beginPointEdit(strokeId: Long, pointIndex: Int, origin: Vec2): Boolean {
+        val layer = activeLayer() ?: return false
+        if (strokesOf(layer).firstOrNull { it.id == strokeId }?.curve != null) return false
         if (editStrokeId != strokeId && !beginStrokeEdit(strokeId)) return false
         val stroke = editStroke() ?: return false
         if (pointIndex !in stroke.points.indices) return false
@@ -352,7 +362,7 @@ class EditorState {
         val updated = points.toMutableList()
         updated.add(insertAt, inserted)
         mutate { it.editDrawing(layer.id, currentFrame) { list ->
-            list.map { s -> if (s.id == stroke.id) s.copy(points = updated) else s }
+            list.map { s -> if (s.id == stroke.id) s.withPoints(updated) else s }
         } }
         editSelectedPoints = setOf(insertAt)
         editPointIndex = null
@@ -384,7 +394,7 @@ class EditorState {
             return
         }
         mutate { it.editDrawing(layer.id, currentFrame) { list ->
-            list.map { s -> if (s.id == stroke.id) s.copy(points = remaining) else s }
+            list.map { s -> if (s.id == stroke.id) s.withPoints(remaining) else s }
         } }
         editSelectedPoints = emptySet()
         editPointIndex = null
@@ -574,27 +584,75 @@ class EditorState {
         curve.addPrimitive(primitive, viewCenterWorld, PRIMITIVE_RADIUS)
     }
 
-    /** Commits the curve editor's samples into the active layer as a stroke. */
+    /**
+     * Commits the curve editor into a curve stroke: [curve], its sampled
+     * [Stroke.points] cache and the settings that reproduce its thickness are
+     * written together as one immutable snapshot. Editing an existing stroke
+     * replaces it in place (same id, same layer); a new curve is added to the
+     * active layer.
+     */
     fun commitCurve() {
+        val curveData = curve.data
+        val editingId = curve.editingStrokeId
         val sampled = curve.samples()
-        val closedLoop = curve.data.isClosed && sampled.size >= 2 &&
+        val closedLoop = curveData.isClosed && sampled.size >= 2 &&
             (sampled.first().position - sampled.last().position).length() > 1e-3f
         val all = if (closedLoop) sampled + sampled.first() else sampled
         if (all.size >= 2) {
             val stroke = CurveStroke.of(all, strokeSettings())
-            addStroke(
-                Stroke(
-                    id = newStrokeId(),
-                    points = stroke.points,
-                    settings = stroke.settings,
-                    materialId = activeMaterial()?.id ?: 1L,
-                    closed = curve.data.isClosed,
-                    fillOnly = curve.data.fill == CurveFill.BACK,
-                )
+            val owner = if (editingId == null) {
+                null
+            } else {
+                document.layers.firstOrNull { layer -> strokesOf(layer).any { it.id == editingId } }
+            }
+            val built = Stroke(
+                id = editingId ?: newStrokeId(),
+                points = stroke.points,
+                settings = stroke.settings,
+                materialId = activeMaterial()?.id ?: 1L,
+                closed = curveData.isClosed,
+                fillOnly = curveData.fill == CurveFill.BACK,
+                curve = curveData,
             )
-            notice = "Saved · Edit Mode → Tweak → tap the stroke to edit its points"
+            if (editingId != null && owner != null) {
+                if (owner.locked) {
+                    notice = "Layer is locked"
+                } else {
+                    mutate { doc ->
+                        doc.editDrawing(owner.id, currentFrame) { list ->
+                            list.map { if (it.id == editingId) built else it }
+                        }
+                    }
+                    notice = "Curve saved"
+                }
+            } else {
+                addStroke(built)
+                notice = "Saved · Tweak → tap the curve to edit it again"
+            }
         }
         curve.clear()
+    }
+
+    /**
+     * Opens a committed curve stroke under [world] in the Curve tool.
+     * Returns false when the touch is not on a curve stroke.
+     */
+    fun openCurveStrokeAt(world: Vec2, radius: Float): Boolean {
+        val layer = activeLayer() ?: return false
+        if (layer.locked) return false
+        val radiusSq = radius * radius
+        val hit = strokesOf(layer).asReversed().firstOrNull { stroke ->
+            stroke.curve != null && stroke.points.any { p ->
+                val dx = p.position.x - world.x
+                val dy = p.position.y - world.y
+                dx * dx + dy * dy <= radiusSq
+            }
+        } ?: return false
+        if (curve.hasCurve) commitCurve()
+        if (!curve.load(hit)) return false
+        selectTool(Tool.SHAPE_CURVE)
+        notice = "Editing curve · Done saves, X discards"
+        return true
     }
 
     /** Discards the curve being edited. */
@@ -1292,7 +1350,7 @@ class EditorState {
             threshold = trimThreshold.coerceAtLeast(0f),
             flatCaps = trimFlatCaps,
             locked = { document.material(it.materialId)?.locked == true },
-        ).map { s -> s.copy(id = newStrokeId()) }
+        ).map { s -> s.copy(id = newStrokeId(), curve = null) }
         // Fills are separate objects in Cosmos. Drop a fill once its outline
         // has been trimmed, instead of leaving a stale filled shape behind.
         val outlinePoints = result.filterNot { it.fillOnly }.map { it.points }.toSet()
@@ -1337,7 +1395,7 @@ class EditorState {
                     document.material(stroke.materialId)?.strokeEnabled == true
                 },
                 locked = { document.material(it.materialId)?.locked == true },
-            ).map { s -> s.copy(id = newStrokeId()) }
+            ).map { s -> s.copy(id = newStrokeId(), curve = null) }
             if (result != before) edited.add(layer.id to result)
         }
 

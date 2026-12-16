@@ -137,3 +137,40 @@ brush width exactly.
 2. Tilt needs a profile to rotate; expose it with the bevel work, not before.
 3. Extrude and bevel depth are what turn this into a modelling tool and are the
    natural bridge to the 3D work in ADR 0002.
+
+## Curve object and cache contract
+
+A committed curve is a `Stroke` with `curve != null`. Both representations exist
+and their relationship is fixed:
+
+| Field | Role |
+|---|---|
+| `curve` | source of truth for editing |
+| `points` | render and hit-test cache, always exactly `CurveStroke.of(curve.samples(), settings)` |
+| `settings` | fixed by the builder: `width = 2 × brush width`, `minPressureScale = 0` |
+
+Rules, in order of importance:
+
+1. **Only the Curve tool writes `curve`**, and it writes `curve`, `points` and
+   `settings` together as one immutable snapshot. There is no incremental
+   "update the curve, patch the points" path to get wrong.
+2. **The radius mapping is stateless.** Pressure is `radius / 2` and width is
+   `2 × brush width`, so re-sampling depends on nothing outside the stroke.
+   Changing one point's radius cannot silently resize every other point — which
+   the earlier `radius / maxRadius` mapping did.
+3. **Point editing never touches a curve stroke.** Tapping one in Tweak opens
+   the Curve tool with that stroke loaded, so a 4-anchor circle is edited as
+   four anchors, not 97 samples.
+4. **Topology changes drop the curve.** Trim, Carver, erase, point insert,
+   point delete and interpolation set `curve = null`; the stroke continues as a
+   polyline. A stale curve that no longer matches its points must never survive.
+5. **Whole-stroke transforms move the curve too.** Translate/scale move control
+   points and handles with the sampled points.
+6. **The renderer never reads `curve`.** `geometryHash`/`fillHash` are built
+   from `points`, `closed` and holes, and every curve edit produces a new
+   snapshot with new points, so the existing cache keys invalidate by
+   themselves. This is why the contract is enforceable: there is exactly one
+   invalidation trigger, the stroke snapshot itself.
+7. **Undo is per document snapshot.** A stroke is replaced whole, so curve and
+   points can never be undone separately. The curve editor's own 60-step stack
+   holds only the edit in progress.

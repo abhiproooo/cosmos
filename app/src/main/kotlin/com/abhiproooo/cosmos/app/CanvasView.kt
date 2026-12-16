@@ -137,6 +137,9 @@ class CanvasView(
      * or clear the pick when the tap lands on empty canvas.
      */
     private fun handleEditTap(world: Vec2) {
+        // A curve stroke opens the Curve tool instead of the point editor, so
+        // its anchors and handles stay editable after commit.
+        if (state.openCurveStrokeAt(world, 14f / camera.zoom)) return
         val pointHit = state.findPointAt(world, 16f / camera.zoom)
         if (pointHit != null) {
             state.beginPointEdit(pointHit.first, pointHit.second, world)
