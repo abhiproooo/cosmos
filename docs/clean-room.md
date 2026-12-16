@@ -36,3 +36,6 @@ release. So this repository is a **clean room** implementation.
 |---|---|
 | 0001 stroke drawing | Blender Manual — Grease Pencil drawing / Stroke menu |
 | 0002 renderer | Khronos GLES 3.0 spec, maths of LBS |
+| 0003 trim/carver | Blender Manual — Grease Pencil draw tools Trim, Carver |
+| 0004 interpolate | Blender Manual — Grease Pencil draw tool Interpolate |
+| 0005 curve tool | Blender Manual — Curves; cubic-arc constant `(4/3)·tan(π/8)` |

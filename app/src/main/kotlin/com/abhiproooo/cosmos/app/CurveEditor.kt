@@ -9,6 +9,9 @@ import com.abhiproooo.cosmos.core.CurveEvaluator
 import com.abhiproooo.cosmos.core.CurveFill
 import com.abhiproooo.cosmos.core.CurveKind
 import com.abhiproooo.cosmos.core.CurvePoint
+import com.abhiproooo.cosmos.core.CurvePrimitive
+import com.abhiproooo.cosmos.core.CurvePrimitives
+import com.abhiproooo.cosmos.core.CurveSample
 import com.abhiproooo.cosmos.core.HandleType
 import com.abhiproooo.cosmos.core.Vec2
 import kotlin.math.round
@@ -62,6 +65,23 @@ class CurveEditor {
 
     /** The curve as a sampled polyline, with auto handles resolved. */
     fun sampled(): List<Vec2> = CurveEvaluator.sample(data)
+
+    /** Samples with the per-point radius that drives stroke thickness. */
+    fun samples(): List<CurveSample> = CurveEvaluator.samples(data)
+
+    /**
+     * Replaces the curve with a primitive centred on [center]. The previous
+     * curve stays on the undo stack, so a stray primitive is one undo away.
+     */
+    fun addPrimitive(primitive: CurvePrimitive, center: Vec2, radius: Float) {
+        pushUndo()
+        data = CurveEvaluator.resolved(
+            CurvePrimitives.of(primitive, center, radius.coerceAtLeast(4f))
+        )
+        selected = if (data.points.isEmpty()) emptySet() else setOf(0)
+        activeIndex = selected.firstOrNull()
+        activeHandle = null
+    }
 
     fun toggleBoxMode() {
         boxMode = !boxMode
@@ -442,6 +462,25 @@ class CurveEditor {
     fun setFill(fill: CurveFill) {
         pushUndo()
         data = data.copy(fill = fill)
+    }
+
+    /**
+     * Sets the radius of every selected point, or of the active point when the
+     * selection is empty. Radius stretches the thickness of the committed
+     * stroke; it does not change the curve's shape.
+     */
+    fun setRadius(value: Float) {
+        val targets = when {
+            selected.isNotEmpty() -> selected
+            activeIndex != null -> setOf(activeIndex!!)
+            else -> return
+        }
+        val radius = value.coerceIn(0f, 8f)
+        data = data.copy(
+            points = data.points.mapIndexed { index, point ->
+                if (index in targets) point.copy(radius = radius) else point
+            }
+        )
     }
 
     /** Resets everything for the next curve. */

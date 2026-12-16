@@ -41,6 +41,7 @@ import com.abhiproooo.cosmos.app.ShapeSnap
 import com.abhiproooo.cosmos.app.Tool
 import com.abhiproooo.cosmos.core.CurveFill
 import com.abhiproooo.cosmos.core.CurveKind
+import com.abhiproooo.cosmos.core.CurvePrimitive
 import com.abhiproooo.cosmos.core.FlipMode
 import com.abhiproooo.cosmos.core.HandleType
 import com.abhiproooo.cosmos.core.LineType
@@ -626,6 +627,13 @@ private fun ToolTab(state: EditorState) {
         Tool.SHAPE_CURVE -> {
             val curve = state.curve
             SectionHeader("Curve")
+            PropertyRow("Primitive") {
+                ChoiceField(
+                    value = "Insert…",
+                    options = CurvePrimitive.values().map { it.label },
+                    onPick = { state.addCurvePrimitive(CurvePrimitive.values()[it]) },
+                )
+            }
             PropertyRow("Type") {
                 ChoiceField(
                     value = curve.data.kind.label,
@@ -672,6 +680,17 @@ private fun ToolTab(state: EditorState) {
                     value = curve.activePoint?.handleType?.label ?: HandleType.AUTO.label,
                     options = HandleType.values().map { it.label },
                     onPick = { curve.setHandleType(HandleType.values()[it]) },
+                )
+            }
+            PropertyRow("Radius") {
+                NumberField(
+                    value = curve.activePoint?.radius ?: 1f,
+                    onChange = { curve.setRadius(it) },
+                    modifier = Modifier.fillMaxWidth(),
+                    min = 0f,
+                    max = 8f,
+                    step = 0.05f,
+                    decimals = 2,
                 )
             }
             CheckRow("Snap Grid", curve.snapToGrid) { curve.toggleSnap() }

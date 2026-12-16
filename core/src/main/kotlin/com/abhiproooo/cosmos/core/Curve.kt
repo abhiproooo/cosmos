@@ -1,5 +1,9 @@
 package com.abhiproooo.cosmos.core
 
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
+
 /** How a curve's control points are connected. */
 enum class CurveKind(val label: String) {
     BEZIER("Bezier"),
@@ -28,6 +32,11 @@ enum class CurveFill(val label: String) {
  *
  * [left] and [right] are absolute world-space handle positions and only
  * matter for Bezier curves. [weight] is the NURBS rational weight.
+ *
+ * [radius] scales the stroke width at this point, the way Blender's curve
+ * radius scales the bevel; 1 is the brush width. [tilt] rotates the profile
+ * around the curve and is stored for the future bevel work — a flat ribbon has
+ * no profile to rotate, so the editor does not expose it yet.
  */
 data class CurvePoint(
     val position: Vec2,
@@ -35,7 +44,12 @@ data class CurvePoint(
     val right: Vec2 = position,
     val handleType: HandleType = HandleType.AUTO,
     val weight: Float = 1f,
+    val radius: Float = 1f,
+    val tilt: Float = 0f,
 )
+
+/** One sampled point of a curve: where it is, and how thick it is there. */
+data class CurveSample(val position: Vec2, val radius: Float = 1f)
 
 /**
  * An editable curve.
@@ -66,10 +80,13 @@ data class CurveData(
 object CurveEvaluator {
 
     /** Samples [curve] into world-space points. */
-    fun sample(curve: CurveData): List<Vec2> = when (curve.kind) {
-        CurveKind.BEZIER -> sampleBezier(resolved(curve))
-        CurveKind.NURBS -> sampleNurbs(curve)
-        CurveKind.POLY -> samplePoly(curve)
+    fun sample(curve: CurveData): List<Vec2> = samples(curve).map { it.position }
+
+    /** Samples [curve] into positions and their blended per-point radius. */
+    fun samples(curve: CurveData): List<CurveSample> = when (curve.kind) {
+        CurveKind.BEZIER -> samplesBezier(resolved(curve))
+        CurveKind.NURBS -> samplesNurbs(curve)
+        CurveKind.POLY -> samplesPoly(curve)
     }
 
     /** Recomputes Auto and Vector handles from neighbouring points. */
@@ -164,34 +181,40 @@ object CurveEvaluator {
     private fun lerp(a: Vec2, b: Vec2, t: Float): Vec2 =
         Vec2(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t)
 
-    private fun sampleBezier(curve: CurveData): List<Vec2> {
+    private fun samplesBezier(curve: CurveData): List<CurveSample> {
         val points = curve.points
-        if (points.size < 2) return points.map { it.position }
+        if (points.size < 2) return points.map { CurveSample(it.position, it.radius) }
         val steps = curve.resolution.coerceIn(2, 128)
-        val out = ArrayList<Vec2>(points.size * steps)
+        val out = ArrayList<CurveSample>(points.size * steps)
         val segments = if (curve.cyclic) points.size else points.size - 1
         for (i in 0 until segments) {
             val a = points[i]
             val b = points[(i + 1) % points.size]
             for (s in 0..steps) {
                 if (i > 0 && s == 0) continue
-                out.add(bezier(a.position, a.right, b.left, b.position, s.toFloat() / steps))
+                val t = s.toFloat() / steps
+                out.add(
+                    CurveSample(
+                        bezier(a.position, a.right, b.left, b.position, t),
+                        a.radius + (b.radius - a.radius) * t,
+                    )
+                )
             }
         }
         return out
     }
 
-    private fun samplePoly(curve: CurveData): List<Vec2> {
+    private fun samplesPoly(curve: CurveData): List<CurveSample> {
         val points = curve.points
         if (points.isEmpty()) return emptyList()
-        val out = points.map { it.position }.toMutableList()
-        if (curve.cyclic) out.add(points.first().position)
+        val out = points.map { CurveSample(it.position, it.radius) }.toMutableList()
+        if (curve.cyclic) out.add(CurveSample(points.first().position, points.first().radius))
         return out
     }
 
-    private fun sampleNurbs(curve: CurveData): List<Vec2> {
+    private fun samplesNurbs(curve: CurveData): List<CurveSample> {
         val points = curve.points
-        if (points.size < 2) return points.map { it.position }
+        if (points.size < 2) return points.map { CurveSample(it.position, it.radius) }
         val degree = (curve.order - 1).coerceIn(1, points.size - 1)
         val steps = curve.resolution.coerceIn(2, 128)
 
@@ -214,10 +237,10 @@ object CurveEvaluator {
 
         val first = knots[degree]
         val last = knots[controls.size]
-        if (last - first < 1e-6f) return listOf(points.first().position)
+        if (last - first < 1e-6f) return listOf(CurveSample(points.first().position, points.first().radius))
 
         val segments = (points.size - 1).coerceAtLeast(1) * steps
-        val out = ArrayList<Vec2>(segments + 1)
+        val out = ArrayList<CurveSample>(segments + 1)
         for (s in 0..segments) {
             val u = first + (last - first) * s.toFloat() / segments
             out.add(deBoor(u, controls, knots, degree))
@@ -225,22 +248,27 @@ object CurveEvaluator {
         return out
     }
 
-    /** Weighted point used inside De Boor. */
-    private data class WPoint(val x: Float, val y: Float, val w: Float)
+    /** Weighted point used inside De Boor; [r] is the weighted radius. */
+    private data class WPoint(val x: Float, val y: Float, val w: Float, val r: Float)
 
     private fun deBoor(
         u: Float,
         points: List<CurvePoint>,
         knots: FloatArray,
         degree: Int,
-    ): Vec2 {
+    ): CurveSample {
         val lastSpan = points.size - 1
         var span = degree
         while (span < lastSpan && knots[span + 1] <= u) span++
 
         val work = Array(degree + 1) { j ->
             val p = points[span - degree + j]
-            WPoint(p.position.x * p.weight, p.position.y * p.weight, p.weight)
+            WPoint(
+                p.position.x * p.weight,
+                p.position.y * p.weight,
+                p.weight,
+                p.radius * p.weight,
+            )
         }
         for (r in 1..degree) {
             for (j in degree downTo r) {
@@ -253,14 +281,154 @@ object CurveEvaluator {
                     a.x + (b.x - a.x) * alpha,
                     a.y + (b.y - a.y) * alpha,
                     a.w + (b.w - a.w) * alpha,
+                    a.r + (b.r - a.r) * alpha,
                 )
             }
         }
         val result = work[degree]
         return if (result.w > 1e-6f) {
-            Vec2(result.x / result.w, result.y / result.w)
+            CurveSample(Vec2(result.x / result.w, result.y / result.w), result.r / result.w)
         } else {
-            Vec2(result.x, result.y)
+            CurveSample(Vec2(result.x, result.y), result.r)
         }
+    }
+}
+
+/** Curves that can be inserted from the primitive menu. */
+enum class CurvePrimitive(val label: String) {
+    BEZIER_CIRCLE("Bezier Circle"),
+    BEZIER_PATH("Bezier Path"),
+    NURBS_CIRCLE("NURBS Circle"),
+    NURBS_PATH("NURBS Path"),
+}
+
+/**
+ * The curve primitives.
+ *
+ * The Bezier circle is the standard four-arc cubic approximation: controls on
+ * the axes, each handle [ARC_HANDLE]·r long along the tangent. Four 90° arcs
+ * meet with matching tangents, and the maximum radial error is about 0.03 %,
+ * so it is a circle for every practical purpose. Each handle pair is collinear
+ * through its point ([HandleType.ALIGNED]).
+ *
+ * A NURBS circle puts its control points on the circle; like every NURBS it
+ * passes inside its control polygon, so it reads slightly smaller than the
+ * Bezier circle of the same radius. That is expected NURBS behaviour, not an
+ * artefact.
+ */
+object CurvePrimitives {
+
+    /** Handle length of one 90° cubic arc, as a fraction of the radius. */
+    const val ARC_HANDLE = 0.55228475f
+
+    /** Builds [primitive] centred on [center] at [radius] world units. */
+    fun of(primitive: CurvePrimitive, center: Vec2, radius: Float): CurveData =
+        when (primitive) {
+            CurvePrimitive.BEZIER_CIRCLE -> bezierCircle(center, radius)
+            CurvePrimitive.BEZIER_PATH -> bezierPath(center, radius)
+            CurvePrimitive.NURBS_CIRCLE -> nurbsCircle(center, radius)
+            CurvePrimitive.NURBS_PATH -> nurbsPath(center, radius)
+        }
+
+    /** Four Bezier anchors, handles along the tangent, closed. */
+    fun bezierCircle(center: Vec2, radius: Float): CurveData {
+        val k = radius * ARC_HANDLE
+        val points = (0 until 4).map { i ->
+            val angle = i * (PI / 2).toFloat()
+            val cosA = cos(angle)
+            val sinA = sin(angle)
+            val position = Vec2(center.x + cosA * radius, center.y + sinA * radius)
+            // Counter-clockwise tangent (-sin, cos). "right" leaves the point
+            // towards the next one, "left" arrives from the previous one, so
+            // the two handles carry opposite tangent signs.
+            val tangent = Vec2(-sinA * k, cosA * k)
+            CurvePoint(
+                position = position,
+                left = position - tangent,
+                right = position + tangent,
+                handleType = HandleType.ALIGNED,
+            )
+        }
+        return CurveData(points = points, cyclic = true)
+    }
+
+    /** Five open Bezier anchors in a smooth S, auto handles. */
+    fun bezierPath(center: Vec2, radius: Float): CurveData {
+        val points = pathControls(center, radius).map { position ->
+            CurvePoint(position = position, handleType = HandleType.AUTO)
+        }
+        return CurveData(points = points, cyclic = false)
+    }
+
+    /** Eight NURBS controls around the circle, order 4, closed. */
+    fun nurbsCircle(center: Vec2, radius: Float): CurveData {
+        val points = (0 until 8).map { i ->
+            val angle = i * (PI / 4).toFloat()
+            CurvePoint(
+                Vec2(
+                    center.x + cos(angle) * radius,
+                    center.y + sin(angle) * radius,
+                )
+            )
+        }
+        return CurveData(
+            kind = CurveKind.NURBS,
+            points = points,
+            cyclic = true,
+            order = 4,
+        )
+    }
+
+    /** The path controls as an open cubic NURBS. */
+    fun nurbsPath(center: Vec2, radius: Float): CurveData = CurveData(
+        kind = CurveKind.NURBS,
+        points = pathControls(center, radius).map { CurvePoint(it) },
+        cyclic = false,
+        order = 4,
+    )
+
+    /** Five anchor positions: a horizontal S through [center]. */
+    private fun pathControls(center: Vec2, radius: Float): List<Vec2> {
+        val step = radius * 0.8f
+        val wave = radius * 0.7f
+        return listOf(
+            Vec2(center.x - 2f * step, center.y),
+            Vec2(center.x - step, center.y + wave),
+            Vec2(center.x, center.y),
+            Vec2(center.x + step, center.y - wave),
+            Vec2(center.x + 2f * step, center.y),
+        )
+    }
+}
+
+/**
+ * Maps sampled curve points onto a [Stroke].
+ *
+ * A curve point's radius scales thickness the way Blender's curve radius
+ * scales the bevel: proportional to the point. The ribbon already tapers by
+ * point pressure, so the widest sample carries the full brush width and every
+ * other sample becomes the matching pressure fraction — no new vertex data and
+ * no second width path through the renderer.
+ */
+object CurveStroke {
+
+    data class Result(val points: List<StrokePoint>, val settings: StrokeSettings)
+
+    fun of(samples: List<CurveSample>, settings: StrokeSettings): Result {
+        if (samples.isEmpty()) return Result(emptyList(), settings)
+        val maxRadius = samples.maxOf { it.radius }.coerceAtLeast(0.01f)
+        val points = samples.map { sample ->
+            StrokePoint(
+                Vec3(sample.position.x, sample.position.y, 0f),
+                (sample.radius / maxRadius).coerceIn(0.02f, 1f),
+            )
+        }
+        return Result(
+            points = points,
+            settings = settings.copy(
+                width = settings.width * maxRadius,
+                minPressureScale = 0f,
+            ),
+        )
     }
 }

@@ -7,6 +7,8 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.abhiproooo.cosmos.core.CurveFill
+import com.abhiproooo.cosmos.core.CurvePrimitive
+import com.abhiproooo.cosmos.core.CurveStroke
 import com.abhiproooo.cosmos.core.Document
 import com.abhiproooo.cosmos.core.ImageRef
 import com.abhiproooo.cosmos.core.FlipMode
@@ -40,6 +42,9 @@ class EditorState {
 
     /** Live state of the Curve tool (points, handles, its own undo). */
     val curve = CurveEditor()
+
+    /** Viewport centre in world units; curve primitives are inserted here. */
+    var viewCenterWorld by mutableStateOf(Vec2.ZERO)
 
     var revision by mutableIntStateOf(0)
         private set
@@ -549,22 +554,24 @@ class EditorState {
 
     // --------------------------------------------------------------- curve
 
+    /** Inserts a curve primitive in the middle of the viewport. */
+    fun addCurvePrimitive(primitive: CurvePrimitive) {
+        curve.addPrimitive(primitive, viewCenterWorld, PRIMITIVE_RADIUS)
+    }
+
     /** Commits the curve editor's samples into the active layer as a stroke. */
     fun commitCurve() {
-        val sampled = curve.sampled()
-        val points = if (curve.data.isClosed && sampled.size >= 2 &&
-            (sampled.first() - sampled.last()).length() > 1e-3f
-        ) {
-            sampled + sampled.first()
-        } else {
-            sampled
-        }
-        if (points.size >= 2) {
+        val sampled = curve.samples()
+        val closedLoop = curve.data.isClosed && sampled.size >= 2 &&
+            (sampled.first().position - sampled.last().position).length() > 1e-3f
+        val all = if (closedLoop) sampled + sampled.first() else sampled
+        if (all.size >= 2) {
+            val stroke = CurveStroke.of(all, strokeSettings())
             addStroke(
                 Stroke(
                     id = newStrokeId(),
-                    points = points.map { StrokePoint(Vec3(it.x, it.y, 0f), 1f) },
-                    settings = strokeSettings(),
+                    points = stroke.points,
+                    settings = stroke.settings,
                     materialId = activeMaterial()?.id ?: 1L,
                     closed = curve.data.isClosed,
                     fillOnly = curve.data.fill == CurveFill.BACK,
@@ -1545,6 +1552,9 @@ class EditorState {
     }
 
     companion object {
+
+        /** Default world radius of an inserted curve primitive. */
+        const val PRIMITIVE_RADIUS = 120f
 
         fun containsPoint(points: List<StrokePoint>, world: Vec2): Boolean {
             if (points.size < 3) return false

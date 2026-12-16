@@ -6,6 +6,7 @@ import android.opengl.GLES30
 import android.opengl.GLSurfaceView
 import android.view.MotionEvent
 import com.abhiproooo.cosmos.core.Mat4
+import com.abhiproooo.cosmos.core.CurveStroke
 import com.abhiproooo.cosmos.core.Stroke
 import com.abhiproooo.cosmos.core.StrokePoint
 import com.abhiproooo.cosmos.core.StrokeSettings
@@ -665,6 +666,11 @@ class CanvasView(
 
     // ------------------------------------------------------------ navigation
 
+    /** Publishes the viewport centre so primitives spawn where the user looks. */
+    private fun syncViewCenter() {
+        state.viewCenterWorld = camera.screenToWorld(surfaceWidth * 0.5f, surfaceHeight * 0.5f)
+    }
+
     private fun startGesture(event: MotionEvent) {
         gesturing = true
         lastCentroidX = centroidX(event)
@@ -685,6 +691,7 @@ class CanvasView(
         lastCentroidX = cx
         lastCentroidY = cy
         lastSpan = s
+        syncViewCenter()
     }
 
     private fun centroidX(event: MotionEvent): Float {
@@ -726,11 +733,11 @@ class CanvasView(
             activeStroke = null
             return
         }
-        val points = state.curve.sampled()
+        val stroke = CurveStroke.of(state.curve.samples(), state.strokeSettings())
         activeStroke = Stroke(
             id = activeStrokeId,
-            points = points.map { StrokePoint(Vec3(it.x, it.y, 0f), 1f) },
-            settings = state.strokeSettings(),
+            points = stroke.points,
+            settings = stroke.settings,
             materialId = state.activeMaterial()?.id ?: 1L,
         )
     }
@@ -777,11 +784,17 @@ class CanvasView(
     }
 
     fun resetView() {
-        queueEvent { camera.reset() }
+        queueEvent {
+            camera.reset()
+            syncViewCenter()
+        }
     }
 
     fun zoomBy(factor: Float) {
-        queueEvent { camera.zoomBy(factor, surfaceWidth * 0.5f, surfaceHeight * 0.5f) }
+        queueEvent {
+            camera.zoomBy(factor, surfaceWidth * 0.5f, surfaceHeight * 0.5f)
+            syncViewCenter()
+        }
     }
 
     fun frameAll() {
@@ -835,6 +848,7 @@ class CanvasView(
             surfaceWidth = width.coerceAtLeast(1)
             surfaceHeight = height.coerceAtLeast(1)
             GLES30.glViewport(0, 0, surfaceWidth, surfaceHeight)
+            syncViewCenter()
         }
 
         override fun onDrawFrame(gl: GL10?) {

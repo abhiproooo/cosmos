@@ -1,5 +1,6 @@
 package com.abhiproooo.cosmos.core
 
+import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -129,5 +130,114 @@ class CurveEvaluatorTest {
         val fine = CurveEvaluator.sample(base.copy(resolution = 16))
         assertEquals(5, coarse.size)
         assertEquals(17, fine.size)
+    }
+
+    @Test
+    fun `auto handles use a third of each neighbouring segment`() {
+        val curve = CurveData(
+            points = listOf(point(0f, 0f), point(30f, 0f), point(30f, 90f)),
+        )
+        val resolved = CurveEvaluator.resolved(curve).points[1]
+        // Direction is prev -> next; lengths are a third of each side.
+        val toPrev = (resolved.left - resolved.position).length()
+        val toNext = (resolved.right - resolved.position).length()
+        assertEquals(10f, toPrev, 0.01f)
+        assertEquals(30f, toNext, 0.01f)
+        val unit = (resolved.right - resolved.left).normalized()
+        assertEquals(-unit.x, (resolved.left - resolved.position).normalized().x, 0.001f)
+        assertEquals(-unit.y, (resolved.left - resolved.position).normalized().y, 0.001f)
+    }
+
+    @Test
+    fun `bezier circle is four points on a circle`() {
+        val curve = CurvePrimitives.bezierCircle(Vec2(50f, -20f), 100f)
+        assertEquals(4, curve.points.size)
+        assertTrue(curve.cyclic)
+        assertEquals(CurveKind.BEZIER, curve.kind)
+        curve.points.forEach { p ->
+            assertTrue(p.handleType == HandleType.ALIGNED, "handle type ${p.handleType}")
+            val r = (p.position - Vec2(50f, -20f)).length()
+            assertEquals(100f, r, 0.01f)
+            // Handles point along the tangent and are the arc constant long.
+            assertEquals(100f * CurvePrimitives.ARC_HANDLE, (p.right - p.position).length(), 0.01f)
+            assertEquals(100f * CurvePrimitives.ARC_HANDLE, (p.left - p.position).length(), 0.01f)
+            // Left and right are opposite.
+            val sum = (p.left - p.position) + (p.right - p.position)
+            assertEquals(0f, sum.length(), 0.01f)
+        }
+    }
+
+    @Test
+    fun `every sample of the bezier circle is on the circle`() {
+        val center = Vec2(10f, 30f)
+        val radius = 80f
+        val curve = CurvePrimitives.bezierCircle(center, radius).copy(resolution = 64)
+        val samples = CurveEvaluator.sample(curve)
+        var worst = 0f
+        samples.forEach { sample ->
+            val error = abs((sample - center).length() - radius)
+            if (error > worst) worst = error
+        }
+        // The four arc approximation is accurate to about 0.03 % of the radius.
+        assertTrue(worst < radius * 0.001f, "worst radial error was $worst")
+    }
+
+    @Test
+    fun `bezier path is five open auto points`() {
+        val curve = CurvePrimitives.bezierPath(Vec2.ZERO, 100f)
+        assertEquals(5, curve.points.size)
+        assertTrue(!curve.cyclic)
+        assertTrue(curve.points.all { it.handleType == HandleType.AUTO })
+        assertTrue(curve.points.first().position.x < curve.points.last().position.x)
+    }
+
+    @Test
+    fun `nurbs circle is eight cyclic controls that stay inside the circle`() {
+        val curve = CurvePrimitives.nurbsCircle(Vec2.ZERO, 100f)
+        assertEquals(8, curve.points.size)
+        assertTrue(curve.cyclic)
+        assertEquals(CurveKind.NURBS, curve.kind)
+        assertEquals(4, curve.order)
+        val samples = CurveEvaluator.sample(curve)
+        val furthest = samples.maxOf { it.length() }
+        assertTrue(furthest <= 100.01f, "nurbs left its control polygon at $furthest")
+        assertTrue(furthest > 85f, "nurbs collapsed to $furthest")
+    }
+
+    @Test
+    fun `radius is carried through sampling`() {
+        val poly = CurveData(
+            kind = CurveKind.POLY,
+            points = listOf(
+                CurvePoint(Vec2(0f, 0f), radius = 0.5f),
+                CurvePoint(Vec2(10f, 0f), radius = 2f),
+            ),
+        )
+        val samples = CurveEvaluator.samples(poly)
+        assertEquals(0.5f, samples.first().radius, 0.001f)
+        assertEquals(2f, samples.last().radius, 0.001f)
+
+        val bezier = CurveData(
+            points = listOf(
+                CurvePoint(Vec2(0f, 0f), radius = 1f),
+                CurvePoint(Vec2(10f, 0f), radius = 3f),
+            ),
+        )
+        val blended = CurveEvaluator.samples(bezier)
+        val middle = blended[blended.size / 2].radius
+        assertEquals(2f, middle, 0.05f)
+    }
+
+    @Test
+    fun `curve stroke maps radius onto width`() {
+        val samples = listOf(
+            CurveSample(Vec2(0f, 0f), 1f),
+            CurveSample(Vec2(10f, 0f), 2f),
+        )
+        val result = CurveStroke.of(samples, StrokeSettings(width = 10f))
+        assertEquals(20f, result.settings.width, 0.001f)
+        assertEquals(0.5f, result.points[0].pressure, 0.001f)
+        assertEquals(1f, result.points[1].pressure, 0.001f)
+        assertEquals(0f, result.settings.minPressureScale, 0.001f)
     }
 }
