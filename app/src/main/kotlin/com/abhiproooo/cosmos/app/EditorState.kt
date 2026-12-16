@@ -258,17 +258,32 @@ class EditorState {
         if (abs(dx) < 1e-4f && abs(dy) < 1e-4f) return
 
         val layer = activeLayer() ?: return
-        val stroke = strokesOf(layer).firstOrNull { it.id == strokeId } ?: return
-        val points = stroke.points.toMutableList()
-        for (index in editSelectedPoints) {
-            if (index !in points.indices) continue
-            val p = points[index]
-            points[index] = p.copy(
-                position = Vec3(p.position.x + dx, p.position.y + dy, p.position.z),
-            )
-        }
+
+        // Always drag from the document captured on press. Reading the live
+        // stroke and adding the total delta again applies the movement once per
+        // move event, which flings the point across the canvas on a small drag.
         document = base.editDrawing(layer.id, currentFrame) { list ->
-            list.map { if (it.id == strokeId) it.copy(points = points) else it }
+            list.map { stroke ->
+                if (stroke.id != strokeId) {
+                    stroke
+                } else {
+                    stroke.copy(
+                        points = stroke.points.mapIndexed { index, point ->
+                            if (index !in editSelectedPoints) {
+                                point
+                            } else {
+                                point.copy(
+                                    position = Vec3(
+                                        point.position.x + dx,
+                                        point.position.y + dy,
+                                        point.position.z,
+                                    ),
+                                )
+                            }
+                        },
+                    )
+                }
+            }
         }
         revision++
     }
