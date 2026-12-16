@@ -289,6 +289,22 @@ class CurveEvaluatorTest {
     }
 
     @Test
+    fun `committed circle keeps its four anchors separate from the sample cache`() {
+        val curve = CurvePrimitives.bezierCircle(Vec2.ZERO, 50f)
+        val built = CurveStroke.of(CurveEvaluator.samples(curve), StrokeSettings(width = 8f))
+        val stroke = Stroke(
+            id = 9L,
+            points = built.points,
+            settings = built.settings,
+            closed = true,
+            curve = curve,
+        )
+        assertEquals(4, stroke.curve?.points?.size)
+        assertTrue(stroke.points.size > 4)
+        assertTrue(stroke.isCurve)
+    }
+
+    @Test
     fun `translated curve keeps its sampled cache in sync`() {
         val curve = CurvePrimitives.bezierCircle(Vec2.ZERO, 50f)
         val built = CurveStroke.of(CurveEvaluator.samples(curve), StrokeSettings(width = 10f))

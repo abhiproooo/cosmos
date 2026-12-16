@@ -18,7 +18,7 @@ What is 2D today is the rest of the pipeline:
 |---|---|---|
 | `Camera` | pan + zoom | orbit (yaw, pitch, distance) |
 | `Mat4.screenOrtho` | discards the view direction | ortho/perspective from a view matrix |
-| `RibbonTessellator` | width expanded in world XY | width expanded in screen/view space |
+| `RibbonTessellator` | width expanded with miter joins in world XY (equal to view space under the uniform ortho camera) | expand after the model-view transform |
 | Fill, Trim/Carver, hit tests | `Vec2` | run in the drawing plane's local basis |
 | Layer ordering | list order | depth offset + depth test |
 

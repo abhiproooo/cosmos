@@ -8,6 +8,7 @@ import com.abhiproooo.cosmos.core.Material
 import com.abhiproooo.cosmos.core.RibbonTessellator
 import com.abhiproooo.cosmos.core.StampTessellator
 import com.abhiproooo.cosmos.core.Stroke
+import kotlin.math.max
 
 /**
  * Draws a [Document] with OpenGL ES 3.0.
@@ -62,10 +63,16 @@ class CanvasRenderer {
         cursorX: Float?,
         cursorY: Float?,
         zoom: Float,
+        minStrokeScreenPx: Float = 0f,
     ) {
         if (program == 0) return
 
         sync(document)
+        // Width is in world units (px at zoom 1). Keep thin strokes at least
+        // minStrokeScreenPx tall on screen, so hairlines do not disappear when
+        // zoomed out. The effective width feeds the geometry hash, so a zoom
+        // level that changes it re-tessellates only the affected strokes.
+        val minWorldWidth = if (zoom > 0.001f) minStrokeScreenPx / zoom else 0f
 
         GLES30.glUseProgram(program)
         GLES30.glUniformMatrix4fv(uViewProj, 1, false, viewProj, 0)
@@ -95,12 +102,13 @@ class CanvasRenderer {
                     drawFill(stroke, material.fillColorArgb, layerAlpha * layer.fillOpacity)
                 }
                 if (!stroke.fillOnly && material.strokeEnabled) {
+                    val width = max(stroke.settings.width, minWorldWidth)
                     if (stroke.id in selected) {
                         drawStroke(
                             stroke = stroke,
                             material = material,
                             color = HIGHLIGHT_COLOR,
-                            width = stroke.settings.width + 4f,
+                            width = max(stroke.settings.width + 4f, minWorldWidth),
                             highlight = true,
                             alpha = layerAlpha,
                         )
@@ -109,7 +117,7 @@ class CanvasRenderer {
                         stroke = stroke,
                         material = material,
                         color = material.strokeColorArgb,
-                        width = stroke.settings.width,
+                        width = width,
                         highlight = false,
                         alpha = layerAlpha * layer.lineOpacity * stroke.settings.opacity,
                     )
@@ -122,7 +130,11 @@ class CanvasRenderer {
             val material = document.material(activeStroke.materialId)
             if (material != null) {
                 val mesh = activeMesh ?: StrokeMesh().also { activeMesh = it }
-                mesh.upload(tessellate(activeStroke, material), dynamic = true)
+                val width = max(activeStroke.settings.width, minWorldWidth)
+                val preview = activeStroke.copy(
+                    settings = activeStroke.settings.copy(width = width),
+                )
+                mesh.upload(tessellate(preview, material), dynamic = true)
                 GLES30.glUniform1f(uAlpha, activeStroke.settings.opacity.coerceIn(0f, 1f))
                 mesh.draw()
             }

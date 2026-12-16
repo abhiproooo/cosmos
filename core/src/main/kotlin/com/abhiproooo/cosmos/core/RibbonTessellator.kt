@@ -12,8 +12,16 @@ import kotlin.math.sqrt
  * mesh is cached and only ever *deformed* (bones, layer transforms), never
  * re-tessellated. Re-tessellation happens only when points/width/colour change.
  *
- * Ribbon ends are square (flat); the ribbon end is a perpendicular cut across
- * the width. Round caps are not yet tessellated.
+ * Joins are mitered: each sample's two boundary vertices are offset along the
+ * bisector of its incoming and outgoing segment normals, so a corner keeps the
+ * same perpendicular width on both sides instead of pinching. The miter length
+ * is clamped to [MITER_LIMIT] half-widths so very sharp corners cannot spike.
+ * Closed strokes wrap their join at the seam, with or without a repeated first
+ * point. Ends stay square (flat); round caps are not yet tessellated.
+ *
+ * The camera is a uniform orthographic scale, so expanding in world XY and
+ * expanding in view space are the same operation today. A perspective/orbit
+ * camera will move this expansion after the model-view transform; see ADR 0002.
  *
  * Vertex layout (17 floats, interleaved):
  *  0..2   position xyz
@@ -27,11 +35,20 @@ object RibbonTessellator {
 
     const val FLOATS_PER_VERTEX = 17
 
+    /** Longest miter, in half-widths. 90-degree corners need 1.414. */
+    const val MITER_LIMIT = 2f
+
+    private const val EPSILON = 1e-5f
+
     data class MeshData(val vertices: FloatArray, val indices: IntArray) {
         val indexCount: Int get() = indices.size
     }
 
-    fun tessellate(stroke: Stroke): MeshData {
+    fun tessellate(
+        stroke: Stroke,
+        minWorldWidth: Float = 0f,
+        miterLimit: Float = MITER_LIMIT,
+    ): MeshData {
         val pts = stroke.points
         if (pts.isEmpty()) return MeshData(FloatArray(0), IntArray(0))
 
@@ -40,7 +57,7 @@ object RibbonTessellator {
         val g = ((c shr 8) and 0xFF) / 255f
         val b = (c and 0xFF) / 255f
         val a = ((c ushr 24) and 0xFF) / 255f
-        val width = stroke.settings.width.coerceAtLeast(0.5f)
+        val width = maxOf(stroke.settings.width, minWorldWidth).coerceAtLeast(0.01f)
         val minScale = stroke.settings.minPressureScale.coerceIn(0f, 1f)
 
         fun halfWidthAt(pressure: Float): Float {
@@ -60,34 +77,52 @@ object RibbonTessellator {
             return MeshData(v, intArrayOf(0, 1, 2, 1, 3, 2))
         }
 
-        val n = pts.size
+        // A closed stroke usually repeats its first point at the end. Drop that
+        // duplicate and treat the points as a ring, so the seam gets the same
+        // miter as every other corner.
+        val wantsClosed = stroke.closed && pts.size >= 3
+        val ring = if (wantsClosed && samePoint(pts.first(), pts.last())) {
+            pts.subList(0, pts.size - 1)
+        } else {
+            pts
+        }
+        val closed = wantsClosed && ring.size >= 3
+        val n = ring.size
         val v = FloatArray(n * 2 * FLOATS_PER_VERTEX)
+        val offset = FloatArray(2)
 
         for (i in 0 until n) {
-            val prev = pts[(i - 1).coerceAtLeast(0)].position
-            val next = pts[(i + 1).coerceAtMost(n - 1)].position
-            val tx = next.x - prev.x
-            val ty = next.y - prev.y
-            val len = sqrt(tx * tx + ty * ty)
-            // Normal of the local tangent; degenerate tangents fall back to +Y.
-            val nx = if (len > 1e-6f) -ty / len else 0f
-            val ny = if (len > 1e-6f) tx / len else 1f
+            val hasPrev = closed || i > 0
+            val hasNext = closed || i < n - 1
+            val prev = ring[if (i == 0) n - 1 else i - 1].position
+            val next = ring[if (i == n - 1) 0 else i + 1].position
+            val hw = halfWidthAt(ring[i].pressure)
+            val p = ring[i].position
+            val u = if (closed) i.toFloat() / n.toFloat() else i.toFloat() / (n - 1).toFloat()
 
-            val hw = halfWidthAt(pts[i].pressure)
-            val p = pts[i].position
-            val u = i.toFloat() / (n - 1).toFloat()
-
-            writeVertex(v, i * 2, p.x + nx * hw, p.y + ny * hw, p.z, r, g, b, a, u, 1f)
-            writeVertex(v, i * 2 + 1, p.x - nx * hw, p.y - ny * hw, p.z, r, g, b, a, u, -1f)
+            joinOffset(
+                prev = prev,
+                current = p,
+                next = next,
+                hasPrev = hasPrev,
+                hasNext = hasNext,
+                halfWidth = hw,
+                miterLimit = miterLimit,
+                out = offset,
+            )
+            writeVertex(v, i * 2, p.x + offset[0], p.y + offset[1], p.z, r, g, b, a, u, 1f)
+            writeVertex(v, i * 2 + 1, p.x - offset[0], p.y - offset[1], p.z, r, g, b, a, u, -1f)
         }
 
-        val indices = IntArray((n - 1) * 6)
+        val quads = if (closed) n else n - 1
+        val indices = IntArray(quads * 6)
         var k = 0
-        for (i in 0 until n - 1) {
+        for (i in 0 until quads) {
+            val j = (i + 1) % n
             val l0 = i * 2
             val r0 = i * 2 + 1
-            val l1 = (i + 1) * 2
-            val r1 = (i + 1) * 2 + 1
+            val l1 = j * 2
+            val r1 = j * 2 + 1
             indices[k++] = l0
             indices[k++] = r0
             indices[k++] = l1
@@ -97,6 +132,85 @@ object RibbonTessellator {
         }
 
         return MeshData(v, indices)
+    }
+
+    private fun samePoint(a: StrokePoint, b: StrokePoint): Boolean {
+        val dx = a.position.x - b.position.x
+        val dy = a.position.y - b.position.y
+        val dz = a.position.z - b.position.z
+        return dx * dx + dy * dy + dz * dz <= EPSILON
+    }
+
+    /**
+     * Offset from the centreline to one ribbon edge at a join.
+     *
+     * Both segment normals are summed and normalised, then lengthened by
+     * `1 / cos(angle / 2)` so the perpendicular width stays exact. The result is
+     * clamped to [miterLimit] half-widths to avoid spikes at near reversals.
+     */
+    private fun joinOffset(
+        prev: Vec3,
+        current: Vec3,
+        next: Vec3,
+        hasPrev: Boolean,
+        hasNext: Boolean,
+        halfWidth: Float,
+        miterLimit: Float,
+        out: FloatArray,
+    ) {
+        val inX = current.x - prev.x
+        val inY = current.y - prev.y
+        val outX = next.x - current.x
+        val outY = next.y - current.y
+        val inLength = sqrt(inX * inX + inY * inY)
+        val outLength = sqrt(outX * outX + outY * outY)
+        val inValid = hasPrev && inLength > EPSILON
+        val outValid = hasNext && outLength > EPSILON
+
+        if (!inValid && !outValid) {
+            out[0] = 0f
+            out[1] = halfWidth
+            return
+        }
+
+        val n1x = if (inValid) -inY / inLength else 0f
+        val n1y = if (inValid) inX / inLength else 0f
+        val n2x = if (outValid) -outY / outLength else 0f
+        val n2y = if (outValid) outX / outLength else 0f
+
+        if (!inValid) {
+            out[0] = n2x * halfWidth
+            out[1] = n2y * halfWidth
+            return
+        }
+        if (!outValid) {
+            out[0] = n1x * halfWidth
+            out[1] = n1y * halfWidth
+            return
+        }
+
+        var mx = n1x + n2x
+        var my = n1y + n2y
+        val miterLength = sqrt(mx * mx + my * my)
+        // A 180-degree reversal has opposing normals and no bisector.
+        if (miterLength <= EPSILON) {
+            out[0] = n1x * halfWidth
+            out[1] = n1y * halfWidth
+            return
+        }
+        mx /= miterLength
+        my /= miterLength
+
+        val cosHalf = mx * n1x + my * n1y
+        if (cosHalf <= EPSILON) {
+            out[0] = n1x * halfWidth
+            out[1] = n1y * halfWidth
+            return
+        }
+        var scale = 1f / cosHalf
+        if (scale > miterLimit) scale = miterLimit
+        out[0] = mx * halfWidth * scale
+        out[1] = my * halfWidth * scale
     }
 
     private fun writeVertex(

@@ -41,6 +41,9 @@ class CanvasView(
     private var surfaceWidth = 1
     private var surfaceHeight = 1
 
+    /** Keeps hairlines visible when zoomed out; 1.5dp in screen pixels. */
+    private val minStrokeScreenPx = 1.5f * resources.displayMetrics.density
+
     @Volatile
     private var activeStroke: Stroke? = null
 
@@ -743,6 +746,7 @@ class CanvasView(
 
     /** Rebuilds the live Curve-tool preview from the editor state. */
     fun refreshCurvePreview() {
+        lastCurvePreviewRevision = state.curve.revision
         if (!state.curve.hasCurve) {
             activeStroke = null
             return
@@ -753,7 +757,25 @@ class CanvasView(
             points = stroke.points,
             settings = stroke.settings,
             materialId = state.activeMaterial()?.id ?: 1L,
+            closed = state.curve.data.isClosed,
         )
+    }
+
+    private var lastCurvePreviewRevision = -1
+
+    /**
+     * Properties-panel edits (resolution, handle type, radius, fill) change the
+     * curve without touching the canvas, so the preview also watches the curve
+     * revision each frame instead of relying on every call site to refresh it.
+     */
+    private fun syncCurvePreview() {
+        val curve = state.curve
+        if (curve.hasCurve) {
+            if (curve.revision != lastCurvePreviewRevision) refreshCurvePreview()
+        } else if (lastCurvePreviewRevision != -1) {
+            lastCurvePreviewRevision = -1
+            activeStroke = null
+        }
     }
 
     /** Rebuilds the live post-draw shape preview from the editor state. */
@@ -866,6 +888,7 @@ class CanvasView(
         }
 
         override fun onDrawFrame(gl: GL10?) {
+            syncCurvePreview()
             val backdrop = state.canvasBackground
             GLES30.glClearColor(backdrop.r, backdrop.g, backdrop.b, 1f)
             GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT)
@@ -886,6 +909,7 @@ class CanvasView(
                 cursorX = cursor?.x,
                 cursorY = cursor?.y,
                 zoom = camera.zoom,
+                minStrokeScreenPx = minStrokeScreenPx,
             )
         }
     }

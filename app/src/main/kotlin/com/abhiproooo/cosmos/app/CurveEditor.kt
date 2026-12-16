@@ -28,7 +28,25 @@ import kotlin.math.sqrt
  */
 class CurveEditor {
 
-    var data by mutableStateOf(CurveData())
+    private var dataState by mutableStateOf(CurveData())
+
+    /**
+     * The editable curve. Every assignment bumps [revision], which is the one
+     * signal the live preview watches: control points, handles, handle types,
+     * kind, cyclic, resolution, order, fill, radius and tilt all live inside
+     * this value, so no edit can change the curve without a new revision.
+     */
+    var data: CurveData
+        get() = dataState
+        private set(value) {
+            if (value == dataState) return
+            dataState = value
+            revision++
+        }
+
+    /** Incremented on every curve edit; read by the canvas preview. */
+    @Volatile
+    var revision: Int = 0
         private set
 
     var selected by mutableStateOf<Set<Int>>(emptySet())

@@ -172,7 +172,7 @@ and their relationship is fixed:
 |---|---|
 | `curve` | source of truth for editing |
 | `points` | render and hit-test cache, always exactly `CurveStroke.of(curve.samples(), settings)` |
-| `settings` | fixed by the builder: `width = 2 × brush width`, `minPressureScale = 0` |
+| `settings` | fixed by the builder: `width = 8 × brush width`, `minPressureScale = 0` |
 
 Rules, in order of importance:
 
@@ -196,7 +196,13 @@ Rules, in order of importance:
    snapshot with new points, so the existing cache keys invalidate by
    themselves. This is why the contract is enforceable: there is exactly one
    invalidation trigger, the stroke snapshot itself.
-7. **Undo has one active context.** While a curve is being edited, Undo/Redo
+7. **The live preview watches the curve revision.** `CurveEditor` replaces the
+   whole `CurveData` value on every mutation (control points, handles, handle
+   type, kind, cyclic, resolution, order, fill, radius, tilt) and bumps a
+   revision. The canvas re-samples `CurveStroke.of` whenever that revision
+   differs, so property-panel edits cannot leave a stale preview even though
+   they have no canvas touch to trigger a refresh.
+8. **Undo has one active context.** While a curve is being edited, Undo/Redo
    act on the curve editor's stack; committing clears it and records one
    document snapshot replacing the whole stroke, so curve and points can never
    be undone separately.
