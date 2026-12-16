@@ -13,7 +13,7 @@ A curve is a list of control points plus four settings:
 | Field | Meaning |
 |---|---|
 | `kind` | `BEZIER`, `NURBS` or `POLY` |
-| `resolution` | samples per segment, 2..128 |
+| `resolution` | samples per segment, 2..128, default 12 |
 | `order` | NURBS order (degree + 1), 2..8 |
 | `cyclic` | the last point joins the first |
 | `fill` | `NONE`, `FRONT`, `BACK`, `BOTH`; anything but `NONE` closes the curve |
@@ -53,10 +53,19 @@ right = point.position + dir · len_R
 Endpoints use their single neighbour; cyclic curves wrap. This is what keeps a
 hand-drawn run smooth instead of wobbly at every anchor.
 
+`AUTO_CLAMPED` is the default. It follows the same chord rule but, when a point
+is a local minimum or maximum on an axis (`(p − prev)` and `(p − next)` have the
+same sign on that axis), that axis component is removed from the handle
+direction. The segment then leaves the extremum flat instead of overshooting
+it.
+
 `VECTOR` aims each handle at its neighbour at a third of the distance.
 `ALIGNED` mirrors the opposite handle's direction while keeping its own length.
-Dragging an `AUTO` or `VECTOR` handle demotes the point to `FREE`, because the
-user has overridden the derived value.
+
+Handle types appear in Blender's menu order: Free, Vector, Aligned, Auto, Auto
+Clamped. Dragging a derived handle (`AUTO`, `AUTO_CLAMPED` or `VECTOR`) keeps
+the point smooth by promoting it to `ALIGNED`, so the opposite handle follows
+and the join does not develop a kink. Only a `FREE` point stays `FREE`.
 
 ### Split
 
@@ -100,23 +109,38 @@ controls), which is normal NURBS behaviour rather than a bug.
 
 ## Interaction
 
+Adding a point is explicit. The `Add` bar button toggles Add mode; while it is
+on, tapping empty canvas places a point there and the same press can drag it.
+Add mode and Box mode are mutually exclusive.
+
 | Gesture | Result |
 |---|---|
-| Tap empty canvas | add a point there and start dragging it |
+| Tap a point | select it |
 | Drag a point | move it, with the rest of the selection |
 | Drag a handle | reshape that side; `ALIGNED` mirrors the other side |
-| Long-press a handle | cycle Free → Aligned → Vector → Auto |
+| Long-press a handle | cycle Free → Vector → Aligned → Auto → Auto Clamped |
 | Long-press a segment | insert a point without changing the shape |
-| Double-tap a point | delete it |
-| Box mode + drag | rectangular multi-select; a tap selects one point |
+| Double-tap a selected, unmoved point | delete it |
+| Add mode + tap/drag | place a point at the touch and optionally drag it |
+| Tap empty canvas (Add off) | clear the selection |
+| Box mode + drag | rectangular multi-select; a tap selects one point (empty clears) |
 | Two fingers | pan and zoom, without adding a stray point |
+
+Hit radii are separate: points `16 px / zoom`, handles `12 px / zoom`, and the
+curve line `8 px / zoom`. A double-tap only deletes when the first tap selected
+the point and did not move it; dragging a point and lifting never arms a
+delete.
 
 Snap to grid rounds the dragged point to `gridSpacing`. Proportional editing
 moves unselected points within `proportionalRadius` with a smooth falloff
 instead of a hard edge.
 
-The curve editor owns a 60-step undo stack, independent of the document undo, so
-undoing a point move never touches the timeline.
+While a curve is being edited there is one undo context: the Curve bar's
+undo/redo buttons and the Edit menu's Undo/Redo all drive the curve editor's
+60-step stack, so undoing a point move never touches the timeline. With no
+curve being edited they drive the document stack instead. Committing the curve
+clears the curve stack and records the replaced stroke as one document undo
+step.
 
 ## Commit
 
@@ -124,11 +148,12 @@ undoing a point move never touches the timeline.
 adds one stroke to the active layer. `Fill = Back` commits it as a fill-only
 stroke. `Cancel` discards. Switching tools commits.
 
-Per-point radius becomes stroke thickness through the existing taper path: the
-widest sample carries `StrokeSettings.width`, and each other sample becomes the
-proportional pressure with `minPressureScale = 0`. The renderer therefore needs
-no second width channel, and a radius of 1 for every point reproduces the plain
-brush width exactly.
+Per-point radius becomes stroke thickness through the existing taper path, and
+the mapping is stateless: `pressure = radius / 8` and
+`width = 8 × brush width`, with `minPressureScale = 0`. A sample's half width is
+therefore `radius × brush width / 2`, so a radius of 1 everywhere reproduces
+the plain brush width exactly and editing one point's radius never rescales the
+other points. The renderer needs no second width channel.
 
 ## Open questions
 
@@ -154,8 +179,8 @@ Rules, in order of importance:
 1. **Only the Curve tool writes `curve`**, and it writes `curve`, `points` and
    `settings` together as one immutable snapshot. There is no incremental
    "update the curve, patch the points" path to get wrong.
-2. **The radius mapping is stateless.** Pressure is `radius / 2` and width is
-   `2 × brush width`, so re-sampling depends on nothing outside the stroke.
+2. **The radius mapping is stateless.** Pressure is `radius / 8` and width is
+   `8 × brush width`, so re-sampling depends on nothing outside the stroke.
    Changing one point's radius cannot silently resize every other point — which
    the earlier `radius / maxRadius` mapping did.
 3. **Point editing never touches a curve stroke.** Tapping one in Tweak opens
@@ -171,6 +196,7 @@ Rules, in order of importance:
    snapshot with new points, so the existing cache keys invalidate by
    themselves. This is why the contract is enforceable: there is exactly one
    invalidation trigger, the stroke snapshot itself.
-7. **Undo is per document snapshot.** A stroke is replaced whole, so curve and
-   points can never be undone separately. The curve editor's own 60-step stack
-   holds only the edit in progress.
+7. **Undo has one active context.** While a curve is being edited, Undo/Redo
+   act on the curve editor's stack; committing clears it and records one
+   document snapshot replacing the whole stroke, so curve and points can never
+   be undone separately.

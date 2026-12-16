@@ -126,6 +126,7 @@ class CurveEvaluatorTest {
     @Test
     fun `resolution changes the sample count`() {
         val base = CurveData(points = listOf(point(0f, 0f), point(10f, 0f)))
+        assertEquals(12, base.resolution)
         val coarse = CurveEvaluator.sample(base.copy(resolution = 4))
         val fine = CurveEvaluator.sample(base.copy(resolution = 16))
         assertEquals(5, coarse.size)

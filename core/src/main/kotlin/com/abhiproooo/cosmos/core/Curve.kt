@@ -68,7 +68,7 @@ data class CurveData(
     val kind: CurveKind = CurveKind.BEZIER,
     val points: List<CurvePoint> = emptyList(),
     val cyclic: Boolean = false,
-    val resolution: Int = 24,
+    val resolution: Int = 12,
     val order: Int = 4,
     val fill: CurveFill = CurveFill.NONE,
 ) {

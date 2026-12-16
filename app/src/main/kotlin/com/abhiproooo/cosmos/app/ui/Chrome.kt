@@ -73,8 +73,16 @@ fun TopBar(
             MenuRow("Clear Layer", onClick = { close(); state.clearActiveLayer() })
         }
         MenubarMenu("Edit") { close ->
-            MenuRow("Undo", shortcut = "Ctrl+Z", enabled = state.canUndo, onClick = { close(); state.undo() })
-            MenuRow("Redo", shortcut = "Ctrl+Shift+Z", enabled = state.canRedo, onClick = { close(); state.redo() })
+            MenuRow("Undo", shortcut = "Ctrl+Z", enabled = state.canUndo, onClick = {
+                close()
+                state.undo()
+                canvas()?.refreshCurvePreview()
+            })
+            MenuRow("Redo", shortcut = "Ctrl+Shift+Z", enabled = state.canRedo, onClick = {
+                close()
+                state.redo()
+                canvas()?.refreshCurvePreview()
+            })
             MenuSeparator()
             MenuRow("Insert Drawing Key", onClick = { close(); state.insertDrawingKey() })
             MenuRow("Delete Drawing Key", onClick = { close(); state.deleteDrawingKey() })
@@ -250,7 +258,11 @@ fun ViewportHeader(
             MenuRow("Interpolate", onClick = { close(); state.selectTool(Tool.INTERPOLATE) })
             MenuSeparator()
             MenuRow("Clear Drawing", onClick = { close(); state.clearActiveLayer() })
-            MenuRow("Undo", enabled = state.canUndo, onClick = { close(); state.undo() })
+            MenuRow("Undo", enabled = state.canUndo, onClick = {
+                close()
+                state.undo()
+                canvas()?.refreshCurvePreview()
+            })
         }
         MenubarMenu("Stroke") { close ->
             MenuRow("Increase Size", onClick = { close(); state.brushSize = (state.brushSize + 1f).coerceAtMost(48f) })

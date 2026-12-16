@@ -412,13 +412,14 @@ private fun CurveBar(state: EditorState, canvas: CanvasView) {
             verticalAlignment = Alignment.CenterVertically,
         ) {
             EditBarButton("↶", enabled = state.curve.canUndo) {
-                state.curve.undo()
+                state.undo()
                 canvas.refreshCurvePreview()
             }
             EditBarButton("↷", enabled = state.curve.canRedo) {
-                state.curve.redo()
+                state.redo()
                 canvas.refreshCurvePreview()
             }
+            EditBarButton("Add", active = state.curve.addMode) { state.curve.toggleAddMode() }
             EditBarButton("All") { state.curve.selectAll() }
             EditBarButton("None") { state.curve.clearSelection() }
             EditBarButton("Del") {

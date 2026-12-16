@@ -294,17 +294,26 @@ class CanvasView(
     private var curveDownWorld = Vec2.ZERO
     private var curvePendingInsert = false
     private var curveDragging = false
+    private var curveMoved = false
     private var curveHandleHeld: Int? = null
     private var lastCurveTapPoint: Int? = null
     private var lastCurveTapTime = 0L
+    private var lastCurveTapMoved = true
 
-    private fun curveRadius(): Float = 16f / camera.zoom
+    // Separate pick radii: points are generous, handles need precision, and the
+    // curve line itself is a tight target so taps nearby stay taps on empty.
+    private fun curvePointRadius(): Float = 16f / camera.zoom
+    private fun curveHandleRadius(): Float = 12f / camera.zoom
+    private fun curveLineRadius(): Float = 8f / camera.zoom
+    private fun curveTapSlop(): Float = 6f / camera.zoom
 
     private fun resetCurveInput() {
         curvePendingInsert = false
         curveDragging = false
+        curveMoved = false
         curveHandleHeld = null
         lastCurveTapPoint = null
+        lastCurveTapMoved = true
     }
 
     /** Press: pick a point or handle, add a point, or arm an insert. */
@@ -313,20 +322,25 @@ class CanvasView(
         curveDownWorld = world
         curvePendingInsert = false
         curveDragging = false
+        curveMoved = false
         curveHandleHeld = null
 
         if (state.curve.boxMode) {
+            lastCurveTapPoint = null
             marqueeScreen = arrayListOf(Vec2(event.x, event.y))
             updateMarquee(Vec2(event.x, event.y))
             return
         }
 
-        val radius = curveRadius()
-        val point = state.curve.hitPoint(world, radius)
-        val handle = state.curve.hitHandle(world, radius)
+        val pointRadius = curvePointRadius()
+        val handleRadius = curveHandleRadius()
+        val point = state.curve.hitPoint(world, pointRadius)
+        val handle = state.curve.hitHandle(world, handleRadius)
 
-        // Double-tapping a point deletes it.
+        // Double-tapping an already selected, unmoved point deletes it.
         if (point != null && point == lastCurveTapPoint &&
+            point in state.curve.selected &&
+            !lastCurveTapMoved &&
             curveDownTime - lastCurveTapTime < 320L
         ) {
             state.curve.deletePoint(point)
@@ -336,21 +350,26 @@ class CanvasView(
         }
         lastCurveTapPoint = point
         lastCurveTapTime = curveDownTime
+        lastCurveTapMoved = true
 
         if (handle != null) curveHandleHeld = handle
-        if (state.curve.beginDrag(world, radius)) {
+        if (state.curve.beginDrag(world, pointRadius, handleRadius)) {
             curveDragging = true
             if (point != null || handle != null) {
                 performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP)
             }
-        } else if (state.curve.distanceToCurve(world) <= radius) {
-            // Pressed on the curve: short tap adds, long press inserts.
-            curvePendingInsert = true
-        } else {
+        } else if (state.curve.addMode) {
+            // Explicit Add mode: place a point here and let the same press drag it.
             if (!state.curve.hasCurve) activeStrokeId = state.newStrokeId()
             state.curve.addPoint(world)
-            state.curve.beginDrag(world, radius)
+            state.curve.beginDrag(world, pointRadius, handleRadius)
             curveDragging = true
+        } else if (state.curve.distanceToCurve(world) <= curveLineRadius()) {
+            // Pressed on the curve: long press inserts a point on it.
+            curvePendingInsert = true
+        } else {
+            // Tap on empty canvas only deselects.
+            state.curve.clearSelection()
         }
         refreshCurvePreview()
     }
@@ -363,15 +382,7 @@ class CanvasView(
             return
         }
         if (curveDragging) {
-            state.curve.dragTo(world)
-            refreshCurvePreview()
-            return
-        }
-        if (curvePendingInsert && (world - curveDownWorld).length() > 12f / camera.zoom) {
-            curvePendingInsert = false
-            state.curve.addPoint(curveDownWorld)
-            state.curve.beginDrag(curveDownWorld, curveRadius())
-            curveDragging = true
+            if ((world - curveDownWorld).length() > curveTapSlop()) curveMoved = true
             state.curve.dragTo(world)
             refreshCurvePreview()
         }
@@ -388,9 +399,11 @@ class CanvasView(
         curvePendingInsert = false
         curveHandleHeld = null
 
+        lastCurveTapMoved = curveMoved || moved > curveTapSlop()
+
         if (state.curve.boxMode) {
             if (moved < 2f / camera.zoom) {
-                val hit = state.curve.hitPoint(world, curveRadius())
+                val hit = state.curve.hitPoint(world, curvePointRadius())
                 if (hit != null) state.curve.selectOnly(hit) else state.curve.clearSelection()
             } else {
                 state.curve.selectInBox(downWorld, world)
@@ -403,13 +416,11 @@ class CanvasView(
         if (wasDragging) {
             state.curve.endDrag()
             // A held handle cycles its type instead of moving.
-            if (handleHeld != null && held >= 500L && moved < 8f / camera.zoom) {
+            if (handleHeld != null && held >= 500L && !curveMoved && moved < 8f / camera.zoom) {
                 state.curve.cycleHandleType()
             }
-        } else if (pending && held >= 500L) {
-            state.curve.insertAt(curveDownWorld, curveRadius())
-        } else if (pending) {
-            state.curve.addPoint(curveDownWorld)
+        } else if (pending && held >= 500L && moved < 8f / camera.zoom) {
+            state.curve.insertAt(curveDownWorld, curvePointRadius())
         }
         refreshCurvePreview()
     }

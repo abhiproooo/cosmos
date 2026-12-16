@@ -45,6 +45,10 @@ class CurveEditor {
     var boxMode by mutableStateOf(false)
         private set
 
+    /** While on, tapping empty canvas places a new control point. */
+    var addMode by mutableStateOf(false)
+        private set
+
     var snapToGrid by mutableStateOf(false)
     var gridSpacing by mutableFloatStateOf(32f)
     var proportional by mutableStateOf(false)
@@ -94,6 +98,8 @@ class CurveEditor {
         dragOrigin = null
         dragPoint = null
         dragHandle = null
+        addMode = false
+        boxMode = false
         return true
     }
 
@@ -113,6 +119,16 @@ class CurveEditor {
 
     fun toggleBoxMode() {
         boxMode = !boxMode
+        if (boxMode) addMode = false
+    }
+
+    fun toggleAddMode() {
+        addMode = !addMode
+        if (addMode) boxMode = false
+    }
+
+    fun addModeOff() {
+        addMode = false
     }
 
     fun toggleSnap() {
@@ -326,9 +342,9 @@ class CurveEditor {
      * Starts dragging a handle (of the active point) or a control point.
      * Points in the current selection move together.
      */
-    fun beginDrag(world: Vec2, radius: Float): Boolean {
-        val handle = hitHandle(world, radius)
-        val point = if (handle != null) activeIndex else hitPoint(world, radius)
+    fun beginDrag(world: Vec2, pointRadius: Float, handleRadius: Float = pointRadius): Boolean {
+        val handle = hitHandle(world, handleRadius)
+        val point = if (handle != null) activeIndex else hitPoint(world, pointRadius)
         if (point == null) return false
         if (handle == null && point !in selected) selectOnly(point)
         if (handle != null) activeHandle = handle
@@ -521,6 +537,8 @@ class CurveEditor {
     fun clear() {
         data = CurveData()
         editingStrokeId = null
+        addMode = false
+        boxMode = false
         selected = emptySet()
         activeIndex = null
         activeHandle = null

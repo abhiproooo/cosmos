@@ -660,8 +660,20 @@ class EditorState {
         curve.clear()
     }
 
-    val canUndo: Boolean get() = undoStack.isNotEmpty()
-    val canRedo: Boolean get() = redoStack.isNotEmpty()
+    /**
+     * One undo context at a time: while a curve is being edited, Undo/Redo
+     * drive the curve editor; otherwise they drive the document. This keeps
+     * the Edit menu, the header undo and the Curve bar in agreement.
+     */
+    private val curveUndoContext: Boolean
+        get() = activeTool == Tool.SHAPE_CURVE &&
+            (curve.hasCurve || curve.canUndo || curve.canRedo)
+
+    val canUndo: Boolean
+        get() = if (curveUndoContext) curve.canUndo else undoStack.isNotEmpty()
+
+    val canRedo: Boolean
+        get() = if (curveUndoContext) curve.canRedo else redoStack.isNotEmpty()
 
     val brushes: List<Pair<String, Float>> = listOf(
         "Pencil" to 6f,
@@ -695,6 +707,10 @@ class EditorState {
     }
 
     fun undo() {
+        if (curveUndoContext) {
+            curve.undo()
+            return
+        }
         val previous = undoStack.removeLastOrNull() ?: return
         redoStack.addLast(document)
         document = previous
@@ -703,6 +719,10 @@ class EditorState {
     }
 
     fun redo() {
+        if (curveUndoContext) {
+            curve.redo()
+            return
+        }
         val next = redoStack.removeLastOrNull() ?: return
         undoStack.addLast(document)
         document = next
@@ -715,6 +735,7 @@ class EditorState {
     fun selectTool(tool: Tool) {
         if (interpolating) cancelInterpolation()
         if (curve.hasCurve && tool != Tool.SHAPE_CURVE) commitCurve()
+        if (tool != Tool.SHAPE_CURVE) curve.addModeOff()
         if (shapeTweak != null && tool != shapeTweak?.tool) confirmShapeTweak()
         if (tool != Tool.SELECT_TWEAK) clearPointEditSelection()
         when {

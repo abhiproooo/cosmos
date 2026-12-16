@@ -677,7 +677,7 @@ private fun ToolTab(state: EditorState) {
             SectionHeader("Point")
             PropertyRow("Handle") {
                 ChoiceField(
-                    value = curve.activePoint?.handleType?.label ?: HandleType.AUTO.label,
+                    value = curve.activePoint?.handleType?.label ?: HandleType.AUTO_CLAMPED.label,
                     options = HandleType.values().map { it.label },
                     onPick = { curve.setHandleType(HandleType.values()[it]) },
                 )
@@ -721,7 +721,7 @@ private fun ToolTab(state: EditorState) {
 
             Spacer(modifier = Modifier.height(4.dp))
             Text(
-                text = "Tap empty canvas to add a point. Drag points and handles. Double-tap a point to delete, long-press the curve to insert, long-press a handle to cycle its type. Box selects. Done saves the curve; Tweak → tap it to edit its anchors again.",
+                text = "Tap a point or handle and drag to edit. Turn on Add and tap empty canvas to place points, or long-press the curve to insert on it. Double-tap a selected point to delete it, long-press a handle to cycle its type. Box selects. Done saves the curve; Tweak → tap it to edit its anchors again.",
                 fontSize = 10.sp,
                 color = Blender.textFaint,
             )
