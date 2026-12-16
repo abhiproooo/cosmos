@@ -313,6 +313,10 @@ class CanvasView(
     private fun curvePointRadius(): Float = 16f / camera.zoom
     private fun curveHandleRadius(): Float = 12f / camera.zoom
     private fun curveLineRadius(): Float = 8f / camera.zoom
+
+    /** Finger-friendly radius for Add-mode tap-to-insert on the curve. */
+    private fun curveInsertRadius(): Float =
+        10f * resources.displayMetrics.density / camera.zoom
     private fun curveTapSlop(): Float = 6f / camera.zoom
 
     private fun resetCurveInput() {
@@ -367,8 +371,16 @@ class CanvasView(
                 performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP)
             }
         } else if (state.curve.addMode) {
-            // Explicit Add mode: place a point here and let the same press drag it.
             if (!state.curve.hasCurve) activeStrokeId = state.newStrokeId()
+            // Add mode is curve-aware: a tap on the curve inserts an anchor
+            // exactly on it with a shape-preserving split, while a tap away
+            // from it appends an anchor at the touch (and the same press can
+            // drag that new anchor). Points and handles were checked above, so
+            // grabbing one of them still edits it instead of inserting.
+            if (state.curve.hasCurve && state.curve.insertAt(world, curveInsertRadius())) {
+                refreshCurvePreview()
+                return
+            }
             state.curve.addPoint(world)
             state.curve.beginDrag(world, pointRadius, handleRadius)
             curveDragging = true

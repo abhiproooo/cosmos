@@ -273,6 +273,62 @@ class CurveEditor {
         clearSelection()
     }
 
+    /** Point on the segment a→b at [t]: Bezier cubic or straight line. */
+    private fun segmentPoint(a: CurvePoint, b: CurvePoint, kind: CurveKind, t: Float): Vec2 =
+        if (kind == CurveKind.BEZIER) {
+            CurveEvaluator.bezier(a.position, a.right, b.left, b.position, t)
+        } else {
+            Vec2(
+                a.position.x + (b.position.x - a.position.x) * t,
+                a.position.y + (b.position.y - a.position.y) * t,
+            )
+        }
+
+    /**
+     * Closest point on segment a→b to [world] as (t, squaredDistance). A
+     * coarse 16-step scan finds the right basin, then a ternary search
+     * refines t inside that bracket; this keeps insertion accurate even on a
+     * long segment whose curve is much longer than the tap radius.
+     */
+    private fun nearestOnSegment(
+        a: CurvePoint,
+        b: CurvePoint,
+        kind: CurveKind,
+        world: Vec2,
+    ): Pair<Float, Float> {
+        val coarse = 16
+        var bestT = 0f
+        var bestD = Float.MAX_VALUE
+        for (s in 0..coarse) {
+            val t = s.toFloat() / coarse
+            val p = segmentPoint(a, b, kind, t)
+            val dx = p.x - world.x
+            val dy = p.y - world.y
+            val d = dx * dx + dy * dy
+            if (d < bestD) {
+                bestD = d
+                bestT = t
+            }
+        }
+        var lo = (bestT - 1f / coarse).coerceAtLeast(0f)
+        var hi = (bestT + 1f / coarse).coerceAtMost(1f)
+        repeat(18) {
+            val m1 = lo + (hi - lo) / 3f
+            val m2 = hi - (hi - lo) / 3f
+            val p1 = segmentPoint(a, b, kind, m1)
+            val p2 = segmentPoint(a, b, kind, m2)
+            val d1 = (p1.x - world.x) * (p1.x - world.x) + (p1.y - world.y) * (p1.y - world.y)
+            val d2 = (p2.x - world.x) * (p2.x - world.x) + (p2.y - world.y) * (p2.y - world.y)
+            if (d1 < d2) hi = m2 else lo = m1
+        }
+        val refinedT = (lo + hi) * 0.5f
+        val p = segmentPoint(a, b, kind, refinedT)
+        val dx = p.x - world.x
+        val dy = p.y - world.y
+        val refinedD = dx * dx + dy * dy
+        return if (refinedD < bestD) refinedT to refinedD else bestT to bestD
+    }
+
     /** Inserts a point on the nearest segment to [world] within [radius]. */
     fun insertAt(world: Vec2, radius: Float): Boolean {
         if (data.points.size < 2) return false
@@ -280,28 +336,15 @@ class CurveEditor {
         var bestSegment = -1
         var bestT = 0f
         var bestDistance = radius * radius
-        val steps = 24
 
         for (i in 0 until segments) {
             val a = data.points[i]
             val b = data.points[(i + 1) % data.points.size]
-            for (s in 0..steps) {
-                val t = s.toFloat() / steps
-                val p = when (data.kind) {
-                    CurveKind.BEZIER -> CurveEvaluator.bezier(a.position, a.right, b.left, b.position, t)
-                    else -> Vec2(
-                        a.position.x + (b.position.x - a.position.x) * t,
-                        a.position.y + (b.position.y - a.position.y) * t,
-                    )
-                }
-                val dx = p.x - world.x
-                val dy = p.y - world.y
-                val d = dx * dx + dy * dy
-                if (d <= bestDistance) {
-                    bestDistance = d
-                    bestSegment = i
-                    bestT = t
-                }
+            val (t, d) = nearestOnSegment(a, b, data.kind, world)
+            if (d <= bestDistance) {
+                bestDistance = d
+                bestSegment = i
+                bestT = t
             }
         }
         if (bestSegment < 0) return false

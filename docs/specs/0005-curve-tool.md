@@ -69,8 +69,12 @@ and the join does not develop a kink. Only a `FREE` point stays `FREE`.
 
 ### Split
 
-Long-pressing a segment inserts a point with De Casteljau at the nearest `t`.
-The replacement handles (`p01`, `p23`) are written back to the neighbouring
+Long-pressing a segment inserts a point with De Casteljau at the nearest `t`;
+with Add mode on, tapping the curve does the same using a finger-sized insert
+radius. The nearest point is found by a coarse 16-step scan of each segment
+followed by a ternary refinement inside the best bracket, so the split is
+accurate even on a long segment whose length dwarfs the tap radius. The
+replacement handles (`p01`, `p23`) are written back to the neighbouring
 points, so the sampled shape is unchanged by the insertion. This is covered by
 a unit test that compares the two halves against the original curve.
 
@@ -110,8 +114,10 @@ controls), which is normal NURBS behaviour rather than a bug.
 ## Interaction
 
 Adding a point is explicit. The `Add` bar button toggles Add mode; while it is
-on, tapping empty canvas places a point there and the same press can drag it.
-Add mode and Box mode are mutually exclusive.
+on, tapping the curve inserts an anchor exactly on it (shape-preserving split),
+and tapping away from the curve appends an anchor at the touch, which the same
+press can drag. Points and handles keep priority: pressing one drags it instead
+of inserting. Add mode and Box mode are mutually exclusive.
 
 | Gesture | Result |
 |---|---|
@@ -121,7 +127,8 @@ Add mode and Box mode are mutually exclusive.
 | Long-press a handle | cycle Free → Vector → Aligned → Auto → Auto Clamped |
 | Long-press a segment | insert a point without changing the shape |
 | Double-tap a selected, unmoved point | delete it |
-| Add mode + tap/drag | place a point at the touch and optionally drag it |
+| Add mode + tap the curve | insert a point on the curve without changing the shape |
+| Add mode + tap/drag away from the curve | append an anchor at the touch and optionally drag it |
 | Tap empty canvas (Add off) | clear the selection |
 | Box mode + drag | rectangular multi-select; a tap selects one point (empty clears) |
 | Two fingers | pan and zoom, without adding a stray point |

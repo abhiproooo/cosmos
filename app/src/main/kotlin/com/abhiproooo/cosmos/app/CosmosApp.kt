@@ -419,7 +419,14 @@ private fun CurveBar(state: EditorState, canvas: CanvasView) {
                 state.redo()
                 canvas.refreshCurvePreview()
             }
-            EditBarButton("Add", active = state.curve.addMode) { state.curve.toggleAddMode() }
+            EditBarButton("Add", active = state.curve.addMode) {
+                state.curve.toggleAddMode()
+                state.notice = if (state.curve.addMode) {
+                    "Add: tap the curve to insert a point on it, or tap empty canvas for a new anchor"
+                } else {
+                    null
+                }
+            }
             EditBarButton("All") { state.curve.selectAll() }
             EditBarButton("None") { state.curve.clearSelection() }
             EditBarButton("Del") {
