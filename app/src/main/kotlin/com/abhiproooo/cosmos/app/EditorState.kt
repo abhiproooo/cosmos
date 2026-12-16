@@ -7,8 +7,10 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.abhiproooo.cosmos.core.CurveEvaluator
+import com.abhiproooo.cosmos.core.CurveData
 import com.abhiproooo.cosmos.core.CurveFill
 import com.abhiproooo.cosmos.core.CurveJoin
+import com.abhiproooo.cosmos.core.CurveKind
 import com.abhiproooo.cosmos.core.CurvePrimitive
 import com.abhiproooo.cosmos.core.CurvePrimitives
 import com.abhiproooo.cosmos.core.CurveStroke
@@ -25,6 +27,7 @@ import com.abhiproooo.cosmos.core.Stroke
 import com.abhiproooo.cosmos.core.StrokePoint
 import com.abhiproooo.cosmos.core.Vec2
 import com.abhiproooo.cosmos.core.Vec3
+import com.abhiproooo.cosmos.core.WeldTopology
 import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
@@ -45,6 +48,19 @@ class EditorState {
 
     /** Live state of the Curve tool (points, handles, its own undo). */
     val curve = CurveEditor()
+
+    /**
+     * World distance within which free ends snap and crossings weld. The
+     * canvas keeps this screen-consistent by dividing a dp distance by zoom.
+     */
+    var curveWeldTolerance by mutableFloatStateOf(16f)
+        private set
+
+    fun setCurveWeldTolerance(tolerance: Float) {
+        val t = tolerance.coerceAtLeast(0.01f)
+        curveWeldTolerance = t
+        curve.setWeldTolerance(t)
+    }
 
     /** Viewport centre in world units; curve primitives are inserted here. */
     var viewCenterWorld by mutableStateOf(Vec2.ZERO)
@@ -227,6 +243,7 @@ class EditorState {
             // A curve is edited as a curve, never as its sampled points.
             if (curve.hasCurve) commitCurve()
             if (!curve.load(stroke)) return false
+            refreshCurveWeldTargets()
             selectTool(Tool.SHAPE_CURVE)
             notice = "Editing curve · Done saves, X discards"
             return true
@@ -651,6 +668,75 @@ class EditorState {
     /** Inserts a curve primitive in the middle of the viewport. */
     fun addCurvePrimitive(primitive: CurvePrimitive) {
         curve.addPrimitive(primitive, viewCenterWorld, PRIMITIVE_RADIUS)
+        refreshCurveWeldTargets()
+    }
+
+    /** Recomputes the anchors of other curves that live endpoint snap can use. */
+    fun refreshCurveWeldTargets() {
+        val layer = activeLayer()
+        if (layer == null) {
+            curve.setWeldContext(emptyList(), curveWeldTolerance)
+            return
+        }
+        val editing = curve.editingStrokeId
+        val targets = ArrayList<CurveEditor.WeldTarget>()
+        for (stroke in strokesOf(layer)) {
+            if (stroke.id == editing) continue
+            if (document.material(stroke.materialId)?.locked == true) continue
+            val c = stroke.curve ?: continue
+            if (stroke.fillOnly || c.kind == CurveKind.NURBS) continue
+            for (p in c.points) targets.add(CurveEditor.WeldTarget(p.position, p.weldId))
+        }
+        curve.setWeldContext(targets, curveWeldTolerance)
+    }
+
+    /**
+     * Recomputes automatic weld topology on [layerId]'s drawing at [frame].
+     * Returns [doc] untouched when there is nothing to weld or split.
+     */
+    private fun resolveWeldTopology(doc: Document, layerId: Long, frame: Int): Document {
+        val layer = doc.layer(layerId) ?: return doc
+        val result = WeldTopology.resolve(
+            strokes = layer.drawingAt(frame),
+            tolerance = curveWeldTolerance,
+        ) { stroke -> doc.material(stroke.materialId)?.locked == true }
+        if (!result.changed) return doc
+        return doc.editDrawing(layerId, frame) { result.strokes }
+    }
+
+    /**
+     * Before an edited curve is committed, moves peer anchors sharing its weld
+     * ids to the edited anchors' committed positions. This is what makes a
+     * welded point move every attached curve.
+     */
+    private fun propagateEditedWelds(
+        doc: Document,
+        layerId: Long,
+        frame: Int,
+        editingStrokeId: Long?,
+        editedCurve: CurveData,
+    ): Document {
+        if (editingStrokeId == null) return doc
+        val destinations = LinkedHashMap<Long, Vec2>()
+        for (p in editedCurve.points) {
+            val id = p.weldId ?: continue
+            if (id !in destinations) destinations[id] = p.position
+        }
+        if (destinations.isEmpty()) return doc
+        var work = doc
+        for ((id, pos) in destinations) {
+            val current = work.layer(layerId)?.drawingAt(frame) ?: break
+            val placed = WeldTopology.placeWeld(
+                strokes = current,
+                weldId = id,
+                position = pos,
+                skipStrokeId = editingStrokeId,
+            ) { stroke -> work.material(stroke.materialId)?.locked == true }
+            if (placed != current) {
+                work = work.editDrawing(layerId, frame) { placed }
+            }
+        }
+        return work
     }
 
     /**
@@ -688,9 +774,17 @@ class EditorState {
                     notice = "Layer is locked"
                 } else {
                     mutate { doc ->
-                        doc.editDrawing(owner.id, currentFrame) { list ->
+                        val propagated = propagateEditedWelds(
+                            doc = doc,
+                            layerId = owner.id,
+                            frame = currentFrame,
+                            editingStrokeId = editingId,
+                            editedCurve = curveData,
+                        )
+                        val replaced = propagated.editDrawing(owner.id, currentFrame) { list ->
                             list.map { if (it.id == editingId) built else it }
                         }
+                        resolveWeldTopology(replaced, owner.id, currentFrame)
                     }
                     notice = "Curve saved"
                 }
@@ -719,6 +813,7 @@ class EditorState {
         } ?: return false
         if (curve.hasCurve) commitCurve()
         if (!curve.load(hit)) return false
+        refreshCurveWeldTargets()
         selectTool(Tool.SHAPE_CURVE)
         notice = "Editing curve · Done saves, X discards"
         return true
@@ -1036,7 +1131,35 @@ class EditorState {
             notice = "Material is locked"
             return
         }
-        mutate { it.addStroke(stroke, layer.id, currentFrame) }
+        mutate { doc ->
+            val added = doc.addStroke(stroke, layer.id, currentFrame)
+            if (stroke.curve != null) resolveWeldTopology(added, layer.id, currentFrame) else added
+        }
+    }
+
+    /** Manual Merge by Distance over curve anchors on the active drawing. */
+    fun mergeByDistance(): Boolean {
+        val layer = activeLayer() ?: return false
+        if (layer.locked) {
+            notice = "Layer is locked"
+            return false
+        }
+        if (layer.isReference) {
+            notice = "Reference layer — draw on a drawing layer"
+            return false
+        }
+        val result = WeldTopology.mergeByDistance(
+            strokes = strokesOf(layer),
+            tolerance = curveWeldTolerance,
+        ) { stroke -> document.material(stroke.materialId)?.locked == true }
+        if (!result.changed) {
+            notice = "Nothing within the weld distance to merge"
+            return false
+        }
+        mutate { it.editDrawing(layer.id, currentFrame) { result.strokes } }
+        refreshCurveWeldTargets()
+        notice = "Merged nearby anchors into ${result.welds} shared weld point(s)"
+        return true
     }
 
     fun clearActiveLayer() {
@@ -1070,7 +1193,10 @@ class EditorState {
             notice = "Selected strokes are material-locked"
             return
         }
-        mutate { it.removeStrokes(ids, layer.id, currentFrame) }
+        mutate { doc ->
+            val removed = doc.removeStrokes(ids, layer.id, currentFrame)
+            resolveWeldTopology(removed, layer.id, currentFrame)
+        }
         selectedStrokeIds = emptySet()
         notice = "Deleted ${ids.size} stroke(s)"
     }
@@ -1128,8 +1254,13 @@ class EditorState {
         )
         val ids = selected.map { it.id }.toSet()
         mutate { doc ->
-            doc.editDrawing(layer.id, currentFrame) { list ->
+            val replaced = doc.editDrawing(layer.id, currentFrame) { list ->
                 list.filterNot { it.id in ids } + joined
+            }
+            if (joined.curve != null) {
+                resolveWeldTopology(replaced, layer.id, currentFrame)
+            } else {
+                replaced
             }
         }
         selectedStrokeIds = setOf(joinedId)
@@ -1478,7 +1609,41 @@ class EditorState {
         val base = tweakBase ?: return
         tweakBase = null
         tweakOrigin = null
-        if (document !== base) pushUndo(base)
+        if (document === base) return
+        var next = document
+        val layer = activeLayer()
+        if (layer != null && !layer.locked && !layer.isReference) {
+            // Whole-stroke drags keep welded anchors together: move peer
+            // anchors sharing a weld id with any moved curve, then resolve new
+            // crossings/ends in one undo step.
+            val destinations = LinkedHashMap<Long, Vec2>()
+            for (stroke in strokesOf(layer)) {
+                if (stroke.id !in selectedStrokeIds) continue
+                val c = stroke.curve ?: continue
+                if (stroke.fillOnly || c.kind == CurveKind.NURBS) continue
+                for (p in c.points) {
+                    val id = p.weldId ?: continue
+                    if (id !in destinations) destinations[id] = p.position
+                }
+            }
+            for ((id, pos) in destinations) {
+                val current = next.layer(layer.id)?.drawingAt(currentFrame) ?: break
+                val placed = WeldTopology.placeWeld(
+                    strokes = current,
+                    weldId = id,
+                    position = pos,
+                ) { stroke -> next.material(stroke.materialId)?.locked == true }
+                if (placed != current) {
+                    next = next.editDrawing(layer.id, currentFrame) { placed }
+                }
+            }
+            next = resolveWeldTopology(next, layer.id, currentFrame)
+        }
+        pushUndo(base)
+        if (next !== document) {
+            document = next
+            revision++
+        }
     }
 
     // ------------------------------------------------------- trim / carver

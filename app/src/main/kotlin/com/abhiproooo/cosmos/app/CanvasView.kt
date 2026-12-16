@@ -703,6 +703,7 @@ class CanvasView(
     /** Publishes the viewport centre so primitives spawn where the user looks. */
     private fun syncViewCenter() {
         state.viewCenterWorld = camera.screenToWorld(surfaceWidth * 0.5f, surfaceHeight * 0.5f)
+        state.setCurveWeldTolerance(16f * resources.displayMetrics.density / camera.zoom)
     }
 
     private fun startGesture(event: MotionEvent) {
@@ -805,6 +806,13 @@ class CanvasView(
         return ok
     }
 
+    /** Manual Merge by Distance on curve anchors of the active drawing. */
+    fun mergeCurveAnchorsByDistance(): Boolean {
+        val ok = state.mergeByDistance()
+        if (ok) refreshCurvePreview()
+        return ok
+    }
+
     /** Rebuilds the live post-draw shape preview from the editor state. */
     fun refreshShapeTweakPreview() {
         if (state.shapeTweak == null) {
@@ -889,6 +897,7 @@ class CanvasView(
                 cx - surfaceWidth * 0.5f / zoom,
                 cy - surfaceHeight * 0.5f / zoom,
             )
+            syncViewCenter()
         }
     }
 

@@ -95,6 +95,10 @@ fun TopBar(
                 close()
                 canvas()?.weldSelectedStrokes()
             })
+            MenuRow("Merge by Distance", enabled = state.activeLayer()?.let { !it.locked && !it.isReference } == true, onClick = {
+                close()
+                canvas()?.mergeCurveAnchorsByDistance()
+            })
         }
         MenubarMenu("Render") { close ->
             MenuRow("Frame All", onClick = { close(); canvas()?.frameAll() })

@@ -15,6 +15,7 @@ import com.abhiproooo.cosmos.core.CurveSample
 import com.abhiproooo.cosmos.core.HandleType
 import com.abhiproooo.cosmos.core.Stroke
 import com.abhiproooo.cosmos.core.Vec2
+import kotlin.math.abs
 import kotlin.math.round
 import kotlin.math.sqrt
 
@@ -87,6 +88,19 @@ class CurveEditor {
     private var dragOrigin: Vec2? = null
     private var dragPoint: Int? = null
     private var dragHandle: Int? = null
+    private var dragWeldId: Long? = null
+
+    /** One anchor of another curve on the active drawing: a live snap target. */
+    data class WeldTarget(val position: Vec2, val weldId: Long? = null)
+
+    private var weldTargets: List<WeldTarget> = emptyList()
+
+    /** Screen-consistent snap distance, maintained by the canvas zoom. */
+    var weldTolerance: Float = 0f
+
+    /** World position of the weld target the dragged endpoint snapped to, or null. */
+    var weldSnapAt by mutableStateOf<Vec2?>(null)
+        private set
 
     val canUndo: Boolean get() = undoStack.isNotEmpty()
     val canRedo: Boolean get() = redoStack.isNotEmpty()
@@ -116,6 +130,8 @@ class CurveEditor {
         dragOrigin = null
         dragPoint = null
         dragHandle = null
+        dragWeldId = null
+        weldSnapAt = null
         addMode = false
         boxMode = false
         return true
@@ -133,6 +149,16 @@ class CurveEditor {
         selected = if (data.points.isEmpty()) emptySet() else setOf(0)
         activeIndex = selected.firstOrNull()
         activeHandle = null
+    }
+
+    /** Sets the other curves' anchors this curve's free ends may snap to. */
+    fun setWeldContext(targets: List<WeldTarget>, tolerance: Float) {
+        weldTargets = targets
+        weldTolerance = tolerance.coerceAtLeast(0f)
+    }
+
+    fun setWeldTolerance(tolerance: Float) {
+        weldTolerance = tolerance.coerceAtLeast(0f)
     }
 
     fun toggleBoxMode() {
@@ -413,6 +439,8 @@ class CurveEditor {
         dragOrigin = world
         dragPoint = point
         dragHandle = handle
+        dragWeldId = if (handle == null) data.points[point].weldId else null
+        weldSnapAt = null
         return true
     }
 
@@ -426,6 +454,7 @@ class CurveEditor {
 
         val handle = dragHandle
         if (handle != null) {
+            weldSnapAt = null
             val basePoint = base.points[primary]
             val start = if (handle == 0) basePoint.left else basePoint.right
             val target = snap(Vec2(start.x + dx, start.y + dy))
@@ -443,9 +472,10 @@ class CurveEditor {
 
         val center = base.points[primary].position
         val points = base.points.toMutableList()
+        val welded = dragWeldId
         for (i in base.points.indices) {
             val p = base.points[i]
-            val weight = when {
+            var weight = when {
                 i in selected -> 1f
                 proportional -> {
                     val distance = (p.position - center).length()
@@ -458,6 +488,8 @@ class CurveEditor {
                 }
                 else -> 0f
             }
+            // Anchors sharing a weld move as one point, even inside one curve.
+            if (welded != null && i != primary && p.weldId == welded) weight = 1f
             if (weight <= 0f) continue
             val move = Vec2(dx * weight, dy * weight)
             points[i] = p.copy(
@@ -466,6 +498,60 @@ class CurveEditor {
                 right = p.right + move,
             )
         }
+
+        // Live endpoint snap: a free end that comes within tolerance of an
+        // anchor on another curve (or of the curve's own opposite free end)
+        // sticks to that position. Commit resolves and records the weld.
+        val movedPrimary = points[primary].position
+        val isEndpoint = primary == 0 || primary == base.points.size - 1
+        var snapAt: Vec2? = null
+        if (selected.size <= 1 && !base.cyclic && base.points.size >= 2 &&
+            isEndpoint && weldTolerance > 0f
+        ) {
+            var bestD = weldTolerance * weldTolerance
+            var best: Vec2? = null
+            if (base.points.size >= 3) {
+                val other = if (primary == base.points.size - 1) {
+                    base.points.first().position
+                } else {
+                    base.points.last().position
+                }
+                val ddx = movedPrimary.x - other.x
+                val ddy = movedPrimary.y - other.y
+                val d = ddx * ddx + ddy * ddy
+                if (d <= bestD) {
+                    bestD = d
+                    best = other
+                }
+            }
+            for (target in weldTargets) {
+                if (welded != null && target.weldId == welded) continue
+                val ddx = movedPrimary.x - target.position.x
+                val ddy = movedPrimary.y - target.position.y
+                val d = ddx * ddx + ddy * ddy
+                if (d <= bestD) {
+                    bestD = d
+                    best = target.position
+                }
+            }
+            if (best != null) {
+                snapAt = best
+                val sdx = best.x - movedPrimary.x
+                val sdy = best.y - movedPrimary.y
+                if (abs(sdx) > 1e-6f || abs(sdy) > 1e-6f) {
+                    for (i in points.indices) {
+                        if (i != primary && !(welded != null && base.points[i].weldId == welded)) continue
+                        val p = points[i]
+                        points[i] = p.copy(
+                            position = Vec2(p.position.x + sdx, p.position.y + sdy),
+                            left = Vec2(p.left.x + sdx, p.left.y + sdy),
+                            right = Vec2(p.right.x + sdx, p.right.y + sdy),
+                        )
+                    }
+                }
+            }
+        }
+        weldSnapAt = snapAt
         data = CurveEvaluator.resolved(base.copy(points = points))
     }
 
@@ -476,6 +562,8 @@ class CurveEditor {
         dragOrigin = null
         dragPoint = null
         dragHandle = null
+        dragWeldId = null
+        weldSnapAt = null
         if (base != null && base != data) {
             undoStack.addLast(base)
             while (undoStack.size > UNDO_LIMIT) undoStack.removeFirst()
@@ -609,6 +697,9 @@ class CurveEditor {
         dragOrigin = null
         dragPoint = null
         dragHandle = null
+        dragWeldId = null
+        weldSnapAt = null
+        weldTargets = emptyList()
     }
 
     private companion object {

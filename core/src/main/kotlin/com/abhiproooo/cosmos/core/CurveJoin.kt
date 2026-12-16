@@ -206,7 +206,9 @@ object CurveJoin {
         val firstCurve = strokes.firstNotNullOfOrNull { it.curve }
         val curve = CurveData(
             kind = CurveKind.BEZIER,
-            points = chain.points,
+            // The joined stroke is a fresh authoring unit; topology is
+            // re-resolved when it is committed.
+            points = chain.points.map { it.copy(weldId = null) },
             cyclic = chain.closed,
             resolution = firstCurve?.resolution ?: 12,
             order = firstCurve?.order ?: 4,

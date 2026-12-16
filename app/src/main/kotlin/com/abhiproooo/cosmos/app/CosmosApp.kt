@@ -341,6 +341,18 @@ private fun CurveOverlay(state: EditorState, worldToScreen: (Vec2) -> Vec2) {
             }
         }
 
+        // Endpoint snap cue: a ring around the anchor the free end just
+        // locked onto while dragging it.
+        state.curve.weldSnapAt?.let { snapped ->
+            val center = worldToScreen(snapped).toOffset()
+            drawCircle(
+                color = Blender.accentText,
+                center = center,
+                radius = 9.dp.toPx(),
+                style = Stroke(width = 2.dp.toPx()),
+            )
+        }
+
         if (state.curve.showIndices && curve.points.isNotEmpty()) {
             val paint = android.graphics.Paint().apply {
                 color = android.graphics.Color.WHITE

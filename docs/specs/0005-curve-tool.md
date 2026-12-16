@@ -272,3 +272,61 @@ separately drawn arcs to a closed, fillable shape.
   stays selected.
 - **Failure is atomic.** Validation and chaining run before any document edit;
   a rejected weld pushes no undo step and changes nothing.
+
+## Automatic welding
+
+Curve strokes on one drawing (Bezier and Poly curve kinds only) carry automatic
+weld topology. A weld is a **shared point**: two or more anchors sit at the same
+position and share a non-null `CurvePoint.weldId`, while the curves themselves
+stay separate editable strokes. Moving one welded anchor moves every anchor with
+the same id on the drawing.
+
+- **When it runs.** On curve commit (new curve, Done on an edited curve,
+  curve-backed shape commit), after whole-stroke Tweak drags, after deletion,
+  after manual Weld Selected, and when a free end is dragged near a snap target
+  (live preview only; the id is stored on commit). NURBS curves, fill-only
+  strokes, locked materials and plain strokes are never rewritten and never act
+  as snap targets.
+- **Snapshot resolution.** Every automatic weld step re-resolves the drawing’s
+  curve strokes from their current geometry. It is idempotent: resolving a
+  drawing that is already resolved changes nothing.
+- **Self-closure.** An open curve with at least three anchors whose two free
+  ends are within tolerance closes by folding its last anchor into its first
+  and setting `cyclic` (a Bezier close keeps the incoming end handle as the
+  first anchor’s left handle).
+- **Endpoint snap.** A free end of an open curve within tolerance of any anchor
+  of another curve snaps to that anchor’s position (handles shift rigidly) and
+  joins its weld group. Snap distance is screen-consistent: the canvas passes a
+  world tolerance derived from dp / zoom, matching the 16 dp snap distance.
+- **Crossings split both curves.** Every transversal intersection between
+  segments of two curve strokes splits both segments at the exact intersection
+  using Newton refinement of the cubic intersection (initially seeded from a
+  flattened polyline). Bezier segments split with De Casteljau and derived
+  (Auto, Auto Clamped, Vector) neighbour and inserted anchors are materialised
+  to Aligned with their current handles before the split, so the shape is
+  preserved. Poly segments split by linear interpolation and stay straight.
+  The two new anchors receive one shared `weldId`. An intersection that already
+  lands on an anchor reuses that anchor instead of adding a duplicate, and
+  intersections where three or more curves meet end up in one weld group.
+- **Group placement.** Anchors connected to one weld group are placed at their
+  average position (a no-op when already identical). Existing weld ids are
+  preserved where possible; groups without a stored id receive a new unique
+  positive id. Anchors that no longer belong to a group of two or more lose
+  their `weldId`.
+- **No automatic proximity merge.** Interior anchors are never merged just for
+  being near each other, and anchors of the same stroke are never merged with
+  each other by proximity. Only explicit free ends and actual crossings weld.
+  Overlapping duplicate strands (hair, fur, beards) stay independent.
+- **Manual Merge by Distance.** Edit menu → Merge by Distance clusters anchors
+  of *different* curve strokes on the active drawing that lie within the snap
+  tolerance, places each cluster at its average position, and gives it one
+  shared weld id. It is one undo step and reports the number of weld points
+  created; nothing merged shows the notice “Nothing within the weld distance to
+  merge”. Same-stroke anchors are never clustered.
+- **Live editing.** While a single anchor is dragged in the curve tool, its weld
+  peers inside the same curve move with it, and a dragged free end within snap
+  tolerance of another curve’s anchor (or of its own opposite free end when the
+  curve has at least three anchors) sticks to that position and shows a ring.
+  On commit, the edited curve’s stored weld ids place their peer anchors on
+  other strokes at the edited positions before the drawing is re-resolved, so
+  moving a welded anchor moves every attached curve.

@@ -721,7 +721,7 @@ private fun ToolTab(state: EditorState) {
 
             Spacer(modifier = Modifier.height(4.dp))
             Text(
-                text = "Tap a point or handle and drag to edit. Turn on Add and tap the curve to insert a point on it, or tap empty canvas to place a new anchor (drag to position it). Long-press the curve also inserts on it. Double-tap a selected point to delete it, long-press a handle to cycle its type. Box selects. Done saves the curve; Tweak → tap it to edit its anchors again.",
+                text = "Tap a point or handle and drag to edit. Turn on Add and tap the curve to insert a point on it, or tap empty canvas to place a new anchor (drag to position it). Long-press the curve also inserts on it. Double-tap a selected point to delete it, long-press a handle to cycle its type. Box selects. Done saves the curve; Tweak → tap it to edit its anchors again. A free end dragged near another curve’s anchor snaps to it (ring cue); crossings and snapped ends weld automatically on save, so welded anchors move together. Edit → Merge by Distance merges nearby curve anchors manually.",
                 fontSize = 10.sp,
                 color = Blender.textFaint,
             )

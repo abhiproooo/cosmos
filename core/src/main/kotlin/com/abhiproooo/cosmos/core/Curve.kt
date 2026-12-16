@@ -53,6 +53,12 @@ data class CurvePoint(
     val weight: Float = 1f,
     val radius: Float = 1f,
     val tilt: Float = 0f,
+    /**
+     * Shared weld point id. Non-null when this anchor is welded to anchors of
+     * other curves on the same drawing at the exact same position; see
+     * [WeldTopology]. All anchors with the same id move together.
+     */
+    val weldId: Long? = null,
 )
 
 /** One sampled point of a curve: where it is, and how thick it is there. */
