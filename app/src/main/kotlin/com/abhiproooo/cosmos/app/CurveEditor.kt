@@ -358,15 +358,21 @@ class CurveEditor {
     /** Inserts a point on the nearest segment to [world] within [radius]. */
     fun insertAt(world: Vec2, radius: Float): Boolean {
         if (data.points.size < 2) return false
-        val segments = if (data.cyclic) data.points.size else data.points.size - 1
+        // Split the evaluated curve. Its Auto/Vector handles are resolved
+        // first so the search uses the drawn shape, and the two neighbours of
+        // the split are materialised to Aligned below before resolving again;
+        // otherwise inserting a point would re-derive their handles from the
+        // new neighbour and visibly change the curve.
+        val source = if (data.kind == CurveKind.BEZIER) CurveEvaluator.resolved(data) else data
+        val segments = if (source.cyclic) source.points.size else source.points.size - 1
         var bestSegment = -1
         var bestT = 0f
         var bestDistance = radius * radius
 
         for (i in 0 until segments) {
-            val a = data.points[i]
-            val b = data.points[(i + 1) % data.points.size]
-            val (t, d) = nearestOnSegment(a, b, data.kind, world)
+            val a = source.points[i]
+            val b = source.points[(i + 1) % source.points.size]
+            val (t, d) = nearestOnSegment(a, b, source.kind, world)
             if (d <= bestDistance) {
                 bestDistance = d
                 bestSegment = i
@@ -376,15 +382,15 @@ class CurveEditor {
         if (bestSegment < 0) return false
 
         pushUndo()
-        val a = data.points[bestSegment]
-        val b = data.points[(bestSegment + 1) % data.points.size]
-        val points = data.points.toMutableList()
+        val a = source.points[bestSegment]
+        val b = source.points[(bestSegment + 1) % source.points.size]
+        val points = source.points.toMutableList()
         val insertIndex = bestSegment + 1
-        if (data.kind == CurveKind.BEZIER) {
+        if (source.kind == CurveKind.BEZIER) {
             val split = CurveEvaluator.splitBezier(a, b, bestT)
-            points[bestSegment] = a.copy(right = split.previousRight)
+            points[bestSegment] = preserveHandles(a).copy(right = split.previousRight)
             val nextIndex = insertIndex % points.size
-            points[nextIndex] = b.copy(left = split.nextLeft)
+            points[nextIndex] = preserveHandles(b).copy(left = split.nextLeft)
             points.add(
                 insertIndex,
                 CurvePoint(split.position, split.left, split.right, HandleType.ALIGNED),
@@ -400,10 +406,21 @@ class CurveEditor {
                 ),
             )
         }
-        data = CurveEvaluator.resolved(data.copy(points = points))
+        data = CurveEvaluator.resolved(source.copy(points = points))
         selectOnly(insertIndex)
         return true
     }
+
+    /** Derived handles become Aligned with their current values preserved. */
+    private fun preserveHandles(p: CurvePoint): CurvePoint =
+        if (p.handleType == HandleType.AUTO ||
+            p.handleType == HandleType.AUTO_CLAMPED ||
+            p.handleType == HandleType.VECTOR
+        ) {
+            p.copy(handleType = HandleType.ALIGNED)
+        } else {
+            p
+        }
 
     /** Cycles the active point through Free, Aligned, Vector and Auto. */
     fun cycleHandleType() {
