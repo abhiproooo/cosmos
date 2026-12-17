@@ -543,9 +543,11 @@ class EditorState {
             notice = "Could not close this path"
             return false
         }
+        val closedCurve = closed.curve
+        val sourceCurve = stroke.curve
         val mergedEnds = closed.points.size < stroke.points.size ||
-            (closed.curve != null && stroke.curve != null &&
-                closed.curve.points.size < stroke.curve.points.size)
+            (closedCurve != null && sourceCurve != null &&
+                closedCurve.points.size < sourceCurve.points.size)
         mutate { doc ->
             val replaced = doc.editDrawing(layer.id, currentFrame) { list ->
                 list.map { if (it.id == stroke.id) closed else it }
