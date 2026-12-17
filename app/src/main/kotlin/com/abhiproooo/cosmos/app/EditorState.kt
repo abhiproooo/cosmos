@@ -108,11 +108,6 @@ class EditorState {
 
     /** Which part of the material the brush affects when drawing: Stroke / Fill / Both. */
     var strokeMode by mutableStateOf(StrokeMode.BOTH)
-        private set
-
-    fun setStrokeMode(mode: StrokeMode) {
-        strokeMode = mode
-    }
 
     var selectedStrokeIds by mutableStateOf<Set<Long>>(emptySet())
         private set

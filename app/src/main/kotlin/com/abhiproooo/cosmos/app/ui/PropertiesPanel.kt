@@ -524,7 +524,7 @@ private fun BrushTab(state: EditorState) {
                 StrokeMode.BOTH -> "Both"
             },
             options = listOf("Stroke", "Fill", "Both"),
-            onPick = { state.setStrokeMode(StrokeMode.values()[it]) },
+            onPick = { state.strokeMode = StrokeMode.values()[it] },
         )
     }
 
