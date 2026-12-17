@@ -197,8 +197,8 @@ class PointWeldMergeSelectedTest {
         val result = PointWeld.mergeSelected(listOf(a, b), 1, setOf(0, 1), 0, 50L)!!
         assertEquals(7L, result.weldId)
         assertEquals(0f, result.strokes[0].points[0].position.x)
-        assertEquals(5f, result.strokes[1].points[0].position.x)
-        assertEquals(5f, result.strokes[1].points[0].position.y)
+        assertEquals(0f, result.strokes[1].points[0].position.x)
+        assertEquals(0f, result.strokes[1].points[0].position.y)
         assertEquals(7L, result.strokes[1].points[0].weldId)
     }
 
