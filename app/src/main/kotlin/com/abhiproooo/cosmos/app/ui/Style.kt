@@ -146,6 +146,30 @@ fun MenuRow(
     }
 }
 
+/**
+ * Inline expandable submenu inside a dropdown. Avoids a nested popup so it
+ * behaves reliably on touch; the parent menu stays open while it is expanded.
+ */
+@Composable
+fun MenuSubmenu(
+    label: String,
+    enabled: Boolean = true,
+    content: @Composable () -> Unit,
+) {
+    var open by remember { mutableStateOf(false) }
+    MenuRow(
+        label = label,
+        shortcut = if (open) "▾" else "▸",
+        enabled = enabled,
+        onClick = { open = !open },
+    )
+    if (open && enabled) {
+        Column(modifier = Modifier.padding(start = 12.dp)) {
+            content()
+        }
+    }
+}
+
 @Composable
 fun MenuSeparator() {
     Spacer(

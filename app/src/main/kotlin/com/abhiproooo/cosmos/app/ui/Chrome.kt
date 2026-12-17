@@ -91,14 +91,15 @@ fun TopBar(
             MenuRow("Select All", onClick = { close(); state.selectAll() })
             MenuRow("Deselect All", onClick = { close(); state.deselectAll() })
             MenuRow("Delete Selected", enabled = state.selectedStrokeIds.isNotEmpty(), onClick = { close(); state.deleteSelected() })
-            MenuRow("Weld Selected", enabled = state.selectedStrokeIds.size >= 2, onClick = {
-                close()
-                canvas()?.weldSelectedStrokes()
-            })
-            MenuRow("Merge by Distance", enabled = state.activeLayer()?.let { !it.locked && !it.isReference } == true, onClick = {
-                close()
-                canvas()?.mergeCurveAnchorsByDistance()
-            })
+            MenuSubmenu(
+                label = "Cleanup",
+                enabled = state.activeLayer()?.let { !it.locked && !it.isReference } == true,
+            ) {
+                MenuRow("Merge by Distance", onClick = {
+                    close()
+                    canvas()?.mergeCurveAnchorsByDistance()
+                })
+            }
         }
         MenubarMenu("Render") { close ->
             MenuRow("Frame All", onClick = { close(); canvas()?.frameAll() })
@@ -251,10 +252,6 @@ fun ViewportHeader(
                 close()
                 state.deleteSelected()
             })
-            MenuRow("Weld Selected", enabled = state.selectedStrokeIds.size >= 2, onClick = {
-                close()
-                canvas()?.weldSelectedStrokes()
-            })
             MenuSeparator()
             MenuRow("Tweak", onClick = { close(); state.selectTool(Tool.SELECT_TWEAK) })
             MenuRow("Box", onClick = { close(); state.selectTool(Tool.SELECT_BOX) })
@@ -285,19 +282,6 @@ fun ViewportHeader(
                 onClick = { close(); state.pressureEnabled = !state.pressureEnabled },
             )
             MenuRow("Next Material", onClick = { close(); state.cycleMaterial(1) })
-        }
-
-        if (state.editMode) {
-            MenubarMenu("Weld") { close ->
-                MenuRow(
-                    "Weld on Drop",
-                    checked = state.pointWeldEnabled,
-                    onClick = {
-                        close()
-                        state.togglePointWeld()
-                    },
-                )
-            }
         }
 
         Spacer(modifier = Modifier.weight(1f))

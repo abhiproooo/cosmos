@@ -14,6 +14,7 @@ import com.abhiproooo.cosmos.core.CurvePrimitives
 import com.abhiproooo.cosmos.core.CurveSample
 import com.abhiproooo.cosmos.core.HandleType
 import com.abhiproooo.cosmos.core.Stroke
+import com.abhiproooo.cosmos.core.StrokeClose
 import com.abhiproooo.cosmos.core.Vec2
 import kotlin.math.abs
 import kotlin.math.round
@@ -673,6 +674,18 @@ class CurveEditor {
     fun toggleCyclic() {
         pushUndo()
         data = CurveEvaluator.resolved(data.copy(cyclic = !data.cyclic))
+    }
+
+    /**
+     * Close action for the Curve tool: makes an open curve cyclic, merging
+     * near endpoints first. One undo step; returns false when not applicable.
+     */
+    fun closeCurve(tolerance: Float): Boolean {
+        val closed = StrokeClose.closeCurveData(data, tolerance) ?: return false
+        pushUndo()
+        data = CurveEvaluator.resolved(closed)
+        sanitizeSelection()
+        return true
     }
 
     fun setFill(fill: CurveFill) {

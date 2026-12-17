@@ -805,6 +805,20 @@ class CanvasView(
         return ok
     }
 
+    /** Edit bar Weld: merges picked points or joins selected strokes. */
+    fun weldSelection(): Boolean {
+        val ok = state.weldSelection(24f / camera.zoom)
+        if (ok) refreshCurvePreview()
+        return ok
+    }
+
+    /** Edit bar Close: closes the open edited or selected stroke. */
+    fun closeOpenStroke(): Boolean {
+        val ok = state.closeOpenStroke()
+        if (ok) refreshCurvePreview()
+        return ok
+    }
+
     /** Manual Merge by Distance on curve anchors of the active drawing. */
     fun mergeCurveAnchorsByDistance(): Boolean {
         val ok = state.mergeByDistance()

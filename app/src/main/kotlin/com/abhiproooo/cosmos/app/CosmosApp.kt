@@ -456,6 +456,12 @@ private fun CurveBar(state: EditorState, canvas: CanvasView) {
             }
             EditBarButton("Box", active = state.curve.boxMode) { state.curve.toggleBoxMode() }
             EditBarButton("Snap", active = state.curve.snapToGrid) { state.curve.toggleSnap() }
+            if (state.canCloseOpenStroke()) {
+                EditBarButton("Close") {
+                    state.closeOpenStroke()
+                    canvas.refreshCurvePreview()
+                }
+            }
             EditBarButton("Done") {
                 state.commitCurve()
                 canvas.refreshCurvePreview()
@@ -468,11 +474,19 @@ private fun CurveBar(state: EditorState, canvas: CanvasView) {
     }
 }
 
-/** Compact action bar shown while a path is open in Edit Mode. */
+/** Compact action bar shown while a path or strokes are active in Edit Mode. */
 @Composable
 private fun EditPointBar(state: EditorState) {
-    if (!state.editMode || state.editStrokeId == null) return
+    if (!state.editMode) return
+    val editing = state.editStrokeId != null
+    val selectedStrokes = state.selectedStrokeIds.size
+    if (!editing && selectedStrokes == 0) return
     val picked = state.editSelectedPoints.size
+    val showClose = state.canCloseOpenStroke()
+    // While point-editing, Weld stays tappable so an empty pick explains what
+    // it needs; with whole-stroke selection it appears once two are selected.
+    val showWeld = editing || selectedStrokes >= 2
+    if (!editing && !showClose && !showWeld) return
 
     Box(
         modifier = Modifier.fillMaxSize().padding(bottom = 40.dp),
@@ -485,21 +499,37 @@ private fun EditPointBar(state: EditorState) {
             horizontalArrangement = Arrangement.spacedBy(3.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            EditBarButton(
-                label = if (state.editAddPointMode) "Add •" else "Add",
-                active = state.editAddPointMode,
-                onClick = { state.toggleAddPointMode() },
-            )
-            EditBarButton("All", onClick = { state.selectAllPoints() })
-            EditBarButton("None", onClick = { state.clearPointSelection() })
-            EditBarButton("Delete", onClick = { state.deleteSelectedPoints() })
-            Text(
-                text = "$picked",
-                fontSize = 10.sp,
-                color = Blender.textDim,
-                modifier = Modifier.padding(horizontal = 2.dp),
-            )
-            EditBarButton("Done", onClick = { state.clearPointEditSelection() })
+            if (editing) {
+                EditBarButton(
+                    label = if (state.editAddPointMode) "Add •" else "Add",
+                    active = state.editAddPointMode,
+                    onClick = { state.toggleAddPointMode() },
+                )
+                EditBarButton("All", onClick = { state.selectAllPoints() })
+                EditBarButton("None", onClick = { state.clearPointSelection() })
+                EditBarButton("Delete", onClick = { state.deleteSelectedPoints() })
+                Text(
+                    text = "$picked",
+                    fontSize = 10.sp,
+                    color = Blender.textDim,
+                    modifier = Modifier.padding(horizontal = 2.dp),
+                )
+            }
+            if (showClose) {
+                EditBarButton(
+                    label = "Close",
+                    onClick = { state.closeOpenStroke() },
+                )
+            }
+            if (showWeld) {
+                EditBarButton(
+                    label = "Weld",
+                    onClick = { state.weldSelection() },
+                )
+            }
+            if (editing) {
+                EditBarButton("Done", onClick = { state.clearPointEditSelection() })
+            }
         }
     }
 }

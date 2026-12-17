@@ -25,6 +25,7 @@ import com.abhiproooo.cosmos.core.PointWeld
 import com.abhiproooo.cosmos.core.Polygons
 import com.abhiproooo.cosmos.core.RegionFill
 import com.abhiproooo.cosmos.core.Stroke
+import com.abhiproooo.cosmos.core.StrokeClose
 import com.abhiproooo.cosmos.core.StrokePoint
 import com.abhiproooo.cosmos.core.Vec2
 import com.abhiproooo.cosmos.core.Vec3
@@ -57,9 +58,17 @@ class EditorState {
     var curveWeldTolerance by mutableFloatStateOf(16f)
         private set
 
+    /**
+     * Tighter world distance for plain-stroke point welding. 10 dp instead of
+     * the curve snap's 16 dp keeps drag-to-weld deliberate on a touch screen.
+     */
+    var pointWeldTolerance by mutableFloatStateOf(10f)
+        private set
+
     fun updateCurveWeldTolerance(tolerance: Float) {
         val t = tolerance.coerceAtLeast(0.01f)
         curveWeldTolerance = t
+        pointWeldTolerance = t * (10f / 16f)
         curve.updateWeldTolerance(t)
     }
 
@@ -218,20 +227,13 @@ class EditorState {
     var editAddPointMode by mutableStateOf(false)
         private set
 
-    /**
-     * Edit Mode option: when on, dropping a dragged point near another point
-     * welds them (points on separate strokes share a weld id and move together;
-     * points on one stroke merge). Off by default.
-     */
-    var pointWeldEnabled by mutableStateOf(false)
-        private set
-
     /** World position of the point the dragged point would weld to, if any. */
     var pointWeldAt by mutableStateOf<Vec2?>(null)
         private set
 
     private var pointEditBase: Document? = null
     private var editOrigin: Vec2? = null
+    private var pointEditWasSelected = false
 
     /** The stroke currently open for point editing, or null. */
     fun editStroke(): Stroke? {
@@ -268,15 +270,17 @@ class EditorState {
         editAddPointMode = false
         pointEditBase = null
         editOrigin = null
+        pointEditWasSelected = false
         pointWeldAt = null
-        notice = "Tap points to pick · Add inserts · drag moves the picked points"
+        notice = "Tap points to pick more · drag moves the picked points · Weld merges them"
         return true
     }
 
     /**
      * Grabs point [pointIndex] of [strokeId] for a drag. Grabbing a point on
-     * another stroke switches the open path first, and a point grabbed outside
-     * the current pick becomes the only picked point.
+     * another stroke switches the open path first; tapping another point adds
+     * it to the pick, so several picked points can be welded or dragged
+     * together. None clears the pick.
      */
     fun beginPointEdit(strokeId: Long, pointIndex: Int, origin: Vec2): Boolean {
         val layer = activeLayer() ?: return false
@@ -284,7 +288,8 @@ class EditorState {
         if (editStrokeId != strokeId && !beginStrokeEdit(strokeId)) return false
         val stroke = editStroke() ?: return false
         if (pointIndex !in stroke.points.indices) return false
-        if (editSelectedPoints.isEmpty() || pointIndex !in editSelectedPoints) {
+        pointEditWasSelected = pointIndex in editSelectedPoints
+        if (editSelectedPoints.isEmpty()) {
             editSelectedPoints = setOf(pointIndex)
         }
         editPointIndex = pointIndex
@@ -320,17 +325,6 @@ class EditorState {
         editAddPointMode = !editAddPointMode
     }
 
-    /** Turns Weld on Drop on or off for plain-stroke point editing. */
-    fun togglePointWeld() {
-        pointWeldEnabled = !pointWeldEnabled
-        pointWeldAt = null
-        notice = if (pointWeldEnabled) {
-            "Weld on Drop: drag a point onto another point to weld them"
-        } else {
-            "Weld on Drop off"
-        }
-    }
-
     /** Moves every picked point by the drag delta, in one undo step. */
     fun dragSelectedPoints(world: Vec2) {
         val base = pointEditBase ?: return
@@ -348,11 +342,17 @@ class EditorState {
         // stroke and adding the total delta again applies the movement once per
         // move event, which flings the point across the canvas on a small drag.
         // Plain-stroke weld peers on other strokes move in the same pass.
+        val grabbed = editPointIndex
+        val picks = if (grabbed != null && grabbed !in editSelectedPoints) {
+            editSelectedPoints + grabbed
+        } else {
+            editSelectedPoints
+        }
         document = base.editDrawing(layer.id, currentFrame) { list ->
-            PointWeld.translate(list, strokeId, editSelectedPoints, dx, dy)
+            PointWeld.translate(list, strokeId, picks, dx, dy)
         }
         revision++
-        if (pointWeldEnabled) updatePointWeldCue(strokeId) else pointWeldAt = null
+        updatePointWeldCue(strokeId)
     }
 
     /** Updates the ring cue at the point a drop would weld to, if any. */
@@ -367,7 +367,7 @@ class EditorState {
             strokes = strokesOf(layer),
             dragStrokeId = strokeId,
             dragIndex = index,
-            tolerance = curveWeldTolerance,
+            tolerance = pointWeldTolerance,
         ) { stroke -> document.material(stroke.materialId)?.locked == true }
         pointWeldAt = target?.let { Vec2(it.position.x, it.position.y) }
     }
@@ -381,7 +381,7 @@ class EditorState {
         pointWeldAt = null
         var weldedNotice: String? = null
 
-        if (pointWeldEnabled && dragged && sourceStrokeId != null && sourcePoint != null) {
+        if (dragged && sourceStrokeId != null && sourcePoint != null) {
             val layer = activeLayer()
             if (layer != null && !layer.locked && !layer.isReference) {
                 val locked: (Stroke) -> Boolean = { stroke ->
@@ -392,7 +392,7 @@ class EditorState {
                     strokes = strokes,
                     dragStrokeId = sourceStrokeId,
                     dragIndex = sourcePoint,
-                    tolerance = curveWeldTolerance,
+                    tolerance = pointWeldTolerance,
                     locked = locked,
                 )
                 if (target != null) {
@@ -421,13 +421,234 @@ class EditorState {
                         }
                     }
                 }
+                // A drag that started on an unselected point moves only that
+                // point, so the earlier pick is released unless a weld kept it.
+                if (!pointEditWasSelected && weldedNotice == null && editStrokeId != null) {
+                    editSelectedPoints = setOf(sourcePoint)
+                }
+            }
+        } else if (!dragged && sourcePoint != null && editStrokeId != null) {
+            // Tapping an unselected point adds it to the pick; tapping an
+            // already picked point removes it, so several points can be chosen
+            // and then merged with Weld.
+            editSelectedPoints = if (pointEditWasSelected) {
+                editSelectedPoints - sourcePoint
+            } else {
+                editSelectedPoints + sourcePoint
             }
         }
         editPointIndex = null
         editOrigin = null
         pointEditBase = null
+        pointEditWasSelected = false
         if (document !== base) pushUndo(base)
         if (weldedNotice != null) notice = weldedNotice
+    }
+
+    /** The stroke that Close acts on: the open point edit, or one selected stroke. */
+    private fun closeTargetStroke(): Stroke? {
+        editStroke()?.let { return it }
+        if (selectedStrokeIds.size != 1) return null
+        val layer = activeLayer() ?: return null
+        val id = selectedStrokeIds.first()
+        return strokesOf(layer).firstOrNull { it.id == id }
+    }
+
+    /** True when Close would close an open plain stroke, curve stroke or edited curve. */
+    fun canCloseOpenStroke(): Boolean {
+        val layer = activeLayer() ?: return false
+        if (layer.locked || layer.isReference) return false
+        if (curve.hasCurve) {
+            return !curve.data.cyclic && curve.data.points.size >= 3
+        }
+        val stroke = closeTargetStroke() ?: return false
+        if (document.material(stroke.materialId)?.locked == true) return false
+        return !stroke.closed && (stroke.curve?.cyclic != true) && stroke.points.size >= 3
+    }
+
+    /** True when Weld would merge picked points or join selected strokes. */
+    fun canWeldSelection(): Boolean {
+        val layer = activeLayer() ?: return false
+        if (layer.locked || layer.isReference) return false
+        if (editStrokeId != null && editSelectedPoints.size >= 2) {
+            val stroke = editStroke() ?: return false
+            if (stroke.curve == null && editSelectedPoints.size < stroke.points.size) return true
+        }
+        if (selectedStrokeIds.size >= 2) {
+            val selected = strokesOf(layer).filter { it.id in selectedStrokeIds }
+            if (selected.size >= 2 &&
+                selected.none { document.material(it.materialId)?.locked == true }
+            ) {
+                return true
+            }
+        }
+        return false
+    }
+
+    /**
+     * Closes the open path targeted by the Close action: the curve open in
+     * the Curve tool, the point-edited stroke, or the single selected stroke.
+     * Near ends merge first; far ends get the closing segment without moving.
+     */
+    fun closeOpenStroke(): Boolean {
+        val layer = activeLayer() ?: return false
+        if (layer.locked) {
+            notice = "Layer is locked"
+            return false
+        }
+        if (layer.isReference) {
+            notice = "Reference layer — draw on a drawing layer"
+            return false
+        }
+        if (curve.hasCurve) {
+            val before = curve.data.points.size
+            if (curve.data.cyclic) {
+                notice = "Path is already closed"
+                return false
+            }
+            if (before < 3) {
+                notice = "Need at least 3 points to close"
+                return false
+            }
+            if (!curve.closeCurve(curveWeldTolerance)) {
+                notice = "Could not close this curve"
+                return false
+            }
+            notice = if (curve.data.points.size < before) {
+                "Closed the curve · endpoints merged"
+            } else {
+                "Closed the curve"
+            }
+            return true
+        }
+        val stroke = closeTargetStroke()
+        if (stroke == null) {
+            notice = "Select one open stroke to close"
+            return false
+        }
+        if (document.material(stroke.materialId)?.locked == true) {
+            notice = "Stroke is material-locked"
+            return false
+        }
+        if (stroke.closed || stroke.curve?.cyclic == true) {
+            notice = "Path is already closed"
+            return false
+        }
+        if (stroke.points.size < 3) {
+            notice = "Need at least 3 points to close"
+            return false
+        }
+        val closed = StrokeClose.close(stroke, pointWeldTolerance)
+        if (closed == null) {
+            notice = "Could not close this path"
+            return false
+        }
+        val mergedEnds = closed.points.size < stroke.points.size ||
+            (closed.curve != null && stroke.curve != null &&
+                closed.curve.points.size < stroke.curve.points.size)
+        mutate { doc ->
+            val replaced = doc.editDrawing(layer.id, currentFrame) { list ->
+                list.map { if (it.id == stroke.id) closed else it }
+            }
+            if (closed.curve != null) {
+                resolveWeldTopology(replaced, layer.id, currentFrame)
+            } else {
+                replaced
+            }
+        }
+        refreshCurveWeldTargets()
+        if (editStrokeId == stroke.id) {
+            editSelectedPoints = editSelectedPoints
+                .filter { it in closed.points.indices }
+                .toSet()
+            if (editSelectedPoints.isEmpty()) editSelectedPoints = setOf(0)
+        } else {
+            selectedStrokeIds = setOf(stroke.id)
+        }
+        notice = if (mergedEnds) {
+            "Closed the path · endpoints merged"
+        } else {
+            "Closed the path"
+        }
+        return true
+    }
+
+    /** One Weld action using the default 24 dp screen-consistent join distance. */
+    fun weldSelection(): Boolean = weldSelection(curveWeldTolerance * 1.5f)
+
+    /** One Weld action: picked points merge, two or more selected strokes join. */
+    fun weldSelection(tolerance: Float): Boolean {
+        if (editStrokeId != null && editSelectedPoints.size >= 2) {
+            return weldSelectedPoints()
+        }
+        if (selectedStrokeIds.size >= 2) {
+            return weldSelectedStrokes(tolerance)
+        }
+        notice = "Pick two or more points, or select two or more strokes, to weld"
+        return false
+    }
+
+    private fun weldSelectedPoints(): Boolean {
+        val layer = activeLayer() ?: return false
+        if (layer.locked) {
+            notice = "Layer is locked"
+            return false
+        }
+        if (layer.isReference) {
+            notice = "Reference layer — draw on a drawing layer"
+            return false
+        }
+        val stroke = editStroke() ?: return false
+        if (stroke.curve != null) {
+            notice = "Use the Curve tool to weld curve anchors"
+            return false
+        }
+        if (editSelectedPoints.size < 2) {
+            notice = "Pick at least two points to weld"
+            return false
+        }
+        if (editSelectedPoints.size >= stroke.points.size) {
+            notice = "Leave at least one point outside the selection"
+            return false
+        }
+        if (document.material(stroke.materialId)?.locked == true) {
+            notice = "Stroke is material-locked"
+            return false
+        }
+        val count = editSelectedPoints.size
+        val targetIndex = editPointIndex
+            ?.takeIf { it in editSelectedPoints }
+            ?: editSelectedPoints.min()
+        val locked: (Stroke) -> Boolean = { s ->
+            document.material(s.materialId)?.locked == true
+        }
+        val result = PointWeld.mergeSelected(
+            strokes = strokesOf(layer),
+            strokeId = stroke.id,
+            pointIndices = editSelectedPoints,
+            targetIndex = targetIndex,
+            newWeldId = newStrokeId(),
+            locked = locked,
+        )
+        if (result == null) {
+            notice = "Could not weld the picked points"
+            return false
+        }
+        val base = document
+        document = document.editDrawing(layer.id, currentFrame) { result.strokes }
+        revision++
+        if (result.removedStroke) {
+            clearPointEditSelection()
+            pushUndo(base)
+            notice = "Welded points · path removed"
+            return true
+        }
+        editSelectedPoints = setOf(result.targetPointIndex)
+        editPointIndex = result.targetPointIndex
+        pointWeldAt = null
+        pushUndo(base)
+        notice = "Welded $count points into one"
+        return true
     }
 
     /** Inserts a new point at the tap, picking it for the next drag. */
@@ -534,6 +755,7 @@ class EditorState {
         editAddPointMode = false
         editOrigin = null
         pointEditBase = null
+        pointEditWasSelected = false
         pointWeldAt = null
     }
 
@@ -546,6 +768,7 @@ class EditorState {
         editAddPointMode = false
         editOrigin = null
         pointEditBase = null
+        pointEditWasSelected = false
         pointWeldAt = null
         if (base != null) {
             document = base

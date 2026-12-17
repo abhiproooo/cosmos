@@ -149,3 +149,64 @@ class PointWeldTest {
         assertNull(PointWeld.weld(listOf(curve, plain), 1, 0, 2, 0, 5L))
     }
 }
+
+class PointWeldMergeSelectedTest {
+
+    private fun point(x: Float, y: Float, weldId: Long? = null) =
+        StrokePoint(Vec3(x, y, 0f), 1f, weldId)
+
+    private fun stroke(id: Long, vararg pts: StrokePoint) =
+        Stroke(id = id, points = pts.toList())
+
+    @Test
+    fun mergesPickedPointsIntoTheTarget() {
+        val box = stroke(
+            1,
+            point(0f, 0f),
+            point(10f, 0f),
+            point(10f, 10f),
+            point(0f, 10f),
+        )
+        val result = PointWeld.mergeSelected(listOf(box), 1, setOf(0, 2), 0, 50L)!!
+        assertTrue(result.merged)
+        assertEquals(3, result.strokes[0].points.size)
+        assertEquals(0, result.targetPointIndex)
+        assertEquals(0f, result.strokes[0].points[0].position.x)
+        assertEquals(0f, result.strokes[0].points[0].position.y)
+    }
+
+    @Test
+    fun targetIndexFollowsEarlierRemovals() {
+        val line = stroke(
+            1,
+            point(0f, 0f),
+            point(10f, 0f),
+            point(20f, 0f),
+            point(30f, 0f),
+        )
+        val result = PointWeld.mergeSelected(listOf(line), 1, setOf(0, 1, 2), 2, 50L)!!
+        assertEquals(2, result.strokes[0].points.size)
+        assertEquals(0, result.targetPointIndex)
+        assertEquals(20f, result.strokes[0].points[0].position.x)
+    }
+
+    @Test
+    fun mergeMovesExistingWeldPeersOntoTheTarget() {
+        val a = stroke(1, point(0f, 0f, 7L), point(10f, 0f, 7L), point(20f, 0f))
+        val b = stroke(2, point(5f, 5f, 7L), point(40f, 0f))
+        val result = PointWeld.mergeSelected(listOf(a, b), 1, setOf(0, 1), 0, 50L)!!
+        assertEquals(7L, result.weldId)
+        assertEquals(0f, result.strokes[0].points[0].position.x)
+        assertEquals(5f, result.strokes[1].points[0].position.x)
+        assertEquals(5f, result.strokes[1].points[0].position.y)
+        assertEquals(7L, result.strokes[1].points[0].weldId)
+    }
+
+    @Test
+    fun mergeRejectsCurvesAndInvalidTargets() {
+        val plain = stroke(1, point(0f, 0f), point(10f, 0f), point(20f, 0f))
+        assertNull(PointWeld.mergeSelected(listOf(plain), 1, setOf(0), 0, 50L))
+        assertNull(PointWeld.mergeSelected(listOf(plain), 1, setOf(0, 1), 2, 50L))
+        assertNull(PointWeld.mergeSelected(listOf(plain), 9, setOf(0, 1), 0, 50L))
+    }
+}

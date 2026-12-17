@@ -227,11 +227,32 @@ Rules, in order of importance:
    display view is changed — the document and undo stack keep the stroke until
    Done replaces it or X discards the edit.
 
+## Closing and welding actions
+
+Editing exposes two contextual actions on the bottom Edit bar, shown only when
+they can apply:
+
+- **Close.** Closes one open stroke: the point-edited stroke, the single
+  selected stroke, or the curve open in the Curve tool. If its two free ends
+  are within the snap tolerance they merge first (plain ends at their midpoint;
+  Bezier ends by folding the last anchor into the first, keeping the incoming
+  tangent); otherwise the closing segment is simply added. The result is
+  `closed` (plain) or `cyclic` (curve). At least three points/anchors are
+  required. One undo step.
+- **Weld.** One context-aware action. With two or more points picked in the
+  point editor, they merge into the active/last picked point (see Plain-stroke
+  point welding). With two or more whole strokes selected, they join end to end
+  (see Welding strokes below). With no usable selection it shows a notice
+  telling the user what to pick.
+
+In Edit Mode drag-to-weld is always active; there is no toggle or header menu.
+**Merge by Distance** is a secondary cleanup action under Edit → Cleanup.
+
 ## Welding strokes
 
-**Weld Selected** (Select menu / Edit menu) joins the selected open strokes end
-to end into one stroke, in one document undo step. It is the bridge from two
-separately drawn arcs to a closed, fillable shape.
+The Edit bar's **Weld** action joins the selected open strokes end to end into
+one stroke, in one document undo step. It is the bridge from two separately
+drawn arcs to a closed, fillable shape.
 
 - **Input rules.** At least two open strokes on the active drawing: no closed
   or fill-only strokes, no locked layer/material, no NURBS curves. Bezier
@@ -281,7 +302,7 @@ the same id on the drawing.
 
 - **When it runs.** On curve commit (new curve, Done on an edited curve,
   curve-backed shape commit), after whole-stroke Tweak drags, after deletion,
-  after manual Weld Selected, and when a free end is dragged near a snap target
+  after manual Weld or Close, and when a free end is dragged near a snap target
   (live preview only; the id is stored on commit). NURBS curves, fill-only
   strokes, locked materials and plain strokes are never rewritten and never act
   as snap targets.
@@ -315,7 +336,7 @@ the same id on the drawing.
   being near each other, and anchors of the same stroke are never merged with
   each other by proximity. Only explicit free ends and actual crossings weld.
   Overlapping duplicate strands (hair, fur, beards) stay independent.
-- **Manual Merge by Distance.** Edit menu → Merge by Distance clusters anchors
+- **Manual Merge by Distance.** Edit → Cleanup → Merge by Distance clusters anchors
   of *different* curve strokes on the active drawing that lie within the snap
   tolerance, places each cluster at its average position, and gives it one
   shared weld id. It is one undo step and reports the number of weld points
@@ -332,13 +353,12 @@ the same id on the drawing.
 ## Plain-stroke point welding
 
 Plain strokes (Box, Line, Polyline and freehand) have no curve topology, so
-welding them is an explicit Edit Mode option:
+welding them is explicit in Edit Mode:
 
-- **Weld on Drop.** The `Weld` menu sits beside `Stroke` in the viewport header
-  and is shown only in Edit Mode. It holds a ticked option, `Weld on Drop`,
-  off by default. While enabled, dragging a point in Edit Mode and dropping it
-  within the screen-consistent snap tolerance of another plain-stroke point
-  welds them; a ring marks the target while dragging.
+- **Drag to weld.** Always active in Edit Mode. Dragging a point and dropping
+  it within the screen-consistent 10 dp snap tolerance of another plain-stroke
+  point welds them; a ring marks the target while dragging. Dropping outside
+  tolerance leaves the points alone.
 - **Across strokes.** The dragged point snaps onto the target and both carry a
   shared `StrokePoint.weldId`; the strokes stay separate. Dragging any welded
   point later moves every peer with the same id live, and welding unions
@@ -346,5 +366,11 @@ welding them is an explicit Edit Mode option:
 - **On one stroke.** The dragged point merges into the target and is removed.
   Target indices shift accordingly, and a stroke left with fewer than two points
   is removed.
+- **Weld button.** Tapping points in Edit Mode picks them (tapping another adds
+  it to the pick; None clears the pick). With two or more picked points the
+  Edit bar's **Weld** merges them into the active/last picked point and removes
+  the others, in one undo step; existing weld groups touched by the pick stay
+  attached. A stroke left with fewer than two points is removed. Whole-stroke
+  **Weld** uses the curve/stroke join rules in Welding strokes above.
 - **Scope.** Curve-backed, NURBS, locked-material and locked-layer strokes are
   not sources or targets. Curve welding keeps using automatic topology above.

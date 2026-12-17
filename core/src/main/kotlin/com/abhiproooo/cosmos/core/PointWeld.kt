@@ -7,8 +7,9 @@ import kotlin.math.sqrt
  *
  * Curves have automatic weld topology in [WeldTopology]. Plain strokes — Box,
  * Line, Polyline and freehand strokes — are point-edited instead, so a weld
- * there is an explicit Edit Mode gesture: with Weld on Drop enabled, dragging
- * one point and dropping it within tolerance of another point welds them.
+ * there is an explicit Edit Mode gesture: dragging one point and dropping it
+ * within tolerance of another point welds them, and the Edit bar's Weld action
+ * merges several picked points or joins selected strokes.
  *
  * - Across two strokes: both points snap to the target position and share a
  *   [StrokePoint.weldId]. The strokes stay separate, and dragging any welded
@@ -170,6 +171,75 @@ object PointWeld {
             targetPointIndex = targetPointIndex,
             removedStroke = false,
             weldId = weldId,
+        )
+    }
+
+    /**
+     * Merges several picked points of one stroke into [targetIndex]. Used by
+     * the Edit bar's **Weld** action. The target point keeps its position and
+     * all other picked points are removed; a stroke left with fewer than two
+     * points is removed. Existing weld groups touched by the selection are
+     * moved onto the target and unified, so their peers stay attached.
+     */
+    fun mergeSelected(
+        strokes: List<Stroke>,
+        strokeId: Long,
+        pointIndices: Set<Int>,
+        targetIndex: Int,
+        newWeldId: Long,
+        locked: (Stroke) -> Boolean = { false },
+    ): Result? {
+        val source = strokes.firstOrNull { it.id == strokeId } ?: return null
+        if (source.curve != null || locked(source)) return null
+        if (pointIndices.size < 2 || targetIndex !in pointIndices) return null
+        if (targetIndex !in source.points.indices) return null
+        val targetPoint = source.points[targetIndex]
+        val oldIds = pointIndices.mapNotNull { source.points.getOrNull(it)?.weldId }.toSet()
+        val weldId = oldIds.minOrNull() ?: freshId(strokes, newWeldId)
+        var removed = false
+        var adjustedTarget = targetIndex
+        val updated = ArrayList<Stroke>(strokes.size)
+        for (stroke in strokes) {
+            if (stroke.curve != null || locked(stroke)) {
+                updated.add(stroke)
+                continue
+            }
+            var changed = false
+            val points = ArrayList<StrokePoint>(stroke.points.size)
+            for (i in stroke.points.indices) {
+                val p = stroke.points[i]
+                if (stroke.id == strokeId && i in pointIndices) {
+                    changed = true
+                    if (i == targetIndex) {
+                        points.add(
+                            if (oldIds.isEmpty()) {
+                                p.copy(position = targetPoint.position)
+                            } else {
+                                p.copy(position = targetPoint.position, weldId = weldId)
+                            },
+                        )
+                        adjustedTarget = points.size - 1
+                    }
+                } else if (oldIds.isNotEmpty() && p.weldId != null && p.weldId in oldIds) {
+                    changed = true
+                    points.add(p.copy(position = targetPoint.position, weldId = weldId))
+                } else {
+                    points.add(p)
+                }
+            }
+            if (stroke.id == strokeId && points.size < 2) {
+                removed = true
+                continue
+            }
+            updated.add(if (changed) stroke.copy(points = points) else stroke)
+        }
+        return Result(
+            strokes = normalizeOrphans(updated, locked),
+            merged = true,
+            targetStrokeId = strokeId,
+            targetPointIndex = adjustedTarget,
+            removedStroke = removed,
+            weldId = if (oldIds.isEmpty()) null else weldId,
         )
     }
 
