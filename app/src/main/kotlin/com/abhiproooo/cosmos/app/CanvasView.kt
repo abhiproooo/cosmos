@@ -8,6 +8,7 @@ import android.view.MotionEvent
 import com.abhiproooo.cosmos.core.Mat4
 import com.abhiproooo.cosmos.core.CurveStroke
 import com.abhiproooo.cosmos.core.Stroke
+import com.abhiproooo.cosmos.core.StrokeMode
 import com.abhiproooo.cosmos.core.StrokePoint
 import com.abhiproooo.cosmos.core.StrokeSettings
 import com.abhiproooo.cosmos.core.Vec2
@@ -483,6 +484,7 @@ class CanvasView(
             points = activePoints.toList(),
             settings = activeSettings ?: state.strokeSettings(),
             materialId = activeMaterialId,
+            mode = state.strokeMode,
         )
     }
 
@@ -571,6 +573,7 @@ class CanvasView(
             settings = settings,
             materialId = activeMaterialId,
             closed = closed,
+            mode = state.strokeMode,
         )
     }
 
@@ -613,6 +616,7 @@ class CanvasView(
             settings = activeSettings ?: state.strokeSettings(),
             materialId = activeMaterialId,
             closed = false,
+            mode = state.strokeMode,
         )
     }
 
@@ -629,6 +633,7 @@ class CanvasView(
             settings = activeSettings ?: state.strokeSettings(),
             materialId = activeMaterialId,
             closed = closed,
+            mode = state.strokeMode,
         )
         polylinePoints = ArrayList()
         activeStroke = null
@@ -839,6 +844,7 @@ class CanvasView(
             settings = state.strokeSettings(),
             materialId = state.activeMaterial()?.id ?: 1L,
             closed = state.shapeTweakClosed(),
+            mode = state.strokeMode,
         )
     }
 

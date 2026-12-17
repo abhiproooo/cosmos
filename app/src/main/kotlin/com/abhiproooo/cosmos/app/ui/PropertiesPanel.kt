@@ -45,6 +45,7 @@ import com.abhiproooo.cosmos.core.CurvePrimitive
 import com.abhiproooo.cosmos.core.FlipMode
 import com.abhiproooo.cosmos.core.HandleType
 import com.abhiproooo.cosmos.core.LineType
+import com.abhiproooo.cosmos.core.StrokeMode
 
 @Composable
 fun PropertiesPanel(state: EditorState, modifier: Modifier = Modifier) {
@@ -515,6 +516,17 @@ private fun BrushTab(state: EditorState) {
         )
     }
     CheckRow("Pressure", state.pressureEnabled) { state.pressureEnabled = !state.pressureEnabled }
+    PropertyRow("Stroke Mode") {
+        ChoiceField(
+            value = when (state.strokeMode) {
+                StrokeMode.STROKE -> "Stroke"
+                StrokeMode.FILL -> "Fill"
+                StrokeMode.BOTH -> "Both"
+            },
+            options = listOf("Stroke", "Fill", "Both"),
+            onPick = { state.setStrokeMode(StrokeMode.values()[it]) },
+        )
+    }
 
     Spacer(modifier = Modifier.height(8.dp))
     SectionHeader("Canvas")

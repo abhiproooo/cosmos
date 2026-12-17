@@ -26,6 +26,7 @@ import com.abhiproooo.cosmos.core.Polygons
 import com.abhiproooo.cosmos.core.RegionFill
 import com.abhiproooo.cosmos.core.Stroke
 import com.abhiproooo.cosmos.core.StrokeClose
+import com.abhiproooo.cosmos.core.StrokeMode
 import com.abhiproooo.cosmos.core.StrokePoint
 import com.abhiproooo.cosmos.core.Vec2
 import com.abhiproooo.cosmos.core.Vec3
@@ -104,6 +105,14 @@ class EditorState {
     var brushStrength by mutableFloatStateOf(1f)
 
     var pressureEnabled by mutableStateOf(true)
+
+    /** Which part of the material the brush affects when drawing: Stroke / Fill / Both. */
+    var strokeMode by mutableStateOf(StrokeMode.BOTH)
+        private set
+
+    fun setStrokeMode(mode: StrokeMode) {
+        strokeMode = mode
+    }
 
     var selectedStrokeIds by mutableStateOf<Set<Long>>(emptySet())
         private set
