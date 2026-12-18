@@ -53,6 +53,13 @@ class CanvasView(
     private var activeSettings: StrokeSettings? = null
     private var activeMaterialId = 1L
 
+    // Stabilize Stroke: delays and corrects point locations to reduce jitter.
+    // stabilizeTarget = where the finger/stylus is right now.
+    // stabilizePosition = where the stroke point actually goes (lags behind target).
+    private var stabilizeTarget: Vec2? = null
+    private var stabilizePosition: Vec2? = null
+    private var stabilizeLastPoint: Vec2? = null
+
     private var polylinePoints = ArrayList<StrokePoint>()
     private var lastPolylineTap = 0L
 
@@ -457,6 +464,9 @@ class CanvasView(
         captureAppearance()
         activeStrokeId = state.newStrokeId()
         activePoints.clear()
+        stabilizeTarget = null
+        stabilizePosition = null
+        stabilizeLastPoint = null
         appendFreehand(event)
     }
 
@@ -473,9 +483,14 @@ class CanvasView(
 
     private fun addFreehandSample(screenX: Float, screenY: Float, pressure: Float) {
         val world = camera.screenToWorld(screenX, screenY)
+        val pointPos = if (state.stabilizeStroke) {
+            applyStabilize(world.x, world.y)
+        } else {
+            Vec2(world.x, world.y)
+        }
         activePoints.add(
             StrokePoint(
-                position = Vec3(world.x, world.y, 0f),
+                position = Vec3(pointPos.x, pointPos.y, 0f),
                 pressure = if (state.pressureEnabled) pressure.coerceIn(0f, 1f) else 1f,
             )
         )
@@ -486,6 +501,48 @@ class CanvasView(
             materialId = activeMaterialId,
             mode = state.strokeMode,
         )
+    }
+
+    /** Blender-style stroke stabilization: delay and correct point locations to reduce jitter. */
+    private fun applyStabilize(rawX: Float, rawY: Float): Vec2 {
+        val target = Vec2(rawX, rawY)
+        stabilizeTarget = target
+
+        // First point: no stabilization needed.
+        if (stabilizePosition == null) {
+            stabilizePosition = target
+            stabilizeLastPoint = target
+            return target
+        }
+
+        val pos = stabilizePosition!!
+        val dx = target.x - pos.x
+        val dy = target.y - pos.y
+        val dist = sqrt(dx * dx + dy * dy)
+
+        // If within the radius deadzone, don't move the stabilized position.
+        if (dist <= state.stabilizeRadius) {
+            return pos
+        }
+
+        // Move stabilized position toward target by factor.
+        val factor = state.stabilizeFactor.coerceIn(0f, 1f)
+        val newX = pos.x + dx * factor
+        val newY = pos.y + dy * factor
+        val stabilized = Vec2(newX, newY)
+        stabilizePosition = stabilized
+
+        // Only advance if the stabilized point has moved enough from the last added point.
+        val last = stabilizeLastPoint!!
+        val ldx = stabilized.x - last.x
+        val ldy = stabilized.y - last.y
+        val ldist = sqrt(ldx * ldx + ldy * ldy)
+        if (ldist < state.stabilizeRadius * 0.5f) {
+            return last
+        }
+
+        stabilizeLastPoint = stabilized
+        return stabilized
     }
 
     private fun commitFreehand(allowClose: Boolean) {
@@ -763,6 +820,9 @@ class CanvasView(
     private fun cancelActiveStroke() {
         activeStroke = null
         activePoints.clear()
+        stabilizeTarget = null
+        stabilizePosition = null
+        stabilizeLastPoint = null
         state.marquee = null
     }
 

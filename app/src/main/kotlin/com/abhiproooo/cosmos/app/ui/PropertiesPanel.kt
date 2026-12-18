@@ -527,6 +527,30 @@ private fun BrushTab(state: EditorState) {
             onPick = { state.strokeMode = StrokeMode.values()[it] },
         )
     }
+    CheckRow("Stabilize", state.stabilizeStroke) { state.stabilizeStroke = !state.stabilizeStroke }
+    PropertyRow("Radius") {
+        NumberField(
+            value = state.stabilizeRadius,
+            onChange = { state.stabilizeRadius = it },
+            modifier = Modifier.fillMaxWidth(),
+            min = 1f,
+            max = 100f,
+            step = 1f,
+            decimals = 0,
+            suffix = " px",
+        )
+    }
+    PropertyRow("Factor") {
+        NumberField(
+            value = state.stabilizeFactor,
+            onChange = { state.stabilizeFactor = it },
+            modifier = Modifier.fillMaxWidth(),
+            min = 0f,
+            max = 1f,
+            step = 0.05f,
+            decimals = 2,
+        )
+    }
 
     Spacer(modifier = Modifier.height(8.dp))
     SectionHeader("Canvas")

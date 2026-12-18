@@ -109,6 +109,15 @@ class EditorState {
     /** Which part of the material the brush affects when drawing: Stroke / Fill / Both. */
     var strokeMode by mutableStateOf(StrokeMode.BOTH)
 
+    /** Toggle to stabilize stroke while drawing, reducing jitter from finger/stylus input. */
+    var stabilizeStroke by mutableStateOf(false)
+
+    /** Minimum distance (world units) from the last stabilized point before the stroke continues. */
+    var stabilizeRadius by mutableFloatStateOf(10f)
+
+    /** Smooth factor 0..1. Higher = smoother stroke but more "pulling" sensation. */
+    var stabilizeFactor by mutableFloatStateOf(0.5f)
+
     var selectedStrokeIds by mutableStateOf<Set<Long>>(emptySet())
         private set
 
