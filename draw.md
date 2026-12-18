@@ -36,6 +36,7 @@ Status values:
 | Size — pixels, pressure toggle, custom pressure curve | partial | Size + pressure toggle; pressure curve remaining |
 | Strength — max effect/opacity, pressure toggle/curve | partial | Basic strength only |
 | Stroke Mode — Stroke / Fill / Both | built | Implemented; mode wired to all 5 stroke-creation sites |
+| Stabilize Stroke — radius, factor, toggle | built | Implemented; delays and corrects point locations while drawing |
 | Cyclic — connect stroke start/end | partial | Curve cyclic exists; no draw-brush cyclic toggle |
 | Caps Type — Round / Flat | partial | Flat/square caps only; round caps remaining |
 | Spacing — min point spacing % of brush size | remaining | Not implemented |
@@ -44,7 +45,6 @@ Status values:
 | Hardness, Aspect X/Y — alpha gradient for Dot/Box | remaining | Not implemented |
 | Post-processing — Smooth, Subdivisions, Simplify, Trim Strokes End, Outline, Curve Type | remaining | Not implemented |
 | Randomize — radius, strength, UV, hue/saturation/value, jitter | remaining | Not implemented |
-| Stabilize Stroke — radius, factor, toggle | remaining | Not implemented |
 | Cursor — show fill color while drawing, cursor toggle | partial | Cursor exists; options remaining |
 | Brush Asset management — clone/add/reset/custom icon/fake user | remaining | 3 built-in presets only |
 
