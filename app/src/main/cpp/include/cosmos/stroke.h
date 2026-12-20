@@ -16,6 +16,8 @@ struct StrokeSettings {
     uint32_t colorArgb = 0xFF141414u;
     float minPressureScale = 0.2f;
     float opacity = 1.0f;
+    float roughness = 0.0f;
+    float bleed = 0.0f;
     bool capRound = true;
 };
 

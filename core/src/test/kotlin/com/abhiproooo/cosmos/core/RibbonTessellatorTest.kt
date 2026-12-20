@@ -1,6 +1,7 @@
 package com.abhiproooo.cosmos.core
 
 import kotlin.math.abs
+import kotlin.math.sqrt
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -175,6 +176,86 @@ class RibbonTessellatorTest {
             assertEquals(0f, bone0)
             assertTrue(weight0 > 0f, "vertex $i must be influenced by bone 0")
             i += RibbonTessellator.FLOATS_PER_VERTEX
+        }
+    }
+
+    @Test
+    fun `roughness varies width along the stroke but stays bounded and deterministic`() {
+        val ink = Stroke(
+            id = 42L,
+            points = List(14) { i -> StrokePoint(Vec3(i * 10f, 0f, 0f), 1f) },
+            settings = StrokeSettings(width = 10f, roughness = 1f),
+        )
+        val first = RibbonTessellator.tessellate(ink)
+        val second = RibbonTessellator.tessellate(ink)
+        assertTrue(first.vertices.contentEquals(second.vertices), "same stroke must tessellate identically")
+
+        val halfWidths = ArrayList<Float>()
+        var i = 0
+        while (i < first.vertices.size) {
+            val top = first.vertices[i + 1]
+            val bottom = first.vertices[i + RibbonTessellator.FLOATS_PER_VERTEX + 1]
+            halfWidths.add(abs(top - bottom) * 0.5f)
+            i += 2 * RibbonTessellator.FLOATS_PER_VERTEX
+        }
+        assertTrue(
+            halfWidths.max() - halfWidths.min() > 0.5f,
+            "roughness should visibly change the width: $halfWidths",
+        )
+        for (hw in halfWidths) {
+            assertTrue(hw >= 5f * 0.58f - 0.01f, "width factor below the documented bound: $hw")
+            assertTrue(hw <= 5f * 1.42f + 0.01f, "width factor above the documented bound: $hw")
+        }
+    }
+
+    @Test
+    fun `bleed expands ribbon geometry by the shared bleed spread`() {
+        val normal = RibbonTessellator.tessellate(stroke(0f to 0f, 100f to 0f))
+        val bleeding = RibbonTessellator.tessellate(
+            Stroke(
+                id = 7L,
+                points = listOf(
+                    StrokePoint(Vec3(0f, 0f, 0f), 1f),
+                    StrokePoint(Vec3(100f, 0f, 0f), 1f),
+                ),
+                settings = StrokeSettings(width = 10f, bleed = 1f),
+            )
+        )
+        assertEquals(1f, RibbonTessellator.bleedScale(0f), 0.0001f)
+        assertEquals(1f + RibbonTessellator.BLEED_SPREAD, RibbonTessellator.bleedScale(1f), 0.0001f)
+
+        var normalMaxY = -Float.MAX_VALUE
+        var bleedingMaxY = -Float.MAX_VALUE
+        for (mesh in listOf(normal, bleeding)) {
+            var i = 0
+            while (i < mesh.vertices.size) {
+                if (mesh === normal) normalMaxY = maxOf(normalMaxY, mesh.vertices[i + 1])
+                else bleedingMaxY = maxOf(bleedingMaxY, mesh.vertices[i + 1])
+                i += RibbonTessellator.FLOATS_PER_VERTEX
+            }
+        }
+        assertEquals(5f, normalMaxY, 0.01f)
+        assertEquals(5f * RibbonTessellator.bleedScale(1f), bleedingMaxY, 0.01f)
+    }
+
+    @Test
+    fun `bleeding single point is a round ink drop fan`() {
+        val dot = Stroke(
+            id = 9L,
+            points = listOf(StrokePoint(Vec3(5f, 7f, 0f), 1f)),
+            settings = StrokeSettings(width = 10f, bleed = 1f),
+        )
+        val mesh = RibbonTessellator.tessellate(dot)
+        assertEquals(17, mesh.vertices.size / RibbonTessellator.FLOATS_PER_VERTEX)
+        assertEquals(16 * 3, mesh.indexCount)
+        assertEquals(0f, mesh.vertices[8])
+        val radius = 5f * RibbonTessellator.bleedScale(1f)
+        for (k in 1..16) {
+            val o = k * RibbonTessellator.FLOATS_PER_VERTEX
+            assertEquals(1f, mesh.vertices[o + 8])
+            val dx = mesh.vertices[o] - 5f
+            val dy = mesh.vertices[o + 1] - 7f
+            assertEquals(radius, sqrt(dx * dx + dy * dy), 0.01f)
         }
     }
 }

@@ -11,7 +11,7 @@ Status values:
 
 | Blender feature | Status | Notes |
 |---|---|---|
-| Brush tool — freehand drawing, Draw brush presets | partial | Basic Brush + 3 presets; per-brush settings missing |
+| Brush tool — freehand drawing, Draw brush presets | partial | Basic Brush + 4 presets (Pencil, Ink, Bleeding Ink, Marker); custom assets missing |
 | Erase tool — soft/hard dissolve, point eraser, stroke eraser | partial | Sample/point radius erase only |
 | Fill tool — fill enclosed areas | partial | Single closed area + RegionFill fallback |
 | Trim tool — delete points between intersections, flat caps, threshold | built | Implemented |
@@ -44,9 +44,9 @@ Status values:
 | Angle + Factor — directional thickness/thinning | remaining | Not implemented |
 | Hardness, Aspect X/Y — alpha gradient for Dot/Box | remaining | Not implemented |
 | Post-processing — Smooth, Subdivisions, Simplify, Trim Strokes End, Outline, Curve Type | remaining | Not implemented |
-| Randomize — radius, strength, UV, hue/saturation/value, jitter | remaining | Not implemented |
+| Randomize — radius, strength, UV, hue/saturation/value, jitter | partial | Bleeding Ink adds deterministic width roughness + bleed halo; remaining options missing |
 | Cursor — show fill color while drawing, cursor toggle | partial | Cursor exists; options remaining |
-| Brush Asset management — clone/add/reset/custom icon/fake user | remaining | 3 built-in presets only |
+| Brush Asset management — clone/add/reset/custom icon/fake user | remaining | 4 built-in presets only |
 
 ## 3. Color and material options while drawing
 

@@ -22,6 +22,13 @@ jintArray toIntArray(JNIEnv* env, const std::vector<int32_t>& v) {
     return arr;
 }
 
+jintArray toIntArray(JNIEnv* env, const std::vector<uint32_t>& v) {
+    std::vector<int32_t> tmp;
+    tmp.reserve(v.size());
+    for (uint32_t x : v) tmp.push_back(static_cast<int32_t>(x));
+    return toIntArray(env, tmp);
+}
+
 jlongArray toLongArray(JNIEnv* env, const std::vector<int64_t>& v) {
     jlongArray arr = env->NewLongArray(static_cast<jsize>(v.size()));
     if (arr && !v.empty()) env->SetLongArrayRegion(arr, 0, static_cast<jsize>(v.size()), v.data());
@@ -113,9 +120,9 @@ jobject createNativeStroke(JNIEnv* env, const cosmos::Stroke& s) {
         pr[i] = s.points[i].pressure;
     }
 
-    // Signature: (JI[F[F[F[FZJFI FFZZI[I[F[F)V
+    // Signature: (JI[F[F[F[FZJFIFFFFZZI[I[F[F)V
     jmethodID init = env->GetMethodID(cls, "<init>",
-        "(JI[F[F[F[FZJFIFFZZI[I[F[F)V");
+        "(JI[F[F[F[FZJFIFFFFZZI[I[F[F)V");
     if (!init) return nullptr;
 
     jfloatArray pxArr = toFloatArray(env, px);
@@ -136,6 +143,8 @@ jobject createNativeStroke(JNIEnv* env, const cosmos::Stroke& s) {
         static_cast<jint>(s.settings.colorArgb),
         s.settings.minPressureScale,
         s.settings.opacity,
+        s.settings.roughness,
+        s.settings.bleed,
         s.settings.capRound ? JNI_TRUE : JNI_FALSE,
         s.fillOnly ? JNI_TRUE : JNI_FALSE,
         s.outlineOnly ? JNI_TRUE : JNI_FALSE,
@@ -170,6 +179,8 @@ cosmos::Stroke readNativeStroke(JNIEnv* env, jobject obj) {
     jfieldID fidColor = env->GetFieldID(cls, "colorArgb", "I");
     jfieldID fidMinPressure = env->GetFieldID(cls, "minPressureScale", "F");
     jfieldID fidOpacity = env->GetFieldID(cls, "opacity", "F");
+    jfieldID fidRoughness = env->GetFieldID(cls, "roughness", "F");
+    jfieldID fidBleed = env->GetFieldID(cls, "bleed", "F");
     jfieldID fidCapRound = env->GetFieldID(cls, "capRound", "Z");
     jfieldID fidFillOnly = env->GetFieldID(cls, "fillOnly", "Z");
     jfieldID fidOutlineOnly = env->GetFieldID(cls, "outlineOnly", "Z");
@@ -210,6 +221,8 @@ cosmos::Stroke readNativeStroke(JNIEnv* env, jobject obj) {
     s.settings.colorArgb = static_cast<uint32_t>(env->GetIntField(obj, fidColor));
     s.settings.minPressureScale = env->GetFloatField(obj, fidMinPressure);
     s.settings.opacity = env->GetFloatField(obj, fidOpacity);
+    s.settings.roughness = env->GetFloatField(obj, fidRoughness);
+    s.settings.bleed = env->GetFloatField(obj, fidBleed);
     s.settings.capRound = env->GetBooleanField(obj, fidCapRound);
     s.fillOnly = env->GetBooleanField(obj, fidFillOnly);
     s.outlineOnly = env->GetBooleanField(obj, fidOutlineOnly);
@@ -370,6 +383,7 @@ Java_com_abhiproooo_cosmos_app_NativeLib_trim(JNIEnv* env, jobject /*thiz*/,
                                                jbooleanArray closed, jlongArray materialIds,
                                                jfloatArray widths, jintArray colors,
                                                jfloatArray minPressureScales, jfloatArray opacities,
+                                               jfloatArray roughnesses, jfloatArray bleeds,
                                                jbooleanArray capRounds,
                                                jbooleanArray userLocked,
                                                jfloatArray lassoX, jfloatArray lassoY,
@@ -386,6 +400,8 @@ Java_com_abhiproooo_cosmos_app_NativeLib_trim(JNIEnv* env, jobject /*thiz*/,
     auto cVec = fromIntArray(env, colors);
     auto mpVec = fromFloatArray(env, minPressureScales);
     auto opVec = fromFloatArray(env, opacities);
+    auto rgVec = fromFloatArray(env, roughnesses);
+    auto blVec = fromFloatArray(env, bleeds);
     auto crVec = fromBooleanArray(env, capRounds);
     auto ulVec = fromBooleanArray(env, userLocked);
     auto lxVec = fromFloatArray(env, lassoX);
@@ -412,6 +428,8 @@ Java_com_abhiproooo_cosmos_app_NativeLib_trim(JNIEnv* env, jobject /*thiz*/,
         s.settings.colorArgb = static_cast<uint32_t>(cVec[i]);
         s.settings.minPressureScale = mpVec[i];
         s.settings.opacity = opVec[i];
+        s.settings.roughness = rgVec[i];
+        s.settings.bleed = blVec[i];
         s.settings.capRound = crVec[i];
         s.userLocked = ulVec[i];
         strokes.push_back(std::move(s));
@@ -433,59 +451,15 @@ Java_com_abhiproooo_cosmos_app_NativeLib_carve(JNIEnv* env, jobject /*thiz*/,
                                                jfloatArray px, jfloatArray py, jfloatArray pz,
                                                jfloatArray pressures,
                                                jbooleanArray closed, jlongArray materialIds,
+                                               jfloatArray widths, jintArray colors,
+                                               jfloatArray minPressureScales, jfloatArray opacities,
+                                               jfloatArray roughnesses, jfloatArray bleeds,
+                                               jbooleanArray capRounds,
                                                jbooleanArray fillOnly,
                                                jbooleanArray userFillable,
                                                jbooleanArray userOutline,
                                                jbooleanArray userLocked,
                                                jfloatArray lassoX, jfloatArray lassoY) {
-    auto idVec = fromLongArray(env, ids);
-    auto pcVec = fromIntArray(env, pointCounts);
-    auto pxVec = fromFloatArray(env, px);
-    auto pyVec = fromFloatArray(env, py);
-    auto pzVec = fromFloatArray(env, pz);
-    auto prVec = fromFloatArray(env, pressures);
-    auto closedVec = fromBooleanArray(env, closed);
-    auto matVec = fromLongArray(env, materialIds);
-    auto foVec = fromBooleanArray(env, fillOnly);
-    auto ufVec = fromBooleanArray(env, userFillable);
-    auto uoVec = fromBooleanArray(env, userOutline);
-    auto ulVec = fromBooleanArray(env, userLocked);
-    auto lxVec = fromFloatArray(env, lassoX);
-    auto lyVec = fromFloatArray(env, lassoY);
-
-    std::vector<cosmos::Stroke> strokes;
-    strokes.reserve(idVec.size());
-    size_t offset = 0;
-    for (size_t i = 0; i < idVec.size(); ++i) {
-        int32_t cnt = pcVec[i];
-        cosmos::Stroke s;
-        s.id = idVec[i];
-        s.points.reserve(cnt);
-        for (int32_t k = 0; k < cnt; ++k) {
-            s.points.push_back(cosmos::StrokePoint{
-                cosmos::Vec3{pxVec[offset + k], pyVec[offset + k], pzVec[offset + k]},
-                prVec[offset + k],
-            });
-        }
-        offset += cnt;
-        s.closed = closedVec[i];
-        s.materialId = matVec[i];
-        s.fillOnly = foVec[i];
-        s.userFillable = ufVec[i];
-        s.userOutline = uoVec[i];
-        s.userLocked = ulVec[i];
-        strokes.push_back(std::move(s));
-    }
-
-    std::vector<cosmos::Vec2> lasso;
-    lasso.reserve(lxVec.size());
-    for (size_t i = 0; i < lxVec.size(); ++i) {
-        lasso.push_back(cosmos::Vec2{lxVec[i], lyVec[i]});
-    }
-
-    auto result = cosmos::carve(strokes, lasso);
-    return toNativeStrokeArray(env, result);
-}
     auto idVec = fromLongArray(env, ids);
     auto pcVec = fromIntArray(env, pointCounts);
     auto pxVec = fromFloatArray(env, px);
@@ -498,64 +472,9 @@ Java_com_abhiproooo_cosmos_app_NativeLib_carve(JNIEnv* env, jobject /*thiz*/,
     auto cVec = fromIntArray(env, colors);
     auto mpVec = fromFloatArray(env, minPressureScales);
     auto opVec = fromFloatArray(env, opacities);
+    auto rgVec = fromFloatArray(env, roughnesses);
+    auto blVec = fromFloatArray(env, bleeds);
     auto crVec = fromBooleanArray(env, capRounds);
-    auto lxVec = fromFloatArray(env, lassoX);
-    auto lyVec = fromFloatArray(env, lassoY);
-
-    std::vector<cosmos::Stroke> strokes;
-    strokes.reserve(idVec.size());
-    size_t offset = 0;
-    for (size_t i = 0; i < idVec.size(); ++i) {
-        int32_t cnt = pcVec[i];
-        cosmos::Stroke s;
-        s.id = idVec[i];
-        s.points.reserve(cnt);
-        for (int32_t k = 0; k < cnt; ++k) {
-            s.points.push_back(cosmos::StrokePoint{
-                cosmos::Vec3{pxVec[offset + k], pyVec[offset + k], pzVec[offset + k]},
-                prVec[offset + k],
-            });
-        }
-        offset += cnt;
-        s.closed = closedVec[i];
-        s.materialId = matVec[i];
-        s.settings.width = wVec[i];
-        s.settings.colorArgb = static_cast<uint32_t>(cVec[i]);
-        s.settings.minPressureScale = mpVec[i];
-        s.settings.opacity = opVec[i];
-        s.settings.capRound = crVec[i];
-        strokes.push_back(std::move(s));
-    }
-
-    std::vector<cosmos::Vec2> lasso;
-    lasso.reserve(lxVec.size());
-    for (size_t i = 0; i < lxVec.size(); ++i) {
-        lasso.push_back(cosmos::Vec2{lxVec[i], lyVec[i]});
-    }
-
-    auto result = cosmos::trim(strokes, lasso, threshold, flatCaps != JNI_FALSE);
-    return toNativeStrokeArray(env, result);
-}
-
-JNIEXPORT jobjectArray JNICALL
-Java_com_abhiproooo_cosmos_app_NativeLib_carve(JNIEnv* env, jobject /*thiz*/,
-                                               jlongArray ids, jintArray pointCounts,
-                                               jfloatArray px, jfloatArray py, jfloatArray pz,
-                                               jfloatArray pressures,
-                                               jbooleanArray closed, jlongArray materialIds,
-                                               jbooleanArray fillOnly,
-                                               jbooleanArray userFillable,
-                                               jbooleanArray userOutline,
-                                               jbooleanArray userLocked,
-                                               jfloatArray lassoX, jfloatArray lassoY) {
-    auto idVec = fromLongArray(env, ids);
-    auto pcVec = fromIntArray(env, pointCounts);
-    auto pxVec = fromFloatArray(env, px);
-    auto pyVec = fromFloatArray(env, py);
-    auto pzVec = fromFloatArray(env, pz);
-    auto prVec = fromFloatArray(env, pressures);
-    auto closedVec = fromBooleanArray(env, closed);
-    auto matVec = fromLongArray(env, materialIds);
     auto foVec = fromBooleanArray(env, fillOnly);
     auto ufVec = fromBooleanArray(env, userFillable);
     auto uoVec = fromBooleanArray(env, userOutline);
@@ -580,6 +499,13 @@ Java_com_abhiproooo_cosmos_app_NativeLib_carve(JNIEnv* env, jobject /*thiz*/,
         offset += cnt;
         s.closed = closedVec[i];
         s.materialId = matVec[i];
+        s.settings.width = wVec[i];
+        s.settings.colorArgb = static_cast<uint32_t>(cVec[i]);
+        s.settings.minPressureScale = mpVec[i];
+        s.settings.opacity = opVec[i];
+        s.settings.roughness = rgVec[i];
+        s.settings.bleed = blVec[i];
+        s.settings.capRound = crVec[i];
         s.fillOnly = foVec[i];
         s.userFillable = ufVec[i];
         s.userOutline = uoVec[i];
@@ -596,49 +522,6 @@ Java_com_abhiproooo_cosmos_app_NativeLib_carve(JNIEnv* env, jobject /*thiz*/,
     auto result = cosmos::carve(strokes, lasso);
     return toNativeStrokeArray(env, result);
 }
-    auto idVec = fromLongArray(env, ids);
-    auto pcVec = fromIntArray(env, pointCounts);
-    auto pxVec = fromFloatArray(env, px);
-    auto pyVec = fromFloatArray(env, py);
-    auto pzVec = fromFloatArray(env, pz);
-    auto prVec = fromFloatArray(env, pressures);
-    auto closedVec = fromBooleanArray(env, closed);
-    auto matVec = fromLongArray(env, materialIds);
-    auto foVec = fromBooleanArray(env, fillOnly);
-    auto lxVec = fromFloatArray(env, lassoX);
-    auto lyVec = fromFloatArray(env, lassoY);
-
-    std::vector<cosmos::Stroke> strokes;
-    strokes.reserve(idVec.size());
-    size_t offset = 0;
-    for (size_t i = 0; i < idVec.size(); ++i) {
-        int32_t cnt = pcVec[i];
-        cosmos::Stroke s;
-        s.id = idVec[i];
-        s.points.reserve(cnt);
-        for (int32_t k = 0; k < cnt; ++k) {
-            s.points.push_back(cosmos::StrokePoint{
-                cosmos::Vec3{pxVec[offset + k], pyVec[offset + k], pzVec[offset + k]},
-                prVec[offset + k],
-            });
-        }
-        offset += cnt;
-        s.closed = closedVec[i];
-        s.materialId = matVec[i];
-        s.fillOnly = foVec[i];
-        strokes.push_back(std::move(s));
-    }
-
-    std::vector<cosmos::Vec2> lasso;
-    lasso.reserve(lxVec.size());
-    for (size_t i = 0; i < lxVec.size(); ++i) {
-        lasso.push_back(cosmos::Vec2{lxVec[i], lyVec[i]});
-    }
-
-    auto result = cosmos::carve(strokes, lasso);
-    return toNativeStrokeArray(env, result);
-}
-
 JNIEXPORT jobjectArray JNICALL
 Java_com_abhiproooo_cosmos_app_NativeLib_interpolate(JNIEnv* env, jobject /*thiz*/,
                                                      jobjectArray fromArr, jobjectArray toArr,

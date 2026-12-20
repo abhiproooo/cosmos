@@ -102,9 +102,9 @@ static std::vector<StrokePoint> smooth(const std::vector<StrokePoint>& points,
                 next.push_back(current[i]);
                 continue;
             }
-            const Vec2 prev = current[(i - 1 + current.size()) % current.size()].position;
-            const Vec2 after = current[(i + 1) % current.size()].position;
-            const Vec2& p = current[i].position;
+            const Vec3 prev = current[(i - 1 + current.size()) % current.size()].position;
+            const Vec3 after = current[(i + 1) % current.size()].position;
+            const Vec3& p = current[i].position;
             next.push_back(StrokePoint{
                 Vec3{
                     p.x + ((prev.x + after.x) * 0.5f - p.x) * 0.5f,

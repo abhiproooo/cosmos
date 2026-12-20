@@ -38,6 +38,10 @@ data class StrokeSettings(
     val minPressureScale: Float = 0.2f,
     /** Overall alpha multiplier, used by the brush Strength control. */
     val opacity: Float = 1f,
+    /** 0..1 per-sample width irregularity (bleeding ink pen / Ink Pen Rough). */
+    val roughness: Float = 0f,
+    /** 0..1 feathered ink spill outside the core of the stroke. */
+    val bleed: Float = 0f,
     /** Round caps match the Draw brush's default; Trim can create flat ends. */
     val capRound: Boolean = true,
 )

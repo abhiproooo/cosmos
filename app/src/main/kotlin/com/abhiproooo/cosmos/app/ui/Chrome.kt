@@ -368,11 +368,11 @@ fun DatablockHeader(state: EditorState, canvas: () -> CanvasView?) {
             ) {
                 for (brush in state.brushes) {
                     MenuRow(
-                        label = brush.first,
-                        shortcut = "${brush.second.toInt()} px",
-                        checked = state.activeBrushName == brush.first,
+                        label = brush.name,
+                        shortcut = "${brush.size.toInt()} px",
+                        checked = state.activeBrushName == brush.name,
                         onClick = {
-                            state.setBrush(brush.first)
+                            state.setBrush(brush.name)
                             brushOpen = false
                         },
                     )

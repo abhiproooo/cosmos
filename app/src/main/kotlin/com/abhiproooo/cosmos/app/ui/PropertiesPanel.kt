@@ -464,29 +464,29 @@ private fun BrushTab(state: EditorState) {
                 .fillMaxWidth()
                 .height(28.dp)
                 .background(
-                    if (brush.first == state.activeBrushName) Blender.accent else Color.Transparent,
+                    if (brush.name == state.activeBrushName) Blender.accent else Color.Transparent,
                     RoundedCornerShape(3.dp),
                 )
-                .clickable { state.setBrush(brush.first) }
+                .clickable { state.setBrush(brush.name) }
                 .padding(horizontal = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             CosmosIcon(
                 glyph = Glyph.BRUSH,
                 modifier = Modifier.size(14.dp),
-                tint = if (brush.first == state.activeBrushName) Blender.accentText else Blender.textDim,
+                tint = if (brush.name == state.activeBrushName) Blender.accentText else Blender.textDim,
             )
             Spacer(modifier = Modifier.width(6.dp))
             Text(
-                text = brush.first,
+                text = brush.name,
                 fontSize = 12.sp,
-                color = if (brush.first == state.activeBrushName) Blender.accentText else Blender.text,
+                color = if (brush.name == state.activeBrushName) Blender.accentText else Blender.text,
                 modifier = Modifier.weight(1f),
             )
             Text(
-                text = "${brush.second.toInt()} px",
+                text = "${brush.size.toInt()} px",
                 fontSize = 10.sp,
-                color = if (brush.first == state.activeBrushName) Blender.accentText else Blender.textFaint,
+                color = if (brush.name == state.activeBrushName) Blender.accentText else Blender.textFaint,
             )
         }
     }
@@ -508,6 +508,28 @@ private fun BrushTab(state: EditorState) {
         NumberField(
             value = state.brushStrength,
             onChange = { state.brushStrength = it },
+            modifier = Modifier.fillMaxWidth(),
+            min = 0f,
+            max = 1f,
+            step = 0.05f,
+            decimals = 2,
+        )
+    }
+    PropertyRow("Roughness") {
+        NumberField(
+            value = state.brushRoughness,
+            onChange = { state.brushRoughness = it.coerceIn(0f, 1f) },
+            modifier = Modifier.fillMaxWidth(),
+            min = 0f,
+            max = 1f,
+            step = 0.05f,
+            decimals = 2,
+        )
+    }
+    PropertyRow("Bleed") {
+        NumberField(
+            value = state.brushBleed,
+            onChange = { state.brushBleed = it.coerceIn(0f, 1f) },
             modifier = Modifier.fillMaxWidth(),
             min = 0f,
             max = 1f,

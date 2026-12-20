@@ -38,11 +38,22 @@ object RibbonTessellator {
     /** Longest miter, in half-widths. 90-degree corners need 1.414. */
     const val MITER_LIMIT = 2f
 
+    /** Ribbon expansion at `bleed = 1`; 0.75 gives a 75% wider halo per side. */
+    const val BLEED_SPREAD = 0.75f
+
+    /** Maximum fractional half-width swing at `roughness = 1`. */
+    const val ROUGH_WIDTH_AMPLITUDE = 0.42f
+
     private const val EPSILON = 1e-5f
+    private const val INK_DOT_SEGMENTS = 16
 
     data class MeshData(val vertices: FloatArray, val indices: IntArray) {
         val indexCount: Int get() = indices.size
     }
+
+    /** Geometry expansion shared by the tessellator and the fragment shader. */
+    fun bleedScale(bleed: Float): Float =
+        1f + bleed.coerceIn(0f, 1f) * BLEED_SPREAD
 
     fun tessellate(
         stroke: Stroke,
@@ -59,16 +70,28 @@ object RibbonTessellator {
         val a = ((c ushr 24) and 0xFF) / 255f
         val width = maxOf(stroke.settings.width, minWorldWidth).coerceAtLeast(0.01f)
         val minScale = stroke.settings.minPressureScale.coerceIn(0f, 1f)
+        val roughness = stroke.settings.roughness.coerceIn(0f, 1f)
+        val bleed = stroke.settings.bleed.coerceIn(0f, 1f)
+        val spread = bleedScale(bleed)
 
         fun halfWidthAt(pressure: Float): Float {
             val p = pressure.coerceIn(0f, 1f)
             return width * 0.5f * (minScale + (1f - minScale) * p)
         }
 
-        // A single tap becomes a small dot quad, not an invisible stroke.
+        // A single tap becomes a small dot (or a round bleeding drop), not an
+        // invisible stroke.
         if (pts.size == 1) {
             val p = pts[0].position
-            val hw = halfWidthAt(pts[0].pressure)
+            val roughFactor = if (roughness > 0f) {
+                roughFactors(1, closed = false, roughness = roughness, seed = stroke.id)[0]
+            } else {
+                1f
+            }
+            val hw = halfWidthAt(pts[0].pressure) * roughFactor
+            if (bleed > 0f) {
+                return inkDot(p, hw * spread, r, g, b, a)
+            }
             val v = FloatArray(4 * FLOATS_PER_VERTEX)
             writeVertex(v, 0, p.x - hw, p.y - hw, p.z, r, g, b, a, 0f, -1f)
             writeVertex(v, 1, p.x + hw, p.y - hw, p.z, r, g, b, a, 0f, 1f)
@@ -88,6 +111,11 @@ object RibbonTessellator {
         }
         val closed = wantsClosed && ring.size >= 3
         val n = ring.size
+        val roughWidths = if (roughness > 0f) {
+            roughFactors(n, closed, roughness, stroke.id)
+        } else {
+            null
+        }
         val v = FloatArray(n * 2 * FLOATS_PER_VERTEX)
         val offset = FloatArray(2)
 
@@ -96,7 +124,7 @@ object RibbonTessellator {
             val hasNext = closed || i < n - 1
             val prev = ring[if (i == 0) n - 1 else i - 1].position
             val next = ring[if (i == n - 1) 0 else i + 1].position
-            val hw = halfWidthAt(ring[i].pressure)
+            val hw = halfWidthAt(ring[i].pressure) * (roughWidths?.get(i) ?: 1f) * spread
             val p = ring[i].position
             val u = if (closed) i.toFloat() / n.toFloat() else i.toFloat() / (n - 1).toFloat()
 
@@ -132,6 +160,80 @@ object RibbonTessellator {
         }
 
         return MeshData(v, indices)
+    }
+
+    /**
+     * A single bleeding-ink tap: a triangle fan whose center carries side 0
+     * and whose rim carries side 1. The fragment shader then keeps an opaque
+     * core inside `1 / spread` and feathers the spill out to the rim.
+     */
+    private fun inkDot(center: Vec3, radius: Float, r: Float, g: Float, b: Float, a: Float): MeshData {
+        val vertices = FloatArray((INK_DOT_SEGMENTS + 1) * FLOATS_PER_VERTEX)
+        writeVertex(vertices, 0, center.x, center.y, center.z, r, g, b, a, 0f, 0f)
+        for (k in 0 until INK_DOT_SEGMENTS) {
+            val angle = (k.toFloat() / INK_DOT_SEGMENTS.toFloat()) * (2f * PI.toFloat())
+            val u = k.toFloat() / INK_DOT_SEGMENTS.toFloat()
+            writeVertex(
+                vertices,
+                k + 1,
+                center.x + cos(angle) * radius,
+                center.y + sin(angle) * radius,
+                center.z,
+                r,
+                g,
+                b,
+                a,
+                u,
+                1f,
+            )
+        }
+        val indices = IntArray(INK_DOT_SEGMENTS * 3)
+        for (k in 0 until INK_DOT_SEGMENTS) {
+            val o = k * 3
+            indices[o] = 0
+            indices[o + 1] = 1 + k
+            indices[o + 2] = 1 + ((k + 1) % INK_DOT_SEGMENTS)
+        }
+        return MeshData(vertices, indices)
+    }
+
+    /**
+     * Deterministic per-sample width multipliers for a rough ink pen.
+     *
+     * Raw hashes are smoothed with two 1-2-1 passes (cyclic for closed loops)
+     * and mapped into `1 +/- roughness * ROUGH_WIDTH_AMPLITUDE`. The same
+     * stroke id and index always give the same line, so cached meshes and
+     * selection highlights match.
+     */
+    private fun roughFactors(count: Int, closed: Boolean, roughness: Float, seed: Long): FloatArray {
+        val amp = roughness.coerceIn(0f, 1f)
+        if (amp <= 0f || count <= 0) return FloatArray(count) { 1f }
+        var values = FloatArray(count) { i -> randomSigned(seed, i) }
+        if (count > 1) {
+            repeat(2) {
+                val next = FloatArray(count)
+                for (i in 0 until count) {
+                    val prev = if (closed) (i - 1 + count) % count else maxOf(i - 1, 0)
+                    val after = if (closed) (i + 1) % count else minOf(i + 1, count - 1)
+                    next[i] = values[prev] * 0.25f + values[i] * 0.5f + values[after] * 0.25f
+                }
+                values = next
+            }
+        }
+        return FloatArray(count) { i ->
+            val smoothed = (values[i] * 1.55f).coerceIn(-1f, 1f)
+            1f + amp * ROUGH_WIDTH_AMPLITUDE * smoothed
+        }
+    }
+
+    private fun randomSigned(seed: Long, index: Int): Float {
+        var h = (seed xor (seed ushr 32)).toInt()
+        h = h * 0x45d9f3b + (index + 1) * -2048144789
+        h = (h xor (h ushr 16)) * 0x45d9f3b
+        h = (h xor (h ushr 16)) * 0x45d9f3b
+        h = h xor (h ushr 16)
+        val bits = (h ushr 8) and 0xFFFFFF
+        return bits / 8388607.5f - 1f
     }
 
     private fun samePoint(a: StrokePoint, b: StrokePoint): Boolean {

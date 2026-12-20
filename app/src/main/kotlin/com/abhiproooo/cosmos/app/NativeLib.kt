@@ -22,6 +22,8 @@ class NativeStroke(
     val colorArgb: Int = 0xFF141414.toInt(),
     val minPressureScale: Float = 0.2f,
     val opacity: Float = 1f,
+    val roughness: Float = 0f,
+    val bleed: Float = 0f,
     val capRound: Boolean = true,
     val fillOnly: Boolean = false,
     val outlineOnly: Boolean = false,
@@ -43,6 +45,8 @@ class NativeStroke(
             colorArgb = colorArgb,
             minPressureScale = minPressureScale,
             opacity = opacity,
+            roughness = roughness,
+            bleed = bleed,
             capRound = capRound,
         )
         val holes = List(holeCount) { hi ->
@@ -87,6 +91,8 @@ class NativeStroke(
                 colorArgb = s.settings.colorArgb,
                 minPressureScale = s.settings.minPressureScale,
                 opacity = s.settings.opacity,
+                roughness = s.settings.roughness,
+                bleed = s.settings.bleed,
                 capRound = s.settings.capRound,
                 fillOnly = s.fillOnly,
                 outlineOnly = s.outlineOnly,
@@ -138,6 +144,7 @@ object NativeLib {
         px: FloatArray, py: FloatArray, pz: FloatArray, pressures: FloatArray,
         closed: BooleanArray, materialIds: LongArray,
         widths: FloatArray, colors: IntArray, minPressureScales: FloatArray, opacities: FloatArray,
+        roughnesses: FloatArray, bleeds: FloatArray,
         capRounds: BooleanArray,
         userLocked: BooleanArray,
         lassoX: FloatArray, lassoY: FloatArray,
@@ -149,6 +156,8 @@ object NativeLib {
         pointCounts: IntArray,
         px: FloatArray, py: FloatArray, pz: FloatArray, pressures: FloatArray,
         closed: BooleanArray, materialIds: LongArray,
+        widths: FloatArray, colors: IntArray, minPressureScales: FloatArray, opacities: FloatArray,
+        roughnesses: FloatArray, bleeds: FloatArray, capRounds: BooleanArray,
         fillOnly: BooleanArray,
         userFillable: BooleanArray,
         userOutline: BooleanArray,
@@ -220,6 +229,8 @@ object NativeLib {
         val colors = IntArray(n)
         val minPressureScales = FloatArray(n)
         val opacities = FloatArray(n)
+        val roughnesses = FloatArray(n)
+        val bleeds = FloatArray(n)
         val capRounds = BooleanArray(n)
         val userLocked = BooleanArray(n)
 
@@ -239,6 +250,8 @@ object NativeLib {
             colors[i] = s.settings.colorArgb
             minPressureScales[i] = s.settings.minPressureScale
             opacities[i] = s.settings.opacity
+            roughnesses[i] = s.settings.roughness
+            bleeds[i] = s.settings.bleed
             capRounds[i] = s.settings.capRound
             userLocked[i] = locked(s)
         }
@@ -246,7 +259,7 @@ object NativeLib {
         return trim(
             ids, pointCounts, px, py, pz, pressures,
             closed, materialIds,
-            widths, colors, minPressureScales, opacities, capRounds,
+            widths, colors, minPressureScales, opacities, roughnesses, bleeds, capRounds,
             userLocked,
             lassoX, lassoY, threshold, flatCaps,
         ).map { it.toStroke() }
@@ -269,6 +282,13 @@ object NativeLib {
         val pressures = FloatArray(totalPoints)
         val closed = BooleanArray(n)
         val materialIds = LongArray(n)
+        val widths = FloatArray(n)
+        val colors = IntArray(n)
+        val minPressureScales = FloatArray(n)
+        val opacities = FloatArray(n)
+        val roughnesses = FloatArray(n)
+        val bleeds = FloatArray(n)
+        val capRounds = BooleanArray(n)
         val fillOnly = BooleanArray(n)
         val userFillable = BooleanArray(n)
         val userOutline = BooleanArray(n)
@@ -286,6 +306,13 @@ object NativeLib {
             offset += s.points.size
             closed[i] = s.closed
             materialIds[i] = s.materialId
+            widths[i] = s.settings.width
+            colors[i] = s.settings.colorArgb
+            minPressureScales[i] = s.settings.minPressureScale
+            opacities[i] = s.settings.opacity
+            roughnesses[i] = s.settings.roughness
+            bleeds[i] = s.settings.bleed
+            capRounds[i] = s.settings.capRound
             fillOnly[i] = s.fillOnly
             userFillable[i] = fills(s)
             userOutline[i] = outlines(s)
@@ -295,6 +322,7 @@ object NativeLib {
         return carve(
             ids, pointCounts, px, py, pz, pressures,
             closed, materialIds,
+            widths, colors, minPressureScales, opacities, roughnesses, bleeds, capRounds,
             fillOnly,
             userFillable,
             userOutline,

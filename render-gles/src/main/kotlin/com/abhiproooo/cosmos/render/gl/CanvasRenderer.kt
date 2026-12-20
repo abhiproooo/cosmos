@@ -23,6 +23,10 @@ class CanvasRenderer {
     private var uViewProj = -1
     private var uBones = -1
     private var uAlpha = -1
+    private var uBleed = -1
+    private var uRoughness = -1
+    private var uCoreEdge = -1
+    private var uSeed = -1
 
     private data class StrokeKey(val hash: Int)
 
@@ -51,6 +55,10 @@ class CanvasRenderer {
         uViewProj = GLES30.glGetUniformLocation(program, "uViewProj")
         uBones = GLES30.glGetUniformLocation(program, "uBones")
         uAlpha = GLES30.glGetUniformLocation(program, "uAlpha")
+        uBleed = GLES30.glGetUniformLocation(program, "uBleed")
+        uRoughness = GLES30.glGetUniformLocation(program, "uRoughness")
+        uCoreEdge = GLES30.glGetUniformLocation(program, "uCoreEdge")
+        uSeed = GLES30.glGetUniformLocation(program, "uSeed")
         imageRenderer.onSurfaceCreated()
     }
 
@@ -77,6 +85,7 @@ class CanvasRenderer {
         GLES30.glUseProgram(program)
         GLES30.glUniformMatrix4fv(uViewProj, 1, false, viewProj, 0)
         GLES30.glUniformMatrix4fv(uBones, 1, false, identityBones, 0)
+        setInk(roughness = 0f, bleed = 0f, seed = 0f)
 
         for (layer in document.layers) {
             if (!layer.visible) continue
@@ -91,6 +100,7 @@ class CanvasRenderer {
                 GLES30.glUniform1f(uAlpha, 1f)
                 GLES30.glUniformMatrix4fv(uViewProj, 1, false, viewProj, 0)
                 GLES30.glUniformMatrix4fv(uBones, 1, false, identityBones, 0)
+                setInk(roughness = 0f, bleed = 0f, seed = 0f)
                 continue
             }
 
@@ -136,6 +146,11 @@ class CanvasRenderer {
                 )
                 mesh.upload(tessellate(preview, material), dynamic = true)
                 GLES30.glUniform1f(uAlpha, activeStroke.settings.opacity.coerceIn(0f, 1f))
+                setInk(
+                    roughness = if (material.lineType == LineType.LINE) activeStroke.settings.roughness else 0f,
+                    bleed = if (material.lineType == LineType.LINE) activeStroke.settings.bleed else 0f,
+                    seed = seedFor(activeStroke),
+                )
                 mesh.draw()
             }
         }
@@ -199,6 +214,11 @@ class CanvasRenderer {
         }
         if (alpha <= 0.001f) return
         GLES30.glUniform1f(uAlpha, alpha)
+        setInk(
+            roughness = if (material.lineType == LineType.LINE) stroke.settings.roughness else 0f,
+            bleed = if (material.lineType == LineType.LINE) stroke.settings.bleed else 0f,
+            seed = seedFor(stroke),
+        )
         cachedMesh.draw()
     }
 
@@ -220,8 +240,25 @@ class CanvasRenderer {
             cachedMesh = cached.mesh
         }
         GLES30.glUniform1f(uAlpha, alpha)
+        setInk(roughness = 0f, bleed = 0f, seed = 0f)
         cachedMesh.draw()
     }
+
+    /**
+     * Sets the shared ink uniforms. With zero bleed and roughness the shader's
+     * coverage reduces to the original analytic ribbon edge.
+     */
+    private fun setInk(roughness: Float, bleed: Float, seed: Float) {
+        val r = roughness.coerceIn(0f, 1f)
+        val b = bleed.coerceIn(0f, 1f)
+        GLES30.glUniform1f(uRoughness, r)
+        GLES30.glUniform1f(uBleed, b)
+        GLES30.glUniform1f(uCoreEdge, 1f / RibbonTessellator.bleedScale(b))
+        GLES30.glUniform1f(uSeed, seed)
+    }
+
+    private fun seedFor(stroke: Stroke): Float =
+        (stroke.id and 0xFFFFL).toFloat() / 257f
 
     /**
      * Geometry hash: the cache must rebuild when the points, pressure, width or
@@ -241,6 +278,9 @@ class CanvasRenderer {
         h = 31 * h + lineType.ordinal
         h = 31 * h + if (highlight) 1 else 0
         h = 31 * h + if (stroke.closed) 1 else 0
+        h = 31 * h + stroke.settings.minPressureScale.toRawBits()
+        h = 31 * h + stroke.settings.roughness.toRawBits()
+        h = 31 * h + stroke.settings.bleed.toRawBits()
         h = 31 * h + stroke.points.size
         for (p in stroke.points) {
             h = 31 * h + p.position.x.toRawBits()
@@ -291,6 +331,7 @@ class CanvasRenderer {
             cursorKey = key
         }
         GLES30.glUniform1f(uAlpha, 0.9f)
+        setInk(roughness = 0f, bleed = 0f, seed = 0f)
         cursorMesh?.draw()
     }
 
@@ -409,6 +450,7 @@ uniform mat4 uViewProj;
 uniform mat4 uBones[32];
 
 out vec4 vColor;
+out float vU;
 out float vSide;
 
 void main() {
@@ -421,25 +463,50 @@ void main() {
     vec4 posed = skin * vec4(aPos, 1.0);
     gl_Position = uViewProj * posed;
     vColor = aColor;
+    vU = aU;
     vSide = aSide;
 }
 """
 
         const val FRAGMENT_SHADER = """#version 300 es
+#ifdef GL_FRAGMENT_PRECISION_HIGH
+precision highp float;
+#else
 precision mediump float;
+#endif
 
 in vec4 vColor;
+in float vU;
 in float vSide;
 
 uniform float uAlpha;
+uniform float uBleed;
+uniform float uRoughness;
+uniform float uCoreEdge;
+uniform float uSeed;
 
 out vec4 fragColor;
 
+float inkHash(float x) {
+    return fract(sin(x * 12.9898 + 78.233) * 43758.5453);
+}
+
 void main() {
-    // Analytic coverage across the ribbon: |vSide| == 1 at the edge.
+    // |vSide| == 1 is the outer ribbon edge. With bleed it is the edge of the
+    // feathered spill, and the opaque core sits at uCoreEdge = 1 / spread.
     float d = abs(vSide);
     float w = max(fwidth(d), 0.0001);
-    float coverage = 1.0 - smoothstep(1.0 - w, 1.0, d);
+    float edge = uCoreEdge;
+    if (uRoughness > 0.0) {
+        float nibble = inkHash(vU * 41.0 + uSeed * 1.37);
+        edge = max(edge - uRoughness * 0.12 * nibble, 0.05);
+    }
+    float coverage = 1.0 - smoothstep(edge - w, edge, d);
+    if (uBleed > 0.0) {
+        float spill = inkHash(vU * 19.0 + uSeed * 0.71);
+        float halo = uBleed * (0.18 + 0.30 * spill) * (1.0 - smoothstep(uCoreEdge, 1.0, d));
+        coverage = max(coverage, halo);
+    }
     float alpha = vColor.a * coverage * uAlpha;
     if (alpha <= 0.001) discard;
     fragColor = vec4(vColor.rgb, alpha);

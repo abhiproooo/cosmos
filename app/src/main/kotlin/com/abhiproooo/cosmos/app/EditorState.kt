@@ -39,6 +39,18 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 
 /**
+ * One built-in Draw brush. Selecting it copies these values into the live
+ * brush controls; the per-stroke values are then captured on [StrokeSettings].
+ */
+data class BrushPreset(
+    val name: String,
+    val size: Float,
+    val strength: Float = 1f,
+    val roughness: Float = 0f,
+    val bleed: Float = 0f,
+)
+
+/**
  * Holds the document plus editor state (active tool, material, frame, panels).
  *
  * [revision] is bumped on every document change so Compose can observe the
@@ -103,6 +115,12 @@ class EditorState {
 
     /** 0..1 alpha multiplier for new strokes. */
     var brushStrength by mutableFloatStateOf(1f)
+
+    /** 0..1 irregular width along the stroke (bleeding ink pen roughness). */
+    var brushRoughness by mutableFloatStateOf(0f)
+
+    /** 0..1 feathered ink spill outside the stroke core. */
+    var brushBleed by mutableFloatStateOf(0f)
 
     var pressureEnabled by mutableStateOf(true)
 
@@ -1134,10 +1152,11 @@ class EditorState {
     val canRedo: Boolean
         get() = if (curveUndoContext) curve.canRedo else redoStack.isNotEmpty()
 
-    val brushes: List<Pair<String, Float>> = listOf(
-        "Pencil" to 6f,
-        "Ink" to 3f,
-        "Marker" to 14f,
+    val brushes: List<BrushPreset> = listOf(
+        BrushPreset("Pencil", size = 6f),
+        BrushPreset("Ink", size = 3f),
+        BrushPreset("Bleeding Ink", size = 8f, strength = 1f, roughness = 0.6f, bleed = 0.4f),
+        BrushPreset("Marker", size = 14f),
     )
 
     fun activeLayer(): Layer? =
@@ -1241,11 +1260,15 @@ class EditorState {
 
     fun setBrush(name: String) {
         activeBrushName = name
-        brushSize = brushes.firstOrNull { it.first == name }?.second ?: brushSize
+        val preset = brushes.firstOrNull { it.name == name } ?: return
+        brushSize = preset.size
+        brushStrength = preset.strength
+        brushRoughness = preset.roughness
+        brushBleed = preset.bleed
     }
 
     fun cycleBrush() {
-        val names = brushes.map { it.first }
+        val names = brushes.map { it.name }
         val index = names.indexOf(activeBrushName)
         setBrush(names[(index + 1) % names.size])
     }
@@ -1309,6 +1332,8 @@ class EditorState {
             colorArgb = material?.strokeColorArgb ?: 0xFF141414.toInt(),
             minPressureScale = if (pressureEnabled) 0.2f else 1f,
             opacity = alpha,
+            roughness = brushRoughness.coerceIn(0f, 1f),
+            bleed = brushBleed.coerceIn(0f, 1f),
         )
     }
 

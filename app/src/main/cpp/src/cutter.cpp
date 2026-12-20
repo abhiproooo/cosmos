@@ -495,9 +495,12 @@ std::vector<Stroke> carve(const std::vector<Stroke>& strokes,
         }
 
         // Closed / fillable stroke.
-        const std::vector<Vec2> ring = cleanRing(
-            std::vector<Vec2>(pts.begin(), pts.end(),
-                              [](const StrokePoint& p) { return Vec2{p.position.x, p.position.y}; }));
+        std::vector<Vec2> ring;
+        ring.reserve(pts.size());
+        for (const StrokePoint& p : pts) {
+            ring.push_back(Vec2{p.position.x, p.position.y});
+        }
+        cleanRing(ring);
         if (ring.size() < 3) { out.push_back(stroke); continue; }
 
         const int crossings = ringCrossings(ring, clip);
