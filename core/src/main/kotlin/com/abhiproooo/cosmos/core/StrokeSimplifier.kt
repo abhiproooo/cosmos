@@ -399,6 +399,8 @@ object StrokeSimplifier {
     private const val SMOOTH_PASSES = 2
     private const val SUBDIVISIONS = StrokeSmoothing.SUBDIVISIONS
 
+    private fun dist(a: Vec2, b: Vec2): Float = StrokeSmoothing.dist(a, b)
+
     /**
      * Simplifies [stroke] using a screen-space tolerance in world units.
      *

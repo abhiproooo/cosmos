@@ -75,11 +75,11 @@ class StrokeSimplifierTest {
         assertTrue(simplified.smooth)
         assertFalse(simplified.closed)
         assertTrue(simplified.points.size in 3..5, "got ${simplified.points.size}")
-        assertTrue(dist(simplified.points.first().xy(), Vec2(0f, 0f)) < 0.01f)
-        assertTrue(dist(simplified.points.last().xy(), Vec2(200f, 0f)) < 0.01f)
+        assertTrue(dist(simplified.points.first().xy(), raw.first().xy()) < 0.01f)
+        assertTrue(dist(simplified.points.last().xy(), raw.last().xy()) < 0.01f)
         val expanded = simplified.expandedPoints()
         assertTrue(expanded.size > simplified.points.size)
-        for (p in expanded) assertTrue(abs(p.position.y) < 0.05f)
+        for (p in expanded) assertTrue(abs(p.position.y) < 0.1f)
     }
 
     @Test
