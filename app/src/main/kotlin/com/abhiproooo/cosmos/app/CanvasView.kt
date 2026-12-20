@@ -11,8 +11,10 @@ import com.abhiproooo.cosmos.core.Stroke
 import com.abhiproooo.cosmos.core.StrokeMode
 import com.abhiproooo.cosmos.core.StrokePoint
 import com.abhiproooo.cosmos.core.StrokeSettings
+import com.abhiproooo.cosmos.core.StrokeSimplifier
 import com.abhiproooo.cosmos.core.Vec2
 import com.abhiproooo.cosmos.core.Vec3
+import com.abhiproooo.cosmos.core.expandedPoints
 import com.abhiproooo.cosmos.render.gl.CanvasRenderer
 import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.opengles.GL10
@@ -144,8 +146,8 @@ class CanvasView(
     }
 
     /**
-     * Edit Mode tap: grab a point, insert one on the open path, pick a path,
-     * or clear the pick when the tap lands on empty canvas.
+     * Edit Mode tap in Points or Segments mode: grab a point, insert one on
+     * the open path, pick a segment, or open a stroke under the finger.
      */
     private fun handleEditTap(world: Vec2) {
         // A curve stroke opens the Curve tool instead of the point editor, so
@@ -153,6 +155,22 @@ class CanvasView(
         // the hidden committed stroke is replaced by the preview in this frame.
         if (state.openCurveStrokeAt(world, 14f / camera.zoom)) {
             refreshCurvePreview()
+            return
+        }
+        if (state.editSelectMode == EditSelectMode.SEGMENTS) {
+            val segmentHit = state.findSegmentAt(world, 14f / camera.zoom)
+            if (segmentHit != null) {
+                state.beginSegmentEdit(segmentHit.first, segmentHit.second, world)
+                return
+            }
+            val strokeHit = state.findStrokeAt(world, 12f / camera.zoom)
+            if (strokeHit != null) {
+                state.beginStrokeEdit(strokeHit)
+                if (state.curve.hasCurve) refreshCurvePreview()
+            } else {
+                state.clearPointEditSelection()
+                state.deselectAll()
+            }
             return
         }
         val pointHit = state.findPointAt(world, 16f / camera.zoom)
@@ -200,7 +218,14 @@ class CanvasView(
             Tool.CURSOR -> state.cursorWorld = world
             Tool.SELECT_TWEAK -> {
                 if (state.editMode) {
-                    handleEditTap(world)
+                    when (state.editSelectMode) {
+                        EditSelectMode.STROKES -> {
+                            if (state.tapStrokeForMove(world, 12f / camera.zoom)) {
+                                state.beginTweakDrag(world)
+                            }
+                        }
+                        else -> handleEditTap(world)
+                    }
                 } else {
                     state.selectTweakAt(world, 14f / camera.zoom)
                     state.beginTweakDrag(world)
@@ -247,7 +272,9 @@ class CanvasView(
             Tool.SELECT_TWEAK -> {
                 if (!state.editMode) {
                     state.dragTweak(world)
-                } else if (state.editPointIndex != null) {
+                } else if (state.editSelectMode == EditSelectMode.STROKES) {
+                    state.dragTweak(world)
+                } else if (state.isPointDragActive()) {
                     state.dragSelectedPoints(world)
                 }
             }
@@ -298,7 +325,15 @@ class CanvasView(
             Tool.CARVER -> commitCutLasso(trim = false)
             Tool.INTERPOLATE -> state.commitInterpolation()
             Tool.SELECT_TWEAK -> {
-                if (state.editMode) state.endPointEdit() else state.endTweakDrag()
+                if (state.editMode) {
+                    if (state.editSelectMode == EditSelectMode.STROKES) {
+                        state.endTweakDrag()
+                    } else {
+                        state.endPointEdit()
+                    }
+                } else {
+                    state.endTweakDrag()
+                }
             }
             else -> Unit
         }
@@ -571,7 +606,12 @@ class CanvasView(
                 pts = pts.dropLast(1) + pts.first()
             }
         }
-        state.addStroke(stroke.copy(points = pts, closed = closed))
+        state.addStroke(
+            StrokeSimplifier.simplify(
+                stroke.copy(points = pts, closed = closed),
+                max(stroke.settings.width * 0.35f, 2.5f / camera.zoom),
+            )
+        )
     }
 
     // --------------------------------------------------------------- shapes
@@ -949,7 +989,7 @@ class CanvasView(
 
     fun frameAll() {
         val points = state.document.layers.flatMap { layer ->
-            state.strokesOf(layer).flatMap { stroke -> stroke.points }
+            state.strokesOf(layer).flatMap { stroke -> stroke.expandedPoints() }
         }
         if (points.isEmpty()) {
             resetView()

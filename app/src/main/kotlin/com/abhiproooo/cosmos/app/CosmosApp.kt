@@ -53,6 +53,8 @@ import com.abhiproooo.cosmos.app.ui.TopBar
 import com.abhiproooo.cosmos.app.ui.ViewportHeader
 import com.abhiproooo.cosmos.core.CurveKind
 import com.abhiproooo.cosmos.core.Vec2
+import com.abhiproooo.cosmos.core.expandedAnchored
+import com.abhiproooo.cosmos.core.expandedPoints
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -194,14 +196,16 @@ private fun PointEditOverlay(state: EditorState, worldToScreen: (Vec2) -> Vec2) 
     val stroke = state.strokesOf(layer).firstOrNull { it.id == strokeId } ?: return
 
     val selected = state.editSelectedPoints
+    val selectedSegments = state.editSelectedSegments
+    val smoothPath = stroke.expandedPoints()
 
     Canvas(modifier = Modifier.fillMaxSize()) {
-        if (stroke.points.size > 1) {
+        if (smoothPath.size > 1) {
             val path = Path()
-            val first = worldToScreen(Vec2(stroke.points[0].position.x, stroke.points[0].position.y))
+            val first = worldToScreen(Vec2(smoothPath[0].position.x, smoothPath[0].position.y))
             path.moveTo(first.x, first.y)
-            for (i in 1 until stroke.points.size) {
-                val p = stroke.points[i]
+            for (i in 1 until smoothPath.size) {
+                val p = smoothPath[i]
                 val s = worldToScreen(Vec2(p.position.x, p.position.y))
                 path.lineTo(s.x, s.y)
             }
@@ -211,6 +215,25 @@ private fun PointEditOverlay(state: EditorState, worldToScreen: (Vec2) -> Vec2) 
                 color = Blender.accentLight.copy(alpha = 0.5f),
                 style = Stroke(width = 1.2.dp.toPx()),
             )
+        }
+        if (selectedSegments.isNotEmpty()) {
+            val samples = stroke.expandedAnchored()
+            if (samples.size >= 2) {
+                val pairs = if (stroke.closed) samples.size else samples.size - 1
+                for (j in 0 until pairs) {
+                    if (samples[j].anchorSegment !in selectedSegments) continue
+                    val a = samples[j].point
+                    val b = samples[(j + 1) % samples.size].point
+                    val sa = worldToScreen(Vec2(a.position.x, a.position.y))
+                    val sb = worldToScreen(Vec2(b.position.x, b.position.y))
+                    drawLine(
+                        color = Blender.warning.copy(alpha = 0.9f),
+                        start = Offset(sa.x, sa.y),
+                        end = Offset(sb.x, sb.y),
+                        strokeWidth = 3.dp.toPx(),
+                    )
+                }
+            }
         }
         for (i in stroke.points.indices) {
             val p = stroke.points[i]
@@ -224,6 +247,7 @@ private fun PointEditOverlay(state: EditorState, worldToScreen: (Vec2) -> Vec2) 
             drawCircle(
                 color = when {
                     grabbing || picked -> Blender.warning
+                    p.corner -> Blender.accent
                     else -> Blender.accentLight
                 },
                 center = center,
@@ -474,19 +498,19 @@ private fun CurveBar(state: EditorState, canvas: CanvasView) {
     }
 }
 
-/** Compact action bar shown while a path or strokes are active in Edit Mode. */
+/** Compact action bar shown in Edit Mode, with Points / Strokes / Segments modes. */
 @Composable
 private fun EditPointBar(state: EditorState) {
     if (!state.editMode) return
     val editing = state.editStrokeId != null
     val selectedStrokes = state.selectedStrokeIds.size
-    if (!editing && selectedStrokes == 0) return
-    val picked = state.editSelectedPoints.size
+    val mode = state.editSelectMode
+    val pickedPoints = state.editSelectedPoints.size
+    val pickedSegments = state.editSelectedSegments.size
     val showClose = state.canCloseOpenStroke()
     // While point-editing, Weld stays tappable so an empty pick explains what
     // it needs; with whole-stroke selection it appears once two are selected.
-    val showWeld = editing || selectedStrokes >= 2
-    if (!editing && !showClose && !showWeld) return
+    val showWeld = (editing && mode != EditSelectMode.STROKES) || selectedStrokes >= 2
 
     Box(
         modifier = Modifier.fillMaxSize().padding(bottom = 40.dp),
@@ -499,21 +523,57 @@ private fun EditPointBar(state: EditorState) {
             horizontalArrangement = Arrangement.spacedBy(3.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            if (editing) {
+            for (option in EditSelectMode.values()) {
                 EditBarButton(
-                    label = if (state.editAddPointMode) "Add •" else "Add",
-                    active = state.editAddPointMode,
-                    onClick = { state.toggleAddPointMode() },
+                    label = option.label,
+                    active = mode == option,
+                    onClick = { state.setEditSelectMode(option) },
                 )
-                EditBarButton("All", onClick = { state.selectAllPoints() })
-                EditBarButton("None", onClick = { state.clearPointSelection() })
-                EditBarButton("Delete", onClick = { state.deleteSelectedPoints() })
-                Text(
-                    text = "$picked",
-                    fontSize = 10.sp,
-                    color = Blender.textDim,
-                    modifier = Modifier.padding(horizontal = 2.dp),
-                )
+            }
+            when (mode) {
+                EditSelectMode.STROKES -> {
+                    if (selectedStrokes > 0) {
+                        EditBarButton("All", onClick = { state.selectAll() })
+                        EditBarButton("None", onClick = { state.deselectAll() })
+                        EditBarButton("Delete", onClick = { state.deleteSelected() })
+                        Text(
+                            text = "$selectedStrokes",
+                            fontSize = 10.sp,
+                            color = Blender.textDim,
+                            modifier = Modifier.padding(horizontal = 2.dp),
+                        )
+                    }
+                }
+                EditSelectMode.POINTS, EditSelectMode.SEGMENTS -> {
+                    if (editing) {
+                        if (mode == EditSelectMode.POINTS) {
+                            EditBarButton(
+                                label = if (state.editAddPointMode) "Add •" else "Add",
+                                active = state.editAddPointMode,
+                                onClick = { state.toggleAddPointMode() },
+                            )
+                        }
+                        EditBarButton("All", onClick = { state.selectAllPoints() })
+                        EditBarButton("None", onClick = { state.clearPointSelection() })
+                        EditBarButton("Delete", onClick = { state.deleteSelectedPoints() })
+                        Text(
+                            text = if (mode == EditSelectMode.SEGMENTS) "$pickedSegments" else "$pickedPoints",
+                            fontSize = 10.sp,
+                            color = Blender.textDim,
+                            modifier = Modifier.padding(horizontal = 2.dp),
+                        )
+                    } else if (selectedStrokes > 0) {
+                        EditBarButton("All", onClick = { state.selectAll() })
+                        EditBarButton("None", onClick = { state.deselectAll() })
+                        EditBarButton("Delete", onClick = { state.deleteSelected() })
+                        Text(
+                            text = "$selectedStrokes stroke(s)",
+                            fontSize = 10.sp,
+                            color = Blender.textDim,
+                            modifier = Modifier.padding(horizontal = 2.dp),
+                        )
+                    }
+                }
             }
             if (showClose) {
                 EditBarButton(

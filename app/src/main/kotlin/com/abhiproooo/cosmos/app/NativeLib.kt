@@ -4,6 +4,7 @@ import com.abhiproooo.cosmos.core.Stroke
 import com.abhiproooo.cosmos.core.StrokePoint
 import com.abhiproooo.cosmos.core.StrokeSettings
 import com.abhiproooo.cosmos.core.Vec3
+import com.abhiproooo.cosmos.core.expandedPoints
 
 /** Result of a native tessellation call. */
 class NativeMesh(val vertices: FloatArray, val indices: IntArray)
@@ -74,17 +75,18 @@ class NativeStroke(
 
     companion object {
         fun fromStroke(s: Stroke): NativeStroke {
-            val n = s.points.size
+            val pts = s.expandedPoints()
+            val n = pts.size
             val allHoleX = s.holes.flatMap { h -> h.map { it.position.x } }.toFloatArray()
             val allHoleY = s.holes.flatMap { h -> h.map { it.position.y } }.toFloatArray()
             val holeCounts = s.holes.map { it.size }.toIntArray()
             return NativeStroke(
                 id = s.id,
                 pointCount = n,
-                pointsX = FloatArray(n) { s.points[it].position.x },
-                pointsY = FloatArray(n) { s.points[it].position.y },
-                pointsZ = FloatArray(n) { s.points[it].position.z },
-                pressures = FloatArray(n) { s.points[it].pressure },
+                pointsX = FloatArray(n) { pts[it].position.x },
+                pointsY = FloatArray(n) { pts[it].position.y },
+                pointsZ = FloatArray(n) { pts[it].position.z },
+                pressures = FloatArray(n) { pts[it].pressure },
                 closed = s.closed,
                 materialId = s.materialId,
                 width = s.settings.width,
@@ -180,12 +182,13 @@ object NativeLib {
     // ------------------------------------------------------------------ convenience wrappers
 
     fun tessellateStroke(stroke: Stroke): NativeMesh {
-        val n = stroke.points.size
+        val pts = stroke.expandedPoints()
+        val n = pts.size
         return tessellateRibbon(
-            FloatArray(n) { stroke.points[it].position.x },
-            FloatArray(n) { stroke.points[it].position.y },
-            FloatArray(n) { stroke.points[it].position.z },
-            FloatArray(n) { stroke.points[it].pressure },
+            FloatArray(n) { pts[it].position.x },
+            FloatArray(n) { pts[it].position.y },
+            FloatArray(n) { pts[it].position.z },
+            FloatArray(n) { pts[it].pressure },
             stroke.settings.width,
             stroke.settings.minPressureScale,
             stroke.settings.colorArgb,
@@ -216,9 +219,10 @@ object NativeLib {
         locked: (Stroke) -> Boolean,
     ): List<Stroke> {
         val n = strokes.size
+        val expanded = strokes.map { it.expandedPoints() }
         val ids = LongArray(n) { strokes[it].id }
-        val pointCounts = IntArray(n) { strokes[it].points.size }
-        val totalPoints = strokes.sumOf { it.points.size }
+        val pointCounts = IntArray(n) { expanded[it].size }
+        val totalPoints = expanded.sumOf { it.size }
         val px = FloatArray(totalPoints)
         val py = FloatArray(totalPoints)
         val pz = FloatArray(totalPoints)
@@ -237,13 +241,14 @@ object NativeLib {
         var offset = 0
         for (i in strokes.indices) {
             val s = strokes[i]
-            for (j in s.points.indices) {
-                px[offset + j] = s.points[j].position.x
-                py[offset + j] = s.points[j].position.y
-                pz[offset + j] = s.points[j].position.z
-                pressures[offset + j] = s.points[j].pressure
+            val pts = expanded[i]
+            for (j in pts.indices) {
+                px[offset + j] = pts[j].position.x
+                py[offset + j] = pts[j].position.y
+                pz[offset + j] = pts[j].position.z
+                pressures[offset + j] = pts[j].pressure
             }
-            offset += s.points.size
+            offset += pts.size
             closed[i] = s.closed
             materialIds[i] = s.materialId
             widths[i] = s.settings.width
@@ -273,9 +278,10 @@ object NativeLib {
         locked: (Stroke) -> Boolean,
     ): List<Stroke> {
         val n = strokes.size
+        val expanded = strokes.map { it.expandedPoints() }
         val ids = LongArray(n) { strokes[it].id }
-        val pointCounts = IntArray(n) { strokes[it].points.size }
-        val totalPoints = strokes.sumOf { it.points.size }
+        val pointCounts = IntArray(n) { expanded[it].size }
+        val totalPoints = expanded.sumOf { it.size }
         val px = FloatArray(totalPoints)
         val py = FloatArray(totalPoints)
         val pz = FloatArray(totalPoints)
@@ -297,13 +303,14 @@ object NativeLib {
         var offset = 0
         for (i in strokes.indices) {
             val s = strokes[i]
-            for (j in s.points.indices) {
-                px[offset + j] = s.points[j].position.x
-                py[offset + j] = s.points[j].position.y
-                pz[offset + j] = s.points[j].position.z
-                pressures[offset + j] = s.points[j].pressure
+            val pts = expanded[i]
+            for (j in pts.indices) {
+                px[offset + j] = pts[j].position.x
+                py[offset + j] = pts[j].position.y
+                pz[offset + j] = pts[j].position.z
+                pressures[offset + j] = pts[j].pressure
             }
-            offset += s.points.size
+            offset += pts.size
             closed[i] = s.closed
             materialIds[i] = s.materialId
             widths[i] = s.settings.width

@@ -43,7 +43,7 @@ Status values:
 | Active Smooth — smoothing iterations while drawing | remaining | Not implemented |
 | Angle + Factor — directional thickness/thinning | remaining | Not implemented |
 | Hardness, Aspect X/Y — alpha gradient for Dot/Box | remaining | Not implemented |
-| Post-processing — Smooth, Subdivisions, Simplify, Trim Strokes End, Outline, Curve Type | remaining | Not implemented |
+| Post-processing — Smooth, Subdivisions, Simplify, Trim Strokes End, Outline, Curve Type | partial | Automatic Simplify runs on freehand release (and legacy strokes on first edit): straight lines 3–5 anchors, curves keep interior anchors, sharp tips stay one corner anchor; other post-processing options remaining |
 | Randomize — radius, strength, UV, hue/saturation/value, jitter | partial | Bleeding Ink adds deterministic width roughness + bleed halo; remaining options missing |
 | Cursor — show fill color while drawing, cursor toggle | partial | Cursor exists; options remaining |
 | Brush Asset management — clone/add/reset/custom icon/fake user | remaining | 4 built-in presets only |
@@ -103,7 +103,7 @@ Status values:
 
 | Area | Blender features | Status | Notes |
 |---|---|---|---|
-| Edit Mode | point/segment editing, curve editing, welding, close, smoothing, transforms, mirror, duplicate, split, clean up, set start point | partial | Good core point/curve/weld/close; many menu operations missing |
+| Edit Mode | point/segment editing, curve editing, welding, close, smoothing, transforms, mirror, duplicate, split, clean up, set start point | partial | Points / Strokes / Segments select modes; point & segment edit, curve edit, weld, close; transforms/mirror/duplicate/clean up missing |
 | Sculpt Mode | grab, push, smooth, thickness brushes | remaining | Not implemented |
 | Vertex Paint Mode | paint color attributes on strokes/fills | remaining | Not implemented |
 | Weight Paint Mode | paint weights for rigging | remaining | Not implemented |

@@ -28,9 +28,12 @@ import com.abhiproooo.cosmos.core.Stroke
 import com.abhiproooo.cosmos.core.StrokeClose
 import com.abhiproooo.cosmos.core.StrokeMode
 import com.abhiproooo.cosmos.core.StrokePoint
+import com.abhiproooo.cosmos.core.StrokeSimplifier
 import com.abhiproooo.cosmos.core.Vec2
 import com.abhiproooo.cosmos.core.Vec3
 import com.abhiproooo.cosmos.core.WeldTopology
+import com.abhiproooo.cosmos.core.expandedAnchored
+import com.abhiproooo.cosmos.core.expandedPoints
 import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
@@ -242,8 +245,12 @@ class EditorState {
 
     // ------------------------------------------------------- point editing
 
-    /** The stroke whose path is open for point editing, or null when none. */
+    /** The stroke whose path is open for point/segment editing, or null when none. */
     var editStrokeId by mutableStateOf<Long?>(null)
+        private set
+
+    /** Blender's Edit Mode selection granularity: Points, Strokes or Segments. */
+    var editSelectMode by mutableStateOf(EditSelectMode.POINTS)
         private set
 
     /** The point that started the current drag, or null when only selecting. */
@@ -252,6 +259,10 @@ class EditorState {
 
     /** Points picked inside the open path. Dragging moves all of them. */
     var editSelectedPoints by mutableStateOf<Set<Int>>(emptySet())
+        private set
+
+    /** Segments picked in Segment select mode, as indices of their first anchor. */
+    var editSelectedSegments by mutableStateOf<Set<Int>>(emptySet())
         private set
 
     /** When on, taps on the open path insert new points. */
@@ -273,7 +284,61 @@ class EditorState {
         return strokesOf(layer).firstOrNull { it.id == strokeId }
     }
 
-    /** Opens [strokeId] for point editing and shows every point on it. */
+    /**
+     * Switches Edit Mode between Point, Stroke and Segment selection. Existing
+     * geometry is carried over when it can be: an open point-edited stroke
+     * becomes the selected stroke, and one selected stroke opens for point or
+     * segment editing.
+     */
+    fun setEditSelectMode(mode: EditSelectMode) {
+        if (editSelectMode == mode) return
+        editSelectMode = mode
+        editPointIndex = null
+        editOrigin = null
+        pointEditBase = null
+        pointWeldAt = null
+        editAddPointMode = false
+        when (mode) {
+            EditSelectMode.STROKES -> {
+                val openId = editStrokeId
+                editStrokeId = null
+                editSelectedPoints = emptySet()
+                editSelectedSegments = emptySet()
+                if (openId != null) selectedStrokeIds = setOf(openId)
+                notice = "Stroke select · tap a stroke to select it · drag moves selected strokes"
+            }
+            EditSelectMode.POINTS, EditSelectMode.SEGMENTS -> {
+                val single = selectedStrokeIds.singleOrNull()
+                selectedStrokeIds = emptySet()
+                if (single != null && editStrokeId == null) {
+                    beginStrokeEdit(single)
+                }
+                editSelectedPoints = emptySet()
+                editSelectedSegments = emptySet()
+                if (activeTool.isSelect && (single == null || editStrokeId != null)) {
+                    notice = if (mode == EditSelectMode.POINTS) {
+                        "Point select · tap points to pick · drag moves picked points"
+                    } else {
+                        "Segment select · tap a segment to pick its two endpoints · drag moves them"
+                    }
+                }
+            }
+        }
+    }
+
+    /** True while a point or segment drag owns the current document snapshot. */
+    fun isPointDragActive(): Boolean = pointEditBase != null
+
+    /** True when any editable point or segment is picked in Edit Mode. */
+    fun hasEditSelection(): Boolean =
+        editStrokeId != null || selectedStrokeIds.isNotEmpty() || editSelectedPoints.isNotEmpty() ||
+            editSelectedSegments.isNotEmpty()
+
+    /**
+     * Opens [strokeId] for point editing and shows every control point on it.
+     * Dense legacy freehand strokes are simplified once on first open; closed
+     * primitives, polylines and curve-backed strokes are left untouched.
+     */
     fun beginStrokeEdit(strokeId: Long): Boolean {
         val layer = activeLayer() ?: return false
         if (layer.locked) {
@@ -284,7 +349,7 @@ class EditorState {
             notice = "Reference layer — draw on a drawing layer"
             return false
         }
-        val stroke = strokesOf(layer).firstOrNull { it.id == strokeId } ?: return false
+        var stroke = strokesOf(layer).firstOrNull { it.id == strokeId } ?: return false
         if (stroke.curve != null) {
             // A curve is edited as a curve, never as its sampled points.
             if (curve.hasCurve) commitCurve()
@@ -294,18 +359,67 @@ class EditorState {
             notice = "Editing curve · Done saves, X discards"
             return true
         }
+        var simplified = false
+        if (shouldAutoSimplifyLegacy(stroke)) {
+            val compact = StrokeSimplifier.simplify(
+                stroke,
+                legacySimplifyTolerance(stroke.settings.width),
+            )
+            if (compact.smooth || compact.points.size < stroke.points.size) {
+                val replacement = compact.copy(id = stroke.id)
+                mutate { doc ->
+                    doc.editDrawing(layer.id, currentFrame) { list ->
+                        list.map { if (it.id == stroke.id) replacement else it }
+                    }
+                }
+                stroke = replacement
+                simplified = true
+            }
+        }
         if (stroke.points.size < 2) return false
         editStrokeId = strokeId
         editPointIndex = null
         editSelectedPoints = emptySet()
+        editSelectedSegments = emptySet()
         editAddPointMode = false
         pointEditBase = null
         editOrigin = null
         pointEditWasSelected = false
         pointWeldAt = null
-        notice = "Tap points to pick more · drag moves the picked points · Weld merges them"
+        val modeHint = when (editSelectMode) {
+            EditSelectMode.STROKES -> "Tap a stroke to select it · drag moves selected strokes"
+            EditSelectMode.SEGMENTS -> "Tap a segment to pick its two endpoints · drag moves them"
+            EditSelectMode.POINTS -> "Tap points to pick more · drag moves the picked points · Weld merges them"
+        }
+        notice = if (simplified) {
+            "Simplified to ${stroke.points.size} points · $modeHint"
+        } else {
+            modeHint
+        }
         return true
     }
+
+    /** Dense open plain strokes are simplified automatically the first time they are edited. */
+    private fun shouldAutoSimplifyLegacy(stroke: Stroke): Boolean {
+        if (stroke.curve != null || stroke.fillOnly || stroke.closed || stroke.smooth) return false
+        val pts = stroke.points
+        if (pts.size <= 6) return false
+        // A sparse polyline has long straight spans; freehand input is densely sampled.
+        val spacing = maxOf(5f, stroke.settings.width * 1.2f)
+        val spacingSq = spacing * spacing
+        var closePairs = 0
+        for (i in 1 until pts.size) {
+            val a = pts[i - 1].position
+            val b = pts[i].position
+            val dx = b.x - a.x
+            val dy = b.y - a.y
+            if (dx * dx + dy * dy <= spacingSq) closePairs++
+        }
+        return closePairs * 4 >= (pts.size - 1) * 3
+    }
+
+    private fun legacySimplifyTolerance(width: Float): Float =
+        maxOf(width * 0.35f, 2.5f)
 
     /**
      * Grabs point [pointIndex] of [strokeId] for a drag. Grabbing a point on
@@ -316,22 +430,162 @@ class EditorState {
     fun beginPointEdit(strokeId: Long, pointIndex: Int, origin: Vec2): Boolean {
         val layer = activeLayer() ?: return false
         if (strokesOf(layer).firstOrNull { it.id == strokeId }?.curve != null) return false
-        if (editStrokeId != strokeId && !beginStrokeEdit(strokeId)) return false
+        val alreadyOpen = editStrokeId == strokeId
+        if (!alreadyOpen && !beginStrokeEdit(strokeId)) return false
         val stroke = editStroke() ?: return false
-        if (pointIndex !in stroke.points.indices) return false
-        pointEditWasSelected = pointIndex in editSelectedPoints
-        if (editSelectedPoints.isEmpty()) {
-            editSelectedPoints = setOf(pointIndex)
+        // Opening may have simplified a dense legacy stroke, changing indices;
+        // pick the nearest control point to the finger when that happened.
+        val targetIndex = if (!alreadyOpen || pointIndex !in stroke.points.indices) {
+            nearestPointIndex(stroke, origin) ?: return false
+        } else {
+            pointIndex
         }
-        editPointIndex = pointIndex
+        pointEditWasSelected = targetIndex in editSelectedPoints
+        if (editSelectedPoints.isEmpty()) {
+            editSelectedPoints = setOf(targetIndex)
+        }
+        editSelectedSegments = emptySet()
+        editPointIndex = targetIndex
         editOrigin = origin
         pointEditBase = document
         pointWeldAt = null
         return true
     }
 
+    private fun nearestPointIndex(stroke: Stroke, world: Vec2): Int? {
+        var best = -1
+        var bestDist = Float.MAX_VALUE
+        for (i in stroke.points.indices) {
+            val p = stroke.points[i].position
+            val dx = p.x - world.x
+            val dy = p.y - world.y
+            val d = dx * dx + dy * dy
+            if (d < bestDist) {
+                bestDist = d
+                best = i
+            }
+        }
+        return if (best >= 0) best else null
+    }
+
+    /** Number of selectable segments on a stroke (closed rings include the seam). */
+    private fun segmentCount(stroke: Stroke): Int {
+        val n = stroke.points.size
+        if (n < 2) return 0
+        if (!stroke.closed) return n - 1
+        val unique = if (n > 2 && samePoint2D(stroke.points.first(), stroke.points.last())) n - 1 else n
+        return unique
+    }
+
+    private fun segmentEndpoints(stroke: Stroke, segment: Int): Pair<Int, Int> {
+        val count = segmentCount(stroke)
+        if (segment !in 0 until count) return 0 to 0
+        if (!stroke.closed) return segment to segment + 1
+        val n = stroke.points.size
+        val unique = if (n > 2 && samePoint2D(stroke.points.first(), stroke.points.last())) n - 1 else n
+        return segment to (segment + 1) % unique
+    }
+
+    private fun samePoint2D(a: StrokePoint, b: StrokePoint): Boolean {
+        val dx = a.position.x - b.position.x
+        val dy = a.position.y - b.position.y
+        return dx * dx + dy * dy <= 1e-6f
+    }
+
+    /**
+     * Picks segment [segmentIndex] of [strokeId] for selection and dragging.
+     * The two adjacent points become the pick, so dragging moves the whole
+     * segment. If the path was just opened, [origin] locates the segment after
+     * any automatic simplification.
+     */
+    fun beginSegmentEdit(strokeId: Long, segmentIndex: Int, origin: Vec2): Boolean {
+        val layer = activeLayer() ?: return false
+        val source = strokesOf(layer).firstOrNull { it.id == strokeId } ?: return false
+        if (source.curve != null) return false
+        val opened = editStrokeId != strokeId
+        if (opened && !beginStrokeEdit(strokeId)) return false
+        val stroke = editStroke() ?: return false
+        val seg = if (opened) {
+            nearestSegmentIndex(stroke, origin) ?: return false
+        } else {
+            segmentIndex
+        }
+        if (seg !in 0 until segmentCount(stroke)) return false
+        if (seg !in editSelectedSegments || editSelectMode != EditSelectMode.SEGMENTS) {
+            val (a, b) = segmentEndpoints(stroke, seg)
+            editSelectedSegments = setOf(seg)
+            editSelectedPoints = setOf(a, b)
+        }
+        editPointIndex = null
+        editOrigin = origin
+        pointEditBase = document
+        pointEditWasSelected = true
+        pointWeldAt = null
+        notice = "Segment picked · drag moves its two points · Delete removes them"
+        return true
+    }
+
+    private fun nearestSegmentIndex(stroke: Stroke, world: Vec2): Int? {
+        val samples = stroke.expandedAnchored()
+        if (samples.size < 2) return null
+        val count = segmentCount(stroke)
+        if (count <= 0) return null
+        val pairs = if (stroke.closed) samples.size else samples.size - 1
+        var best: Int? = null
+        var bestDist = Float.MAX_VALUE
+        for (j in 0 until pairs) {
+            val a = samples[j].point.position
+            val b = samples[(j + 1) % samples.size].point.position
+            val d = segmentDistanceSq(world, a, b)
+            if (d < bestDist) {
+                val seg = samples[j].anchorSegment
+                if (seg in 0 until count) {
+                    bestDist = d
+                    best = seg
+                }
+            }
+        }
+        return best
+    }
+
+    /**
+     * Nearest plain-stroke segment on the active layer within [radius] of
+     * [world], or null. Curve-backed strokes open in the Curve tool instead.
+     */
+    fun findSegmentAt(world: Vec2, radius: Float): Pair<Long, Int>? {
+        val layer = activeLayer() ?: return null
+        var bestStroke: Long? = null
+        var bestSegment = -1
+        var bestDist = Float.MAX_VALUE
+        for (stroke in strokesOf(layer).asReversed()) {
+            if (stroke.curve != null || stroke.fillOnly) continue
+            val count = segmentCount(stroke)
+            if (count <= 0) continue
+            val samples = stroke.expandedAnchored()
+            if (samples.size < 2) continue
+            val limit = radius + stroke.settings.width * 0.5f
+            val limitSq = limit * limit
+            val pairs = if (stroke.closed) samples.size else samples.size - 1
+            for (j in 0 until pairs) {
+                val a = samples[j].point.position
+                val b = samples[(j + 1) % samples.size].point.position
+                val d = segmentDistanceSq(world, a, b)
+                if (d <= limitSq && d < bestDist) {
+                    val seg = samples[j].anchorSegment
+                    if (seg in 0 until count) {
+                        bestDist = d
+                        bestStroke = stroke.id
+                        bestSegment = seg
+                    }
+                }
+            }
+        }
+        return bestStroke?.let { it to bestSegment }
+    }
+
     /** Adds or removes one point from the pick. */
     fun togglePointSelection(index: Int) {
+        editSelectedSegments = emptySet()
         editSelectedPoints = if (index in editSelectedPoints) {
             editSelectedPoints - index
         } else {
@@ -342,12 +596,28 @@ class EditorState {
     /** Picks every point of the open path (Blender's Select All). */
     fun selectAllPoints() {
         val stroke = editStroke() ?: return
-        editSelectedPoints = stroke.points.indices.toSet()
+        if (editSelectMode == EditSelectMode.SEGMENTS) {
+            val count = segmentCount(stroke)
+            val segments = (0 until count).toSet()
+            val endpoints = LinkedHashSet<Int>()
+            for (seg in segments) {
+                val (a, b) = segmentEndpoints(stroke, seg)
+                endpoints.add(a)
+                endpoints.add(b)
+            }
+            editSelectedSegments = segments
+            editSelectedPoints = endpoints
+            notice = "${segments.size} segment(s) selected"
+        } else {
+            editSelectedSegments = emptySet()
+            editSelectedPoints = stroke.points.indices.toSet()
+        }
     }
 
     /** Drops the point pick but keeps the path open. */
     fun clearPointSelection() {
         editSelectedPoints = emptySet()
+        editSelectedSegments = emptySet()
         editPointIndex = null
     }
 
@@ -594,6 +864,7 @@ class EditorState {
             editSelectedPoints = editSelectedPoints
                 .filter { it in closed.points.indices }
                 .toSet()
+            editSelectedSegments = emptySet()
             if (editSelectedPoints.isEmpty()) editSelectedPoints = setOf(0)
         } else {
             selectedStrokeIds = setOf(stroke.id)
@@ -677,6 +948,7 @@ class EditorState {
             return true
         }
         editSelectedPoints = setOf(result.targetPointIndex)
+        editSelectedSegments = emptySet()
         editPointIndex = result.targetPointIndex
         pointWeldAt = null
         pushUndo(base)
@@ -742,6 +1014,7 @@ class EditorState {
             list.map { s -> if (s.id == stroke.id) s.withPoints(updated) else s }
         } }
         editSelectedPoints = setOf(insertAt)
+        editSelectedSegments = emptySet()
         editPointIndex = null
         pointEditBase = null
         editOrigin = null
@@ -774,10 +1047,11 @@ class EditorState {
             list.map { s -> if (s.id == stroke.id) s.withPoints(remaining) else s }
         } }
         editSelectedPoints = emptySet()
+        editSelectedSegments = emptySet()
         editPointIndex = null
         pointEditBase = null
         editOrigin = null
-        notice = "Point deleted"
+        notice = if (editSelectMode == EditSelectMode.SEGMENTS) "Segment deleted" else "Point deleted"
     }
 
     /** Drops the open path without touching geometry. */
@@ -785,6 +1059,7 @@ class EditorState {
         editStrokeId = null
         editPointIndex = null
         editSelectedPoints = emptySet()
+        editSelectedSegments = emptySet()
         editAddPointMode = false
         editOrigin = null
         pointEditBase = null
@@ -798,6 +1073,7 @@ class EditorState {
         editStrokeId = null
         editPointIndex = null
         editSelectedPoints = emptySet()
+        editSelectedSegments = emptySet()
         editAddPointMode = false
         editOrigin = null
         pointEditBase = null
@@ -1215,7 +1491,9 @@ class EditorState {
         if (curve.hasCurve && tool != Tool.SHAPE_CURVE) commitCurve()
         if (tool != Tool.SHAPE_CURVE) curve.addModeOff()
         if (shapeTweak != null && tool != shapeTweak?.tool) confirmShapeTweak()
-        if (tool != Tool.SELECT_TWEAK) clearPointEditSelection()
+        if (tool != Tool.SELECT_TWEAK && !(tool.isSelect && editStrokeId != null)) {
+            clearPointEditSelection()
+        }
         when {
             tool.isSelect -> activeSelectTool = tool
             tool.isShape -> activeShapeTool = tool
@@ -1225,8 +1503,12 @@ class EditorState {
         selectedStrokeIds = emptySet()
         notice = when (tool) {
             Tool.SHAPE_POLYLINE -> "Tap points · tap the first point to close · double-tap to finish"
-            Tool.SELECT_TWEAK -> "Tap a stroke to edit its points · All picks every point"
-            Tool.SELECT_BOX -> "Drag a box around strokes"
+            Tool.SELECT_TWEAK -> when (editSelectMode) {
+                EditSelectMode.POINTS -> "Tap a stroke or point to edit · drag moves picked points"
+                EditSelectMode.STROKES -> "Tap a stroke to select it · drag moves selected strokes"
+                EditSelectMode.SEGMENTS -> "Tap a segment to pick its two endpoints · drag moves them"
+            }
+            Tool.SELECT_BOX -> "Drag a box around strokes or points"
             Tool.SELECT_CIRCLE -> "Drag a circle around strokes"
             Tool.SELECT_LASSO -> "Drag a loop around strokes"
             Tool.TRIM -> "Draw a dotted loop over the strokes to trim"
@@ -1541,7 +1823,15 @@ class EditorState {
             notice = "Select at least two open strokes to weld"
             return false
         }
-        val selected = strokesOf(layer).filter { it.id in selectedStrokeIds }
+        val selected = strokesOf(layer).filter { it.id in selectedStrokeIds }.map { stroke ->
+            // Joined outlines stay plain polylines; bake simplified splines
+            // to their expanded samples so the join follows what was drawn.
+            if (stroke.smooth && stroke.curve == null) {
+                stroke.copy(points = stroke.expandedPoints(), smooth = false)
+            } else {
+                stroke
+            }
+        }
         if (selected.size < 2) {
             notice = "Select at least two strokes on this drawing"
             return false
@@ -1617,7 +1907,15 @@ class EditorState {
 
         fun emitRun(source: Stroke, run: List<StrokePoint>) {
             if (run.size >= 2) {
-                rebuilt.add(source.copy(id = newStrokeId(), points = run, closed = false))
+                rebuilt.add(
+                    source.copy(
+                        id = newStrokeId(),
+                        points = run,
+                        closed = false,
+                        curve = null,
+                        smooth = false,
+                    )
+                )
             }
         }
 
@@ -1627,7 +1925,8 @@ class EditorState {
                 rebuilt.add(stroke)
                 continue
             }
-            val keep = stroke.points.map { p ->
+            val points = stroke.expandedPoints()
+            val keep = points.map { p ->
                 val dx = p.position.x - world.x
                 val dy = p.position.y - world.y
                 dx * dx + dy * dy > radius * radius
@@ -1638,9 +1937,9 @@ class EditorState {
             }
             changed = true
             var run = ArrayList<StrokePoint>()
-            for (i in stroke.points.indices) {
+            for (i in points.indices) {
                 if (keep[i]) {
-                    run.add(stroke.points[i])
+                    run.add(points[i])
                 } else if (run.isNotEmpty()) {
                     emitRun(stroke, run)
                     run = ArrayList()
@@ -1682,18 +1981,21 @@ class EditorState {
             colorArgb = material.fillColorArgb,
         )
 
-        val boundary = drawing.asReversed().firstOrNull { stroke ->
-            !stroke.fillOnly && stroke.closed && stroke.points.size >= 3 &&
-                containsPoint(stroke.points, world)
+        val boundaryHit = drawing.asReversed().firstOrNull { stroke ->
+            if (stroke.fillOnly || !stroke.closed || stroke.points.size < 3) return@firstOrNull false
+            val outline = stroke.expandedPoints()
+            outline.size >= 3 && containsPoint(outline, world)
         }
+        val boundaryOutline = boundaryHit?.expandedPoints()
 
         val fill: Stroke
         val insertAt: Int
-        if (boundary != null) {
-            val z = boundary.points.firstOrNull()?.position?.z ?: 0f
+        if (boundaryHit != null && boundaryOutline != null) {
+            val boundary = boundaryHit
+            val z = boundaryOutline.firstOrNull()?.position?.z ?: 0f
             fill = Stroke(
                 id = newStrokeId(),
-                points = boundary.points.map { p ->
+                points = boundaryOutline.map { p ->
                     StrokePoint(Vec3(p.position.x, p.position.y, z), p.pressure)
                 },
                 settings = fillSettings,
@@ -1750,7 +2052,7 @@ class EditorState {
     fun pickMaterialAt(world: Vec2, radius: Float): Boolean {
         val layer = activeLayer() ?: return false
         val hit = strokesOf(layer).asReversed().firstOrNull { stroke ->
-            stroke.points.any { p ->
+            stroke.expandedPoints().any { p ->
                 val dx = p.position.x - world.x
                 val dy = p.position.y - world.y
                 dx * dx + dy * dy <= radius * radius
@@ -1765,30 +2067,83 @@ class EditorState {
         return true
     }
 
+    /**
+     * Applies a box, circle or lasso marquee. With a path open for point or
+     * segment editing the marquee picks that path's points/segments; otherwise
+     * it selects whole strokes as before.
+     */
+    private fun selectEditGeometryInRegion(
+        inside: (Vec3) -> Boolean,
+    ): Set<Long>? {
+        if (editSelectMode == EditSelectMode.STROKES) return null
+        val stroke = editStroke() ?: return null
+        val pts = stroke.points
+        if (editSelectMode == EditSelectMode.SEGMENTS) {
+            val count = segmentCount(stroke)
+            val segments = LinkedHashSet<Int>()
+            val endpoints = LinkedHashSet<Int>()
+            for (seg in 0 until count) {
+                val (a, b) = segmentEndpoints(stroke, seg)
+                val pa = pts.getOrNull(a)?.position ?: continue
+                val pb = pts.getOrNull(b)?.position ?: continue
+                val mid = Vec3((pa.x + pb.x) * 0.5f, (pa.y + pb.y) * 0.5f, (pa.z + pb.z) * 0.5f)
+                if ((inside(pa) && inside(pb)) || inside(mid)) {
+                    segments.add(seg)
+                    endpoints.add(a)
+                    endpoints.add(b)
+                }
+            }
+            editSelectedSegments = segments
+            editSelectedPoints = endpoints
+            selectedStrokeIds = if (segments.isEmpty()) emptySet() else setOf(stroke.id)
+            notice = "${segments.size} segment(s) selected"
+            return selectedStrokeIds
+        }
+        val picked = pts.indices.filter { inside(pts[it].position) }.toSet()
+        editSelectedSegments = emptySet()
+        editSelectedPoints = picked
+        selectedStrokeIds = if (picked.isEmpty()) emptySet() else setOf(stroke.id)
+        notice = "${picked.size} point(s) selected"
+        return selectedStrokeIds
+    }
+
     fun selectInBox(a: Vec2, b: Vec2): Set<Long> {
         val layer = activeLayer() ?: return emptySet()
         val minX = minOf(a.x, b.x)
         val maxX = maxOf(a.x, b.x)
         val minY = minOf(a.y, b.y)
         val maxY = maxOf(a.y, b.y)
+        selectEditGeometryInRegion { p ->
+            p.x in minX..maxX && p.y in minY..maxY
+        }?.let { return it }
         val ids = strokesOf(layer).filter { stroke ->
-            stroke.points.any { it.position.x in minX..maxX && it.position.y in minY..maxY }
+            stroke.expandedPoints().any { it.position.x in minX..maxX && it.position.y in minY..maxY }
         }.map { it.id }.toSet()
         selectedStrokeIds = ids
+        editSelectedPoints = emptySet()
+        editSelectedSegments = emptySet()
         notice = "${ids.size} stroke(s) selected"
         return ids
     }
 
     fun selectInCircle(center: Vec2, radius: Float): Set<Long> {
         val layer = activeLayer() ?: return emptySet()
+        val r2 = radius * radius
+        selectEditGeometryInRegion { p ->
+            val dx = p.x - center.x
+            val dy = p.y - center.y
+            dx * dx + dy * dy <= r2
+        }?.let { return it }
         val ids = strokesOf(layer).filter { stroke ->
-            stroke.points.any { p ->
+            stroke.expandedPoints().any { p ->
                 val dx = p.position.x - center.x
                 val dy = p.position.y - center.y
-                dx * dx + dy * dy <= radius * radius
+                dx * dx + dy * dy <= r2
             }
         }.map { it.id }.toSet()
         selectedStrokeIds = ids
+        editSelectedPoints = emptySet()
+        editSelectedSegments = emptySet()
         notice = "${ids.size} stroke(s) selected"
         return ids
     }
@@ -1796,10 +2151,13 @@ class EditorState {
     fun selectInPolygon(polygon: List<Vec2>): Set<Long> {
         val layer = activeLayer() ?: return emptySet()
         if (polygon.size < 3) return emptySet()
+        selectEditGeometryInRegion { p -> pointInPolygon(polygon, p.x, p.y) }?.let { return it }
         val ids = strokesOf(layer).filter { stroke ->
-            stroke.points.any { p -> pointInPolygon(polygon, p.position.x, p.position.y) }
+            stroke.expandedPoints().any { p -> pointInPolygon(polygon, p.position.x, p.position.y) }
         }.map { it.id }.toSet()
         selectedStrokeIds = ids
+        editSelectedPoints = emptySet()
+        editSelectedSegments = emptySet()
         notice = "${ids.size} stroke(s) selected"
         return ids
     }
@@ -1833,7 +2191,7 @@ class EditorState {
             val limit = radius + stroke.settings.width * 0.5f
             val limitSq = limit * limit
             var distSq = Float.MAX_VALUE
-            val points = stroke.points
+            val points = stroke.expandedPoints()
             if (points.size == 1) {
                 val dx = points[0].position.x - world.x
                 val dy = points[0].position.y - world.y
@@ -1868,19 +2226,53 @@ class EditorState {
         return dx * dx + dy * dy
     }
 
+    /**
+     * Tweak tap in Strokes mode: selects the stroke under the finger and
+     * returns true so a drag can move the selection. A tap on empty canvas
+     * clears the selection.
+     */
+    fun tapStrokeForMove(world: Vec2, radius: Float): Boolean {
+        val hit = findStrokeAt(world, radius)
+        if (hit == null) {
+            deselectAll()
+            return false
+        }
+        if (hit !in selectedStrokeIds) {
+            selectedStrokeIds = setOf(hit)
+        }
+        notice = if (selectedStrokeIds.size > 1) {
+            "${selectedStrokeIds.size} stroke(s) selected · drag moves them together"
+        } else {
+            "Stroke selected · drag moves it"
+        }
+        return true
+    }
+
     fun selectTweakAt(world: Vec2, radius: Float) {
         val layer = activeLayer() ?: return
         var best: Long? = null
-        var bestDist = radius * radius
+        var bestDist = Float.MAX_VALUE
         for (stroke in strokesOf(layer).asReversed()) {
-            for (p in stroke.points) {
-                val dx = p.position.x - world.x
-                val dy = p.position.y - world.y
-                val d = dx * dx + dy * dy
-                if (d <= bestDist) {
-                    bestDist = d
-                    best = stroke.id
+            val limit = radius + stroke.settings.width * 0.5f
+            val limitSq = limit * limit
+            var distSq = Float.MAX_VALUE
+            val points = stroke.expandedPoints()
+            if (points.size == 1) {
+                val dx = points[0].position.x - world.x
+                val dy = points[0].position.y - world.y
+                distSq = dx * dx + dy * dy
+            } else {
+                val segments = if (stroke.closed) points.size else points.size - 1
+                for (i in 0 until segments) {
+                    val a = points[i].position
+                    val b = points[(i + 1) % points.size].position
+                    val d = segmentDistanceSq(world, a, b)
+                    if (d < distSq) distSq = d
                 }
+            }
+            if (distSq <= limitSq && distSq < bestDist) {
+                bestDist = distSq
+                best = stroke.id
             }
         }
         selectedStrokeIds = best?.let { setOf(it) } ?: emptySet()
@@ -1990,7 +2382,7 @@ class EditorState {
             threshold = trimThreshold.coerceAtLeast(0f),
             flatCaps = trimFlatCaps,
             locked = { document.material(it.materialId)?.locked == true },
-        ).map { s -> s.copy(id = newStrokeId(), curve = null) }
+        ).map { s -> s.copy(id = newStrokeId(), curve = null, smooth = false) }
         // Fills are separate objects in Cosmos. Drop a fill once its outline
         // has been trimmed, instead of leaving a stale filled shape behind.
         val outlinePoints = result.filterNot { it.fillOnly }.map { it.points }.toSet()
@@ -2035,7 +2427,7 @@ class EditorState {
                     document.material(stroke.materialId)?.strokeEnabled == true
                 },
                 locked = { document.material(it.materialId)?.locked == true },
-            ).map { s -> s.copy(id = newStrokeId(), curve = null) }
+            ).map { s -> s.copy(id = newStrokeId(), curve = null, smooth = false) }
             if (result != before) edited.add(layer.id to result)
         }
 

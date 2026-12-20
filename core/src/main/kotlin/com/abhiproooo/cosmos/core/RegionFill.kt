@@ -147,18 +147,19 @@ object RegionFill {
         val out = ArrayList<Segment>()
         for (stroke in strokes) {
             if (stroke.fillOnly) continue
-            if (stroke.points.isEmpty()) continue
+            val strokePoints = stroke.expandedPoints()
+            if (strokePoints.isEmpty()) continue
             val radius = (stroke.settings.width * 0.5f).coerceAtLeast(0.35f)
-            if (stroke.points.size == 1) {
-                val p = stroke.points[0].xy()
+            if (strokePoints.size == 1) {
+                val p = strokePoints[0].xy()
                 out.add(Segment(p, p, radius))
                 continue
             }
-            for (i in 0 until stroke.points.size - 1) {
-                out.add(Segment(stroke.points[i].xy(), stroke.points[i + 1].xy(), radius))
+            for (i in 0 until strokePoints.size - 1) {
+                out.add(Segment(strokePoints[i].xy(), strokePoints[i + 1].xy(), radius))
             }
             if (stroke.closed) {
-                out.add(Segment(stroke.points.last().xy(), stroke.points.first().xy(), radius))
+                out.add(Segment(strokePoints.last().xy(), strokePoints.first().xy(), radius))
             }
         }
         return out

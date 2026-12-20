@@ -60,7 +60,7 @@ object RibbonTessellator {
         minWorldWidth: Float = 0f,
         miterLimit: Float = MITER_LIMIT,
     ): MeshData {
-        val pts = stroke.points
+        val pts = stroke.expandedPoints()
         if (pts.isEmpty()) return MeshData(FloatArray(0), IntArray(0))
 
         val c = stroke.settings.colorArgb

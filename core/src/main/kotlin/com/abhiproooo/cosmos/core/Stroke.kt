@@ -9,6 +9,11 @@ data class StrokePoint(
      * Curve anchors keep their own weld id on [CurvePoint.weldId].
      */
     val weldId: Long? = null,
+    /**
+     * On a [Stroke.smooth] stroke, breaks the smooth spline at this control
+     * point so a sharp tip or corner stays one exact anchor.
+     */
+    val corner: Boolean = false,
 ) {
     val x: Float get() = position.x
     val y: Float get() = position.y
@@ -79,6 +84,13 @@ data class Stroke(
      * contract in docs/specs/0005-curve-tool.md.
      */
     val curve: CurveData? = null,
+    /**
+     * True when [points] are sparse control points produced by
+     * [StrokeSimplifier]: rendering/geometry expands them as a smooth spline
+     * (broken at [StrokePoint.corner] anchors). False keeps the original
+     * straight polyline behaviour for every other stroke.
+     */
+    val smooth: Boolean = false,
 ) {
     val isCurve: Boolean get() = curve != null
 

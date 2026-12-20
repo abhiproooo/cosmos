@@ -98,6 +98,7 @@ object StrokeClose {
                 (first.position.y + last.position.y) * 0.5f,
                 (first.position.z + last.position.z) * 0.5f,
             ),
+            corner = first.corner || last.corner,
         )
         return stroke.copy(points = merged, closed = true)
     }

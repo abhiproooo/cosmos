@@ -8,6 +8,7 @@ import com.abhiproooo.cosmos.core.Material
 import com.abhiproooo.cosmos.core.RibbonTessellator
 import com.abhiproooo.cosmos.core.StampTessellator
 import com.abhiproooo.cosmos.core.Stroke
+import com.abhiproooo.cosmos.core.expandedPoints
 import kotlin.math.max
 
 /**
@@ -229,12 +230,12 @@ class CanvasRenderer {
         val cachedMesh: StrokeMesh
         if (cached == null) {
             val mesh = StrokeMesh()
-            mesh.upload(FillTessellator.tessellate(stroke.points, color, holes = stroke.holes))
+            mesh.upload(FillTessellator.tessellate(stroke.expandedPoints(), color, holes = stroke.holes))
             fillMeshes[stroke.id] = CachedFill(key, mesh)
             cachedMesh = mesh
         } else {
             if (cached.key != key) {
-                cached.mesh.upload(FillTessellator.tessellate(stroke.points, color, holes = stroke.holes))
+                cached.mesh.upload(FillTessellator.tessellate(stroke.expandedPoints(), color, holes = stroke.holes))
                 cached.key = key
             }
             cachedMesh = cached.mesh
@@ -278,6 +279,7 @@ class CanvasRenderer {
         h = 31 * h + lineType.ordinal
         h = 31 * h + if (highlight) 1 else 0
         h = 31 * h + if (stroke.closed) 1 else 0
+        h = 31 * h + if (stroke.smooth) 1 else 0
         h = 31 * h + stroke.settings.minPressureScale.toRawBits()
         h = 31 * h + stroke.settings.roughness.toRawBits()
         h = 31 * h + stroke.settings.bleed.toRawBits()
@@ -287,6 +289,7 @@ class CanvasRenderer {
             h = 31 * h + p.position.y.toRawBits()
             h = 31 * h + p.position.z.toRawBits()
             h = 31 * h + p.pressure.toRawBits()
+            h = 31 * h + if (p.corner) 1 else 0
         }
         return h
     }
@@ -294,11 +297,13 @@ class CanvasRenderer {
     private fun fillHash(stroke: Stroke, color: Int): Int {
         var h = 19
         h = 31 * h + color
+        h = 31 * h + if (stroke.smooth) 1 else 0
         h = 31 * h + stroke.points.size
         for (p in stroke.points) {
             h = 31 * h + p.position.x.toRawBits()
             h = 31 * h + p.position.y.toRawBits()
             h = 31 * h + p.position.z.toRawBits()
+            h = 31 * h + if (p.corner) 1 else 0
         }
         for (hole in stroke.holes) {
             h = 31 * h + hole.size
@@ -314,7 +319,7 @@ class CanvasRenderer {
         when (material.lineType) {
             LineType.LINE -> RibbonTessellator.tessellate(stroke)
             LineType.DOTS, LineType.SQUARES -> StampTessellator.tessellate(
-                points = stroke.points,
+                points = stroke.expandedPoints(),
                 colorArgb = stroke.settings.colorArgb,
                 width = stroke.settings.width,
                 lineType = material.lineType,

@@ -244,7 +244,7 @@ data class Document(
         fun move(list: List<Stroke>): List<Stroke> {
             val selectedPoints = list
                 .filter { it.id in ids && material(it.materialId)?.locked != true }
-                .map { it.points }
+                .map { it.expandedPoints() }
                 .toSet()
             return list.map { stroke ->
                 val followsBoundary = stroke.fillOnly && stroke.points in selectedPoints
