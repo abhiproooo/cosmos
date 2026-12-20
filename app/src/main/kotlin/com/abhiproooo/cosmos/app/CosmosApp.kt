@@ -527,7 +527,7 @@ private fun EditPointBar(state: EditorState) {
                 EditBarButton(
                     label = option.label,
                     active = mode == option,
-                    onClick = { state.setEditSelectMode(option) },
+                    onClick = { state.selectEditMode(option) },
                 )
             }
             when (mode) {

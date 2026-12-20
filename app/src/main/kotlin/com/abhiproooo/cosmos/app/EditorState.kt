@@ -290,7 +290,7 @@ class EditorState {
      * becomes the selected stroke, and one selected stroke opens for point or
      * segment editing.
      */
-    fun setEditSelectMode(mode: EditSelectMode) {
+    fun selectEditMode(mode: EditSelectMode) {
         if (editSelectMode == mode) return
         editSelectMode = mode
         editPointIndex = null
