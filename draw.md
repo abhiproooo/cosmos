@@ -53,7 +53,7 @@ Status values:
 | Blender feature | Status | Notes |
 |---|---|---|
 | Paint Mode — color source, primary/secondary, color picker, mix factor, palette | partial | HSV colour wheel + value bar picker; primary/secondary, mix factor and palette remaining |
-| Material slots — active material, stroke references material | built | Implemented |
+| Material slots — active material, stroke references material | built | Implemented; Assign to Selection gives existing strokes another material |
 | Material visibility/lock + bulk Show All, Hide Others, Lock All, etc. | partial | Basic visibility/lock; bulk/isolate remaining |
 | Stroke appearance — Line / Dots / Squares | built | LineType enum implemented |
 | Stroke Solid color | built | Material strokeColorArgb |
@@ -78,7 +78,7 @@ Status values:
 | Stroke Placement — Origin, 3D Cursor, Surface, Stroke | remaining | Not implemented |
 | Drawing Planes — View, Front X-Z, Side Y-Z, Top X-Y, Cursor | remaining | Not implemented |
 | Auto Keyframing / drawing keys | built | Insert/delete drawing keys, breakdowns, dope sheet |
-| Onion skinning | remaining | Only curve-edit ghosting; no frame onion skins |
+| Onion skinning | built | Before/after ghosts of drawing keys, tinted and faded, per Layers panel settings |
 
 ## 5. Draw Mode menu operations
 

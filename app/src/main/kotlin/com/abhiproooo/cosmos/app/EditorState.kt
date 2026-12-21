@@ -1445,6 +1445,50 @@ class EditorState {
     fun activeMaterial(): Material? =
         document.material(activeMaterialId) ?: document.materials.firstOrNull()
 
+    /**
+     * Assigns the active material to the selected strokes, or to the stroke
+     * open for point editing.
+     *
+     * Materials are shared data-blocks (the same model Blender uses), so every
+     * shape drawn with one material changes together. Giving one shape its own
+     * colour means giving it its own material - this is that step.
+     */
+    fun assignActiveMaterialToSelected(): Boolean {
+        val material = activeMaterial() ?: return false
+        val layer = activeLayer() ?: return false
+        if (layer.locked) {
+            notice = "Layer is locked"
+            return false
+        }
+        if (layer.isReference) {
+            notice = "Reference layer - draw on a drawing layer"
+            return false
+        }
+        val targets = selectedStrokeIds + setOfNotNull(editStrokeId)
+        if (targets.isEmpty()) {
+            notice = "Select strokes first, then assign"
+            return false
+        }
+        val pending = strokesOf(layer).count { it.id in targets && it.materialId != material.id }
+        if (pending == 0) {
+            notice = "Selection already uses ${material.name}"
+            return false
+        }
+        mutate { doc ->
+            doc.editDrawing(layer.id, currentFrame) { list ->
+                list.map { s ->
+                    if (s.id in targets && s.materialId != material.id) {
+                        s.copy(materialId = material.id)
+                    } else {
+                        s
+                    }
+                }
+            }
+        }
+        notice = "Assigned ${material.name} to $pending stroke(s)"
+        return true
+    }
+
     fun newStrokeId(): Long = nextStrokeId++
 
     /** Strokes displayed on [layer] at the playhead. */

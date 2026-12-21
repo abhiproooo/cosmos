@@ -503,6 +503,17 @@ private fun MaterialTab(state: EditorState) {
         )
     }
 
+    Spacer(modifier = Modifier.height(4.dp))
+    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        SmallAction("Assign to Selection") { state.assignActiveMaterialToSelected() }
+    }
+    Text(
+        text = "Select strokes in Edit Mode, then assign this material to give them their own colour.",
+        fontSize = 10.sp,
+        color = Blender.textFaint,
+        modifier = Modifier.padding(top = 2.dp),
+    )
+
     Spacer(modifier = Modifier.height(8.dp))
     SectionHeader("Stroke")
     CheckRow("Enable stroke", material.strokeEnabled) {
