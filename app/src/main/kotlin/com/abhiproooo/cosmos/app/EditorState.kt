@@ -20,6 +20,7 @@ import com.abhiproooo.cosmos.core.FlipMode
 import com.abhiproooo.cosmos.core.InterpolationSettings
 import com.abhiproooo.cosmos.core.Layer
 import com.abhiproooo.cosmos.core.LayerBlendMode
+import com.abhiproooo.cosmos.core.LayerMask
 import com.abhiproooo.cosmos.core.MAX_LAYER_MASKS
 import com.abhiproooo.cosmos.core.Material
 import com.abhiproooo.cosmos.core.OnionSkinSettings
@@ -1724,26 +1725,46 @@ class EditorState {
         mutate { it.updateLayer(layer.id) { l -> l.copy(blendMode = mode) } }
     }
 
-    /** Adds or removes [maskLayerId] from the active layer's mask list. */
-    fun toggleActiveLayerMask(maskLayerId: Long) {
+    private fun updateActiveLayerMasks(block: (List<LayerMask>) -> List<LayerMask>) {
+        val layer = activeLayer() ?: return
+        mutate { it.updateLayer(layer.id) { l -> l.copy(masks = block(l.masks)) } }
+    }
+
+    /** Adds [maskLayerId] to the active layer's mask list (no duplicates). */
+    fun addLayerMask(maskLayerId: Long) {
         val layer = activeLayer() ?: return
         if (maskLayerId == layer.id) return
-        mutate { doc ->
-            doc.updateLayer(layer.id) { l ->
-                val ids = if (maskLayerId in l.maskLayerIds) {
-                    l.maskLayerIds - maskLayerId
-                } else {
-                    (l.maskLayerIds + maskLayerId).take(MAX_LAYER_MASKS)
-                }
-                l.copy(maskLayerIds = ids)
+        updateActiveLayerMasks { masks ->
+            if (masks.any { it.layerId == maskLayerId }) {
+                masks
+            } else {
+                (masks + LayerMask(maskLayerId)).take(MAX_LAYER_MASKS)
             }
+        }
+    }
+
+    /** Removes [maskLayerId] from the active layer's mask list. */
+    fun removeLayerMask(maskLayerId: Long) {
+        updateActiveLayerMasks { masks -> masks.filterNot { it.layerId == maskLayerId } }
+    }
+
+    /** Flips the Invert flag of one mask entry. */
+    fun toggleLayerMaskInvert(maskLayerId: Long) {
+        updateActiveLayerMasks { masks ->
+            masks.map { if (it.layerId == maskLayerId) it.copy(invert = !it.invert) else it }
+        }
+    }
+
+    /** Flips the Hide (enabled) flag of one mask entry. */
+    fun toggleLayerMaskEnabled(maskLayerId: Long) {
+        updateActiveLayerMasks { masks ->
+            masks.map { if (it.layerId == maskLayerId) it.copy(enabled = !it.enabled) else it }
         }
     }
 
     /** Removes every mask from the active layer. */
     fun clearActiveLayerMasks() {
-        val layer = activeLayer() ?: return
-        mutate { it.updateLayer(layer.id) { l -> l.copy(maskLayerIds = emptyList()) } }
+        updateActiveLayerMasks { emptyList() }
     }
 
     // ------------------------------------------------------------ onion skin

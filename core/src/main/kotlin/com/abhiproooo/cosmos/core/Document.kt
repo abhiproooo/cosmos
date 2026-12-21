@@ -52,6 +52,16 @@ enum class LayerBlendMode(val label: String) {
 const val MAX_LAYER_MASKS = 8
 
 /**
+ * One entry of a layer's mask list: another layer that clips it, plus the
+ * per-entry Invert and Hide toggles Blender shows next to a mask's name.
+ */
+data class LayerMask(
+    val layerId: Long,
+    val invert: Boolean = false,
+    val enabled: Boolean = true,
+)
+
+/**
  * A layer owns strokes. Index 0 is the bottom-most layer.
  * Layers are the unit of ordering, masking and (later) bone parenting.
  *
@@ -69,12 +79,12 @@ data class Layer(
     val fillOpacity: Float = 1f,
     val blendMode: LayerBlendMode = LayerBlendMode.NORMAL,
     /**
-     * Layers on the same document whose drawn content clips this one (a
-     * Grease Pencil mask list). A pixel shows only where every mask has
-     * content, matching Blender's multiplicative mask alpha. A mask layer's
-     * own visibility only controls whether it is also drawn normally.
+     * Layers on the same document whose drawn content clips this one, with
+     * per-entry invert/enable flags. A pixel shows only where every enabled
+     * mask has content, matching Blender's multiplicative mask alpha. A mask
+     * layer's own visibility only controls whether it is also drawn normally.
      */
-    val maskLayerIds: List<Long> = emptyList(),
+    val masks: List<LayerMask> = emptyList(),
     val locked: Boolean = false,
     val opacityKeys: List<OpacityKey> = emptyList(),
     val drawings: List<DrawingKey> = emptyList(),
@@ -138,16 +148,15 @@ data class Document(
     fun layer(id: Long): Layer? = layers.firstOrNull { it.id == id }
 
     /**
-     * The layers that mask [layer], in list order. Self references and ids
-     * that no longer exist are dropped, and the list is capped to
-     * [MAX_LAYER_MASKS] stencil bits.
+     * Valid mask entries of [layer], in list order: self references and ids
+     * that no longer exist are dropped, duplicates are removed and the list is
+     * capped to [MAX_LAYER_MASKS] stencil bits. Invert/enabled flags are kept.
      */
-    fun maskLayersFor(layer: Layer): List<Layer> =
-        layer.maskLayerIds
+    fun masksOf(layer: Layer): List<LayerMask> =
+        layer.masks
             .asSequence()
-            .filter { it != layer.id }
-            .mapNotNull { id -> this.layer(id) }
-            .distinctBy { it.id }
+            .filter { it.layerId != layer.id && this.layer(it.layerId) != null }
+            .distinctBy { it.layerId }
             .take(MAX_LAYER_MASKS)
             .toList()
 

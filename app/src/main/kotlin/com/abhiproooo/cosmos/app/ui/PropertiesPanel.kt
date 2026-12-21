@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -329,27 +330,73 @@ private fun LayerTab(state: EditorState) {
             onPick = { state.setActiveLayerBlend(LayerBlendMode.values()[it]) },
         )
     }
-    val maskLayers = state.document.layers.asReversed().filter {
+    val maskCandidates = state.document.layers.asReversed().filter {
         !it.isReference && it.id != layer.id
     }
-    PropertyRow("Masks") {
-        ChoiceField(
-            value = when (layer.maskLayerIds.size) {
-                0 -> "None"
-                1 -> state.document.layer(layer.maskLayerIds.first())?.name ?: "1 layer"
-                else -> "${layer.maskLayerIds.size} layers"
-            },
-            options = listOf("None") + maskLayers.map { l ->
-                if (l.id in layer.maskLayerIds) "✓ ${l.name}" else l.name
-            },
-            onPick = { index ->
-                if (index == 0) {
-                    state.clearActiveLayerMasks()
-                } else {
-                    maskLayers.getOrNull(index - 1)?.let { state.toggleActiveLayerMask(it.id) }
+    var addMaskOpen by remember { mutableStateOf(false) }
+    Spacer(modifier = Modifier.height(8.dp))
+    SectionHeader("Masks")
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 26.dp, max = 110.dp)
+            .background(Blender.field, RoundedCornerShape(3.dp))
+            .border(1.dp, Blender.border, RoundedCornerShape(3.dp))
+            .padding(3.dp),
+    ) {
+        if (layer.masks.isEmpty()) {
+            Text(
+                text = "No mask layers",
+                fontSize = 11.sp,
+                color = Blender.textFaint,
+                modifier = Modifier.padding(4.dp),
+            )
+        }
+        for (entry in layer.masks) {
+            val name = state.document.layer(entry.layerId)?.name ?: "Missing layer"
+            Row(
+                modifier = Modifier.fillMaxWidth().height(24.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(3.dp),
+            ) {
+                Text(
+                    text = name,
+                    fontSize = 11.sp,
+                    color = if (entry.enabled) Blender.text else Blender.textFaint,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                MiniToggle("Inv", entry.invert) { state.toggleLayerMaskInvert(entry.layerId) }
+                MiniToggle(if (entry.enabled) "On" else "Off", entry.enabled) {
+                    state.toggleLayerMaskEnabled(entry.layerId)
                 }
-            },
-        )
+                MiniToggle("×", active = false) { state.removeLayerMask(entry.layerId) }
+            }
+        }
+    }
+    Spacer(modifier = Modifier.height(4.dp))
+    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        Box {
+            SmallAction("Add Mask") { addMaskOpen = true }
+            CosmosDropdown(addMaskOpen, { addMaskOpen = false }, width = 160) {
+                if (maskCandidates.isEmpty()) {
+                    MenuRow(label = "No layers available", enabled = false) {}
+                } else {
+                    for (candidate in maskCandidates) {
+                        MenuRow(
+                            label = candidate.name,
+                            checked = layer.masks.any { it.layerId == candidate.id },
+                            onClick = {
+                                addMaskOpen = false
+                                state.addLayerMask(candidate.id)
+                            },
+                        )
+                    }
+                }
+            }
+        }
+        SmallAction("Clear") { state.clearActiveLayerMasks() }
     }
 
     Spacer(modifier = Modifier.height(8.dp))
@@ -977,6 +1024,27 @@ private fun CheckRow(label: String, checked: Boolean, onClick: () -> Unit) {
         }
         Spacer(modifier = Modifier.width(6.dp))
         Text(text = label, fontSize = 12.sp, color = Blender.text)
+    }
+}
+
+@Composable
+private fun MiniToggle(label: String, active: Boolean, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .height(18.dp)
+            .background(
+                if (active) Blender.accent else Blender.headerLight,
+                RoundedCornerShape(3.dp),
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 5.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = label,
+            fontSize = 9.sp,
+            color = if (active) Blender.accentText else Blender.textDim,
+        )
     }
 }
 

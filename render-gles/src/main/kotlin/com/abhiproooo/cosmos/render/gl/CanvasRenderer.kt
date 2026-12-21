@@ -5,6 +5,7 @@ import com.abhiproooo.cosmos.core.Document
 import com.abhiproooo.cosmos.core.FillTessellator
 import com.abhiproooo.cosmos.core.Layer
 import com.abhiproooo.cosmos.core.LayerBlendMode
+import com.abhiproooo.cosmos.core.LayerMask
 import com.abhiproooo.cosmos.core.LineType
 import com.abhiproooo.cosmos.core.MAX_LAYER_MASKS
 import com.abhiproooo.cosmos.core.Material
@@ -48,6 +49,7 @@ class CanvasRenderer {
     private var activeMesh: StrokeMesh? = null
     private var cursorMesh: StrokeMesh? = null
     private var cursorKey: Float = -1f
+    private var maskQuadMesh: StrokeMesh? = null
 
     private val identityBones = FloatArray(16).also {
         it[0] = 1f
@@ -120,7 +122,7 @@ class CanvasRenderer {
             drawOnionSkins(layer, document, frame, onion, minWorldWidth)
 
             applyBlend(layer.blendMode)
-            val masks = document.maskLayersFor(layer)
+            val masks = document.masksOf(layer).filter { it.enabled }
             if (masks.isNotEmpty()) beginMask(masks, document, frame, minWorldWidth)
             for (stroke in layer.drawingAt(frame)) {
                 val material = document.material(stroke.materialId) ?: document.materials.firstOrNull()
@@ -258,50 +260,96 @@ class CanvasRenderer {
      * Clips the next draws to the mask layers' content using the stencil
      * buffer. Each mask gets its own stencil bit (up to [MAX_LAYER_MASKS]), so
      * overlapping strokes inside one mask still count once, and the masked
-     * layer passes only where every mask landed.
+     * layer passes only where every mask landed. An inverted mask sets its bit
+     * everywhere and clears it where the mask draws.
      *
      * A surface without a stencil buffer ignores these calls, so the masked
      * layer simply draws unmasked there.
      */
     private fun beginMask(
-        masks: List<Layer>,
+        masks: List<LayerMask>,
         document: Document,
         frame: Int,
         minWorldWidth: Float,
     ) {
-        val count = masks.size.coerceIn(1, MAX_LAYER_MASKS)
+        val resolved = masks.mapNotNull { entry ->
+            document.layer(entry.layerId)?.let { entry to it }
+        }
+        if (resolved.isEmpty()) return
+        val count = resolved.size.coerceAtMost(MAX_LAYER_MASKS)
         GLES30.glEnable(GLES30.GL_STENCIL_TEST)
         GLES30.glStencilMask(0xFF)
         GLES30.glClearStencil(0)
         GLES30.glClear(GLES30.GL_STENCIL_BUFFER_BIT)
         GLES30.glColorMask(false, false, false, false)
-        GLES30.glStencilOp(GLES30.GL_KEEP, GLES30.GL_KEEP, GLES30.GL_REPLACE)
         for (k in 0 until count) {
+            val (entry, maskLayer) = resolved[k]
             val bit = 1 shl k
             GLES30.glStencilMask(bit)
             GLES30.glStencilFunc(GLES30.GL_ALWAYS, bit, 0xFF)
-            for (stroke in masks[k].drawingAt(frame)) {
-                val material = document.material(stroke.materialId)
-                    ?: document.materials.firstOrNull() ?: continue
-                if (stroke.closed || stroke.fillOnly) {
-                    drawFill(stroke, material.fillColorArgb, 1f)
-                }
-                if (!stroke.fillOnly) {
-                    drawStroke(
-                        stroke = stroke,
-                        material = material,
-                        color = material.strokeColorArgb,
-                        width = max(stroke.settings.width, minWorldWidth),
-                        highlight = false,
-                        alpha = 1f,
-                    )
-                }
+            GLES30.glStencilOp(GLES30.GL_KEEP, GLES30.GL_KEEP, GLES30.GL_REPLACE)
+            if (entry.invert) {
+                // Fill the bit first, then clear it where the mask draws, so
+                // an inverted mask passes outside its artwork.
+                drawMaskQuad()
+                GLES30.glStencilFunc(GLES30.GL_ALWAYS, 0, 0xFF)
             }
+            drawMaskContent(maskLayer, document, frame, minWorldWidth)
         }
         GLES30.glStencilMask(0xFF)
         GLES30.glColorMask(true, true, true, true)
         GLES30.glStencilFunc(GLES30.GL_EQUAL, (1 shl count) - 1, 0xFF)
         GLES30.glStencilOp(GLES30.GL_KEEP, GLES30.GL_KEEP, GLES30.GL_KEEP)
+    }
+
+    /** Draws one mask layer's fills and strokes; colour writes are off. */
+    private fun drawMaskContent(
+        maskLayer: Layer,
+        document: Document,
+        frame: Int,
+        minWorldWidth: Float,
+    ) {
+        for (stroke in maskLayer.drawingAt(frame)) {
+            val material = document.material(stroke.materialId)
+                ?: document.materials.firstOrNull() ?: continue
+            if (stroke.closed || stroke.fillOnly) {
+                drawFill(stroke, material.fillColorArgb, 1f)
+            }
+            if (!stroke.fillOnly) {
+                drawStroke(
+                    stroke = stroke,
+                    material = material,
+                    color = material.strokeColorArgb,
+                    width = max(stroke.settings.width, minWorldWidth),
+                    highlight = false,
+                    alpha = 1f,
+                )
+            }
+        }
+    }
+
+    /** Covers the canvas with a quad so an inverted mask can pre-fill its bit. */
+    private fun drawMaskQuad() {
+        val mesh = maskQuadMesh ?: StrokeMesh().also { created ->
+            created.upload(maskQuadData())
+            maskQuadMesh = created
+        }
+        GLES30.glUniform1f(uAlpha, 1f)
+        setInk(roughness = 0f, bleed = 0f, seed = 0f)
+        mesh.draw()
+    }
+
+    private fun maskQuadData(): RibbonTessellator.MeshData {
+        val verts = FloatArray(4 * RibbonTessellator.FLOATS_PER_VERTEX)
+        val indices = IntArray(6)
+        val s = 1_000_000f
+        writeVertex(verts, 0, -s, -s, 0f, 1f, 1f, 1f, 1f)
+        writeVertex(verts, 1, s, -s, 0f, 1f, 1f, 1f, 1f)
+        writeVertex(verts, 2, -s, s, 0f, 1f, 1f, 1f, 1f)
+        writeVertex(verts, 3, s, s, 0f, 1f, 1f, 1f, 1f)
+        indices[0] = 0; indices[1] = 1; indices[2] = 2
+        indices[3] = 1; indices[4] = 3; indices[5] = 2
+        return RibbonTessellator.MeshData(verts, indices)
     }
 
     private fun endMask() {
@@ -327,6 +375,8 @@ class CanvasRenderer {
         cursorMesh?.release()
         cursorMesh = null
         cursorKey = -1f
+        maskQuadMesh?.release()
+        maskQuadMesh = null
         imageRenderer.release()
         if (program != 0) {
             GLES30.glDeleteProgram(program)
