@@ -13,7 +13,7 @@ Status values:
 |---|---|---|
 | Brush tool — freehand drawing, Draw brush presets | partial | Basic Brush + 4 presets (Pencil, Ink, Bleeding Ink, Marker); custom assets missing |
 | Erase tool — soft/hard dissolve, point eraser, stroke eraser | partial | Sample/point radius erase only |
-| Fill tool — fill enclosed areas | partial | Single closed area + RegionFill fallback |
+| Fill tool — fill enclosed areas | partial | Closed-outline fill + RegionFill fallback with live region preview and gap closure; other Blender fill options remaining |
 | Trim tool — delete points between intersections, flat caps, threshold | built | Implemented |
 | Carver tool — lasso cut, holes, separate fill islands | partial | Active-layer option works; missing Keep Caps |
 | Eyedropper — sample to material, palette, brush | partial | Adopts existing material only |

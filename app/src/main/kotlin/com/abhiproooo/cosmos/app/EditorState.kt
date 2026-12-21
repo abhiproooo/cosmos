@@ -179,6 +179,13 @@ class EditorState {
     /** Carver: restrict carving to the active layer, like the tool's Active Layer option. */
     var carverActiveLayerOnly by mutableStateOf(true)
 
+    /** Fill: bridges breaks up to this distance (world units) in open outlines. */
+    var fillGap by mutableFloatStateOf(0f)
+
+    /** Outline of the region a Fill release would create, for the live overlay. */
+    var fillPreview by mutableStateOf<List<Vec2>?>(null)
+        private set
+
     var interpolateAllLayers by mutableStateOf(false)
     var interpolateOnlySelected by mutableStateOf(false)
     var interpolateExcludeBreakdowns by mutableStateOf(true)
@@ -2093,9 +2100,66 @@ class EditorState {
     }
 
     /**
+     * Geometry a Fill tap would create. Shared by [fillAt] and the live
+     * preview so both always agree.
+     */
+    private data class FillTarget(
+        val outer: List<StrokePoint>,
+        val holes: List<List<StrokePoint>>,
+        val insertAt: Int,
+    )
+
+    private fun fillTargetAt(world: Vec2): FillTarget? {
+        val layer = activeLayer() ?: return null
+        val drawing = strokesOf(layer)
+        val boundaryHit = drawing.asReversed().firstOrNull { stroke ->
+            if (stroke.fillOnly || !stroke.closed || stroke.points.size < 3) return@firstOrNull false
+            val outline = stroke.expandedPoints()
+            outline.size >= 3 && containsPoint(outline, world)
+        }
+        if (boundaryHit != null) {
+            val outline = boundaryHit.expandedPoints()
+            val z = outline.firstOrNull()?.position?.z ?: 0f
+            return FillTarget(
+                outer = outline.map { p ->
+                    StrokePoint(Vec3(p.position.x, p.position.y, z), p.pressure)
+                },
+                holes = emptyList(),
+                insertAt = drawing.indexOf(boundaryHit).coerceAtLeast(0),
+            )
+        }
+        val regions = RegionFill.findRegions(
+            strokes = drawing.filterNot { it.fillOnly },
+            seed = world,
+            precision = 256,
+            gap = fillGap,
+        )
+        val region = regions.firstOrNull { it.outer.size >= 3 && !it.touchesBorder }
+            ?: return null
+        val z = drawing.firstOrNull()?.points?.firstOrNull()?.position?.z ?: 0f
+        return FillTarget(
+            outer = region.outer.map { StrokePoint(Vec3(it.x, it.y, z), 1f) },
+            holes = region.holes.map { hole ->
+                hole.map { StrokePoint(Vec3(it.x, it.y, z), 1f) }
+            },
+            insertAt = 0,
+        )
+    }
+
+    /** Outlines the region under the cursor while the Fill tool is held. */
+    fun previewFillAt(world: Vec2) {
+        fillPreview = fillTargetAt(world)?.outer?.map { it.xy() }
+    }
+
+    fun clearFillPreview() {
+        fillPreview = null
+    }
+
+    /**
      * Fill tool. A tap inside a single closed stroke reuses that outline; a tap
      * inside a region bounded by several strokes rasterises the visible
      * boundary and traces the enclosed region (Blender's pixel solver idea).
+     * [fillGap] bridges small breaks so open outlines can fill too.
      */
     fun fillAt(world: Vec2): Boolean {
         val layer = activeLayer() ?: return false
@@ -2112,71 +2176,33 @@ class EditorState {
             notice = "Material is locked"
             return false
         }
+        val target = fillTargetAt(world)
+        if (target == null) {
+            notice = "No closed region under cursor"
+            return false
+        }
         val drawing = strokesOf(layer)
-        val fillSettings = com.abhiproooo.cosmos.core.StrokeSettings(
-            width = 0f,
-            colorArgb = material.fillColorArgb,
+        val fill = Stroke(
+            id = newStrokeId(),
+            points = target.outer,
+            settings = com.abhiproooo.cosmos.core.StrokeSettings(
+                width = 0f,
+                colorArgb = material.fillColorArgb,
+            ),
+            materialId = material.id,
+            closed = true,
+            fillOnly = true,
+            holes = target.holes,
         )
-
-        val boundaryHit = drawing.asReversed().firstOrNull { stroke ->
-            if (stroke.fillOnly || !stroke.closed || stroke.points.size < 3) return@firstOrNull false
-            val outline = stroke.expandedPoints()
-            outline.size >= 3 && containsPoint(outline, world)
-        }
-        val boundaryOutline = boundaryHit?.expandedPoints()
-
-        val fill: Stroke
-        val insertAt: Int
-        if (boundaryHit != null && boundaryOutline != null) {
-            val boundary = boundaryHit
-            val z = boundaryOutline.firstOrNull()?.position?.z ?: 0f
-            fill = Stroke(
-                id = newStrokeId(),
-                points = boundaryOutline.map { p ->
-                    StrokePoint(Vec3(p.position.x, p.position.y, z), p.pressure)
-                },
-                settings = fillSettings,
-                materialId = material.id,
-                closed = true,
-                fillOnly = true,
-            )
-            insertAt = drawing.indexOf(boundary).coerceAtLeast(0)
-        } else {
-            val regions = RegionFill.findRegions(
-                strokes = drawing.filterNot { it.fillOnly },
-                seed = world,
-                precision = 256,
-            )
-            val region = regions.firstOrNull { it.outer.size >= 3 && !it.touchesBorder }
-            if (region == null) {
-                notice = "No closed region under cursor"
-                return false
-            }
-            val z = drawing.firstOrNull()?.points?.firstOrNull()?.position?.z ?: 0f
-            fill = Stroke(
-                id = newStrokeId(),
-                points = region.outer.map { StrokePoint(Vec3(it.x, it.y, z), 1f) },
-                settings = fillSettings,
-                materialId = material.id,
-                closed = true,
-                fillOnly = true,
-                holes = region.holes.map { hole ->
-                    hole.map { StrokePoint(Vec3(it.x, it.y, z), 1f) }
-                },
-            )
-            insertAt = 0
-        }
-
         if (drawing.any { it.fillOnly && it.points == fill.points && it.holes == fill.holes }) {
             notice = "Region already filled"
             return false
         }
-
         mutate { doc ->
             doc.editDrawing(layer.id, currentFrame) { strokes ->
                 val list = strokes.toMutableList()
                 if (list.none { it.id == fill.id }) {
-                    list.add(insertAt.coerceIn(0, list.size), fill)
+                    list.add(target.insertAt.coerceIn(0, list.size), fill)
                 }
                 list
             }

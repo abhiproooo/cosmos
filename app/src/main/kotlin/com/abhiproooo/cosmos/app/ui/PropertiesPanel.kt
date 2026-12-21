@@ -760,6 +760,27 @@ private fun ToolTab(state: EditorState) {
             )
         }
 
+        Tool.FILL -> {
+            PropertyRow("Gap Close") {
+                NumberField(
+                    value = state.fillGap,
+                    onChange = { state.fillGap = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    min = 0f,
+                    max = 40f,
+                    step = 1f,
+                    decimals = 1,
+                    suffix = " px",
+                )
+            }
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = "Drag to preview the region under the cursor; release to fill it. Gap Close bridges small breaks in open outlines; closed shapes still fill straight from their outline.",
+                fontSize = 10.sp,
+                color = Blender.textFaint,
+            )
+        }
+
         Tool.CARVER -> {
             CheckRow("Active Layer", state.carverActiveLayerOnly) {
                 state.carverActiveLayerOnly = !state.carverActiveLayerOnly

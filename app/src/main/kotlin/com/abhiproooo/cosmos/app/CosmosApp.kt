@@ -126,7 +126,7 @@ fun CosmosApp(state: EditorState) {
                     factory = { canvasView },
                     modifier = Modifier.fillMaxSize(),
                 )
-                SelectionOverlay(state)
+                SelectionOverlay(state, canvasView::worldToScreen)
                 PointEditOverlay(state, canvasView::worldToScreen)
                 CurveOverlay(state, canvasView::worldToScreen)
                 ShapeTweakOverlay(state, canvasView::worldToScreen)
@@ -164,11 +164,31 @@ fun CosmosApp(state: EditorState) {
 }
 
 @Composable
-private fun SelectionOverlay(state: EditorState) {
-    val polygon = state.marquee ?: return
+private fun SelectionOverlay(state: EditorState, worldToScreen: (Vec2) -> Vec2) {
+    val polygon = state.marquee
+    val fillPreview = state.fillPreview
+    if (polygon == null && fillPreview == null) return
     val cutting = state.activeTool == Tool.TRIM || state.activeTool == Tool.CARVER
     Canvas(modifier = Modifier.fillMaxSize()) {
-        if (polygon.size < 2) return@Canvas
+        if (fillPreview != null && fillPreview.size >= 2) {
+            val path = Path()
+            val first = worldToScreen(fillPreview[0])
+            path.moveTo(first.x, first.y)
+            for (i in 1 until fillPreview.size) {
+                val p = worldToScreen(fillPreview[i])
+                path.lineTo(p.x, p.y)
+            }
+            path.close()
+            drawPath(
+                path = path,
+                color = Blender.accentLight,
+                style = Stroke(
+                    width = 1.4.dp.toPx(),
+                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(5f, 4f)),
+                ),
+            )
+        }
+        if (polygon == null || polygon.size < 2) return@Canvas
         val path = Path()
         path.moveTo(polygon[0].x, polygon[0].y)
         for (i in 1 until polygon.size) path.lineTo(polygon[i].x, polygon[i].y)

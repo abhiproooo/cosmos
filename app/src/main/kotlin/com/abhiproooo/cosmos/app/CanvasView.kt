@@ -76,6 +76,7 @@ class CanvasView(
     private var lastCentroidX = 0f
     private var lastCentroidY = 0f
     private var lastSpan = 0f
+    private var lastFillPreview: Vec2? = null
 
     init {
         setEGLContextClientVersion(3)
@@ -141,6 +142,8 @@ class CanvasView(
                 state.cancelPointEdit()
                 state.marquee = null
                 marqueeScreen = ArrayList()
+                state.clearFillPreview()
+                lastFillPreview = null
                 state.endTweakDrag()
                 gesturing = false
             }
@@ -194,6 +197,19 @@ class CanvasView(
         }
     }
 
+    /** Updates the Fill preview, throttled to a few pixels of finger travel. */
+    private fun previewFill(world: Vec2) {
+        val last = lastFillPreview
+        if (last != null) {
+            val reach = 4f / camera.zoom
+            val dx = world.x - last.x
+            val dy = world.y - last.y
+            if (dx * dx + dy * dy < reach * reach) return
+        }
+        lastFillPreview = world
+        state.previewFillAt(world)
+    }
+
     private fun beginTool(event: MotionEvent) {
         if (state.activeTool != Tool.SHAPE_POLYLINE && polylinePoints.isNotEmpty()) {
             commitPolyline(closed = false)
@@ -216,7 +232,10 @@ class CanvasView(
             Tool.BRUSH -> beginFreehand(event)
             Tool.SHAPE_CURVE -> beginCurveInput(event, world)
             Tool.ERASE -> state.eraseAt(world, eraseRadius())
-            Tool.FILL -> state.fillAt(world)
+            Tool.FILL -> {
+                lastFillPreview = null
+                previewFill(world)
+            }
             Tool.EYEDROPPER -> state.pickMaterialAt(world, 14f / camera.zoom)
             Tool.CURSOR -> state.cursorWorld = world
             Tool.SELECT_TWEAK -> {
@@ -271,6 +290,7 @@ class CanvasView(
             Tool.BRUSH -> appendFreehand(event)
             Tool.SHAPE_CURVE -> updateCurveInput(event, world)
             Tool.ERASE -> state.eraseAt(world, eraseRadius())
+            Tool.FILL -> previewFill(world)
             Tool.CURSOR -> state.cursorWorld = world
             Tool.SELECT_TWEAK -> {
                 if (!state.editMode) {
@@ -327,6 +347,11 @@ class CanvasView(
             Tool.TRIM -> commitCutLasso(trim = true)
             Tool.CARVER -> commitCutLasso(trim = false)
             Tool.INTERPOLATE -> state.commitInterpolation()
+            Tool.FILL -> {
+                state.fillAt(world)
+                state.clearFillPreview()
+                lastFillPreview = null
+            }
             Tool.SELECT_TWEAK -> {
                 if (state.editMode) {
                     if (state.editSelectMode == EditSelectMode.STROKES) {

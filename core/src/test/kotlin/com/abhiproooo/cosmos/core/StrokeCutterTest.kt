@@ -226,4 +226,24 @@ class RegionFillTest {
         val regions = RegionFill.findRegions(strokes, seed = Vec2(50f, 50f), precision = 128)
         assertTrue(regions.isEmpty())
     }
+
+    @Test
+    fun `gap closure bridges a small break in an open outline`() {
+        // A square ring with an 8-unit break in its left edge.
+        val stroke = Stroke(
+            id = 1L,
+            points = listOf(pt(0f, 0f), pt(40f, 0f), pt(40f, 40f), pt(0f, 40f), pt(0f, 8f)),
+            settings = StrokeSettings(width = 2f),
+        )
+        val open = RegionFill.findRegions(listOf(stroke), seed = Vec2(20f, 20f), precision = 128)
+        assertTrue(open.isEmpty())
+        val bridged = RegionFill.findRegions(
+            listOf(stroke),
+            seed = Vec2(20f, 20f),
+            precision = 128,
+            gap = 12f,
+        )
+        assertEquals(1, bridged.size)
+        assertFalse(bridged.first().touchesBorder)
+    }
 }
