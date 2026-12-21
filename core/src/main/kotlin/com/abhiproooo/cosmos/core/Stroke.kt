@@ -117,6 +117,29 @@ data class Stroke(
     )
 
     /**
+     * Scales then rotates every point, hole and curve handle around [origin].
+     * Rotation is in degrees; z depth is unchanged.
+     */
+    fun transformed(
+        origin: Vec2,
+        scaleX: Float,
+        scaleY: Float,
+        rotationDegrees: Float,
+    ): Stroke {
+        fun map(p: Vec3): Vec3 {
+            val q = transformPoint(
+                Vec2(p.x, p.y), origin, scaleX, scaleY, rotationDegrees,
+            )
+            return Vec3(q.x, q.y, p.z)
+        }
+        return copy(
+            points = points.map { it.copy(position = map(it.position)) },
+            holes = holes.map { hole -> hole.map { it.copy(position = map(it.position)) } },
+            curve = curve?.transformed(origin, scaleX, scaleY, rotationDegrees),
+        )
+    }
+
+    /**
      * Replaces the sampled points. A curve no longer matches the new points, so
      * it is dropped and the stroke continues as a polyline.
      */

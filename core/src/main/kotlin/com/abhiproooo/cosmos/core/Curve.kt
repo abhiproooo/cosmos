@@ -91,6 +91,28 @@ data class CurveData(
             )
         }
     )
+
+    /**
+     * Scales then rotates every point and handle around [origin]. Rotation is
+     * in degrees, positive counter-clockwise in drawing space.
+     */
+    fun transformed(
+        origin: Vec2,
+        scaleX: Float,
+        scaleY: Float,
+        rotationDegrees: Float,
+    ): CurveData {
+        fun map(p: Vec2): Vec2 = transformPoint(p, origin, scaleX, scaleY, rotationDegrees)
+        return copy(
+            points = points.map { p ->
+                p.copy(
+                    position = map(p.position),
+                    left = map(p.left),
+                    right = map(p.right),
+                )
+            }
+        )
+    }
 }
 
 /**

@@ -144,6 +144,7 @@ class CanvasView(
                 marqueeScreen = ArrayList()
                 state.clearFillPreview()
                 lastFillPreview = null
+                state.cancelTransform()
                 state.endTweakDrag()
                 gesturing = false
             }
@@ -197,6 +198,10 @@ class CanvasView(
         }
     }
 
+    /** World position of the transform box's rotation grip (26 dp above the box). */
+    private fun rotateHandleWorld(box: EditorState.Bounds): Vec2 =
+        Vec2(box.center.x, box.minY - 26f * resources.displayMetrics.density / camera.zoom)
+
     /** Updates the Fill preview, throttled to a few pixels of finger travel. */
     private fun previewFill(world: Vec2) {
         val last = lastFillPreview
@@ -242,7 +247,16 @@ class CanvasView(
                 if (state.editMode) {
                     when (state.editSelectMode) {
                         EditSelectMode.STROKES -> {
-                            if (state.tapStrokeForMove(world, 12f / camera.zoom)) {
+                            val box = state.selectionBounds()
+                            val rotate = box?.let { rotateHandleWorld(it) }
+                            val handle = if (rotate != null) {
+                                state.transformHandleAt(world, 18f / camera.zoom, rotate)
+                            } else {
+                                null
+                            }
+                            if (handle != null) {
+                                state.beginTransform(handle, world)
+                            } else if (state.tapStrokeForMove(world, 12f / camera.zoom)) {
                                 state.beginTweakDrag(world)
                             }
                         }
@@ -296,7 +310,7 @@ class CanvasView(
                 if (!state.editMode) {
                     state.dragTweak(world)
                 } else if (state.editSelectMode == EditSelectMode.STROKES) {
-                    state.dragTweak(world)
+                    if (state.isTransformActive()) state.dragTransform(world) else state.dragTweak(world)
                 } else if (state.isPointDragActive()) {
                     state.dragSelectedPoints(world)
                 }
@@ -355,7 +369,7 @@ class CanvasView(
             Tool.SELECT_TWEAK -> {
                 if (state.editMode) {
                     if (state.editSelectMode == EditSelectMode.STROKES) {
-                        state.endTweakDrag()
+                        if (state.isTransformActive()) state.endTransform() else state.endTweakDrag()
                     } else {
                         state.endPointEdit()
                     }

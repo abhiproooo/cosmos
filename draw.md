@@ -103,7 +103,7 @@ Status values:
 
 | Area | Blender features | Status | Notes |
 |---|---|---|---|
-| Edit Mode | point/segment editing, curve editing, welding, close, smoothing, transforms, mirror, duplicate, split, clean up, set start point | partial | Points / Strokes / Segments select modes; point & segment edit, curve edit, weld, close; transforms/mirror/duplicate/clean up missing |
+| Edit Mode | point/segment editing, curve editing, welding, close, smoothing, transforms, mirror, duplicate, split, clean up, set start point | partial | Points / Strokes / Segments select modes; point & segment edit, curve edit, weld, close, transform box (scale/rotate/move in Strokes mode); mirror/duplicate/split/clean up missing |
 | Sculpt Mode | grab, push, smooth, thickness brushes | remaining | Not implemented |
 | Vertex Paint Mode | paint color attributes on strokes/fills | remaining | Not implemented |
 | Weight Paint Mode | paint weights for rigging | remaining | Not implemented |

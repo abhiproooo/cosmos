@@ -126,3 +126,24 @@ class Mat4(private val e: FloatArray) {
         }
     }
 }
+
+/**
+ * Scales then rotates [p] around [origin]. Rotation is in degrees and is
+ * positive from +X toward +Y (clockwise on screen, counter-clockwise in a
+ * Y-up sense). Used by the transform box and by curve/stroke transforms.
+ */
+fun transformPoint(
+    p: Vec2,
+    origin: Vec2,
+    scaleX: Float,
+    scaleY: Float,
+    rotationDegrees: Float,
+): Vec2 {
+    val dx = (p.x - origin.x) * scaleX
+    val dy = (p.y - origin.y) * scaleY
+    if (rotationDegrees == 0f) return Vec2(origin.x + dx, origin.y + dy)
+    val rad = rotationDegrees * kotlin.math.PI / 180.0
+    val c = kotlin.math.cos(rad).toFloat()
+    val s = kotlin.math.sin(rad).toFloat()
+    return Vec2(origin.x + dx * c - dy * s, origin.y + dx * s + dy * c)
+}

@@ -2520,6 +2520,153 @@ class EditorState {
         }
     }
 
+    // ------------------------------------------------------- transform box
+
+    /** Axis-aligned world bounds of a selection. */
+    data class Bounds(val minX: Float, val minY: Float, val maxX: Float, val maxY: Float) {
+        val center: Vec2 get() = Vec2((minX + maxX) * 0.5f, (minY + maxY) * 0.5f)
+        val width: Float get() = maxX - minX
+        val height: Float get() = maxY - minY
+        val isEmpty: Boolean get() = maxX < minX || maxY < minY
+    }
+
+    /** The part of the transform box a drag started on. */
+    enum class TransformHandle { TOP_LEFT, TOP_RIGHT, BOTTOM_LEFT, BOTTOM_RIGHT, ROTATE }
+
+    private var transformBase: Document? = null
+    private var transformHandle: TransformHandle? = null
+    private var transformAnchor: Vec2? = null
+    private var transformStartVector: Vec2? = null
+
+    /** Bounds of the selected strokes' rendered geometry, or null when none. */
+    fun selectionBounds(): Bounds? {
+        val layer = activeLayer() ?: return null
+        var minX = Float.MAX_VALUE
+        var minY = Float.MAX_VALUE
+        var maxX = -Float.MAX_VALUE
+        var maxY = -Float.MAX_VALUE
+        for (stroke in strokesOf(layer)) {
+            if (stroke.id !in selectedStrokeIds) continue
+            for (p in stroke.expandedPoints()) {
+                if (p.position.x < minX) minX = p.position.x
+                if (p.position.y < minY) minY = p.position.y
+                if (p.position.x > maxX) maxX = p.position.x
+                if (p.position.y > maxY) maxY = p.position.y
+            }
+        }
+        return if (minX > maxX || minY > maxY) null else Bounds(minX, minY, maxX, maxY)
+    }
+
+    /**
+     * Nearest transform-box handle to [world], or null. [rotateHandle] is the
+     * world position of the rotation grip drawn by the overlay.
+     */
+    fun transformHandleAt(
+        world: Vec2,
+        radius: Float,
+        rotateHandle: Vec2,
+    ): TransformHandle? {
+        val box = selectionBounds() ?: return null
+        val r2 = radius * radius
+        fun near(p: Vec2): Boolean {
+            val dx = p.x - world.x
+            val dy = p.y - world.y
+            return dx * dx + dy * dy <= r2
+        }
+        return when {
+            near(rotateHandle) -> TransformHandle.ROTATE
+            near(Vec2(box.minX, box.minY)) -> TransformHandle.TOP_LEFT
+            near(Vec2(box.maxX, box.minY)) -> TransformHandle.TOP_RIGHT
+            near(Vec2(box.minX, box.maxY)) -> TransformHandle.BOTTOM_LEFT
+            near(Vec2(box.maxX, box.maxY)) -> TransformHandle.BOTTOM_RIGHT
+            else -> null
+        }
+    }
+
+    fun isTransformActive(): Boolean = transformBase != null
+
+    /**
+     * Starts a scale (corner) or rotate (grip) drag of the selected strokes.
+     * A corner scales away from the opposite corner; the rotate grip turns
+     * around the box centre.
+     */
+    fun beginTransform(handle: TransformHandle, world: Vec2): Boolean {
+        val box = selectionBounds() ?: return false
+        val layer = activeLayer() ?: return false
+        if (layer.locked || selectedStrokeIds.isEmpty()) return false
+        val anchor = when (handle) {
+            TransformHandle.TOP_LEFT -> Vec2(box.maxX, box.maxY)
+            TransformHandle.TOP_RIGHT -> Vec2(box.minX, box.maxY)
+            TransformHandle.BOTTOM_LEFT -> Vec2(box.maxX, box.minY)
+            TransformHandle.BOTTOM_RIGHT -> Vec2(box.minX, box.minY)
+            TransformHandle.ROTATE -> box.center
+        }
+        transformBase = document
+        transformHandle = handle
+        transformAnchor = anchor
+        transformStartVector = Vec2(world.x - anchor.x, world.y - anchor.y)
+        return true
+    }
+
+    /** Applies the drag's scale/rotation to the selection from the drag's snapshot. */
+    fun dragTransform(world: Vec2) {
+        val base = transformBase ?: return
+        val handle = transformHandle ?: return
+        val anchor = transformAnchor ?: return
+        val startVec = transformStartVector ?: return
+        val layer = activeLayer() ?: return
+        val current = Vec2(world.x - anchor.x, world.y - anchor.y)
+        var scaleX = 1f
+        var scaleY = 1f
+        var rotation = 0f
+        if (handle == TransformHandle.ROTATE) {
+            if (current.length() < 1e-3f || startVec.length() < 1e-3f) return
+            val a0 = atan2(startVec.y, startVec.x)
+            val a1 = atan2(current.y, current.x)
+            rotation = Math.toDegrees((a1 - a0).toDouble()).toFloat()
+        } else {
+            scaleX = if (abs(startVec.x) < 1e-3f) 1f else current.x / startVec.x
+            scaleY = if (abs(startVec.y) < 1e-3f) 1f else current.y / startVec.y
+            // Keep the box from flipping through the anchor.
+            scaleX = scaleX.coerceIn(0.02f, 50f)
+            scaleY = scaleY.coerceIn(0.02f, 50f)
+        }
+        if (abs(scaleX - 1f) < 1e-4f && abs(scaleY - 1f) < 1e-4f && abs(rotation) < 1e-4f) return
+        val ids = selectedStrokeIds
+        document = base.editDrawing(layer.id, currentFrame) { list ->
+            list.map { s ->
+                if (s.id in ids && base.material(s.materialId)?.locked != true) {
+                    s.transformed(anchor, scaleX, scaleY, rotation)
+                } else {
+                    s
+                }
+            }
+        }
+        revision++
+    }
+
+    /** Commits the transform as one undo step. */
+    fun endTransform() {
+        val base = transformBase ?: return
+        resetTransformState()
+        if (document !== base) pushUndo(base)
+    }
+
+    /** Restores the pre-drag document and drops the transform. */
+    fun cancelTransform() {
+        val base = transformBase ?: return
+        resetTransformState()
+        document = base
+        revision++
+    }
+
+    private fun resetTransformState() {
+        transformBase = null
+        transformHandle = null
+        transformAnchor = null
+        transformStartVector = null
+    }
+
     // ------------------------------------------------------- trim / carver
 
     /** Trim: deletes points inside the lasso, snapping both cuts to crossings. */
