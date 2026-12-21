@@ -3,12 +3,16 @@ package com.abhiproooo.cosmos.render.gl
 import android.opengl.GLES30
 import com.abhiproooo.cosmos.core.Document
 import com.abhiproooo.cosmos.core.FillTessellator
+import com.abhiproooo.cosmos.core.Layer
 import com.abhiproooo.cosmos.core.LineType
 import com.abhiproooo.cosmos.core.Material
+import com.abhiproooo.cosmos.core.OnionSkinSettings
 import com.abhiproooo.cosmos.core.RibbonTessellator
 import com.abhiproooo.cosmos.core.StampTessellator
 import com.abhiproooo.cosmos.core.Stroke
 import com.abhiproooo.cosmos.core.expandedPoints
+import com.abhiproooo.cosmos.core.onionSkins
+import kotlin.math.abs
 import kotlin.math.max
 
 /**
@@ -73,6 +77,7 @@ class CanvasRenderer {
         cursorY: Float?,
         zoom: Float,
         minStrokeScreenPx: Float = 0f,
+        onion: OnionSkinSettings = OnionSkinSettings(),
     ) {
         if (program == 0) return
 
@@ -104,6 +109,10 @@ class CanvasRenderer {
                 setInk(roughness = 0f, bleed = 0f, seed = 0f)
                 continue
             }
+
+            // Ghosts of this layer's neighbouring keys sit under its own
+            // current drawing but over the layers below it.
+            drawOnionSkins(layer, document, frame, onion, minWorldWidth)
 
             for (stroke in layer.drawingAt(frame)) {
                 val material = document.material(stroke.materialId) ?: document.materials.firstOrNull()
@@ -162,6 +171,59 @@ class CanvasRenderer {
 
         GLES30.glBindVertexArray(0)
     }
+
+    /**
+     * Draws the ghost drawings around the current one for one layer:
+     * neighbouring keys are tinted (red before, green after) and faded,
+     * furthest first. Ghosts use synthetic stroke ids so they never share a
+     * cache entry with the real artwork, and their meshes are reused across
+     * frames like normal strokes.
+     */
+    private fun drawOnionSkins(
+        layer: Layer,
+        document: Document,
+        frame: Int,
+        onion: OnionSkinSettings,
+        minWorldWidth: Float,
+    ) {
+        if (!onion.enabled || onion.opacity <= 0.001f) return
+        if (onion.before <= 0 && onion.after <= 0) return
+        val base = onion.opacity.coerceIn(0f, 1f)
+        for (ghost in layer.onionSkins(frame, onion.before, onion.after)) {
+            val level = abs(ghost.offset).coerceAtLeast(1)
+            val alpha = (base / level).coerceIn(0f, 1f)
+            if (alpha <= 0.001f) continue
+            val tint = if (ghost.offset < 0) onion.beforeColorArgb else onion.afterColorArgb
+            for (source in ghost.key.strokes) {
+                val material = document.material(source.materialId)
+                    ?: document.materials.firstOrNull() ?: continue
+                if (!material.visible) continue
+                val stroke = source.copy(id = onionGhostId(source.id, ghost.offset < 0))
+                if (stroke.closed && (material.fillEnabled || stroke.fillOnly)) {
+                    drawFill(stroke, tint, alpha * layer.fillOpacity)
+                }
+                if (!stroke.fillOnly && material.strokeEnabled) {
+                    drawStroke(
+                        stroke = stroke,
+                        material = material,
+                        color = tint,
+                        width = max(source.settings.width, minWorldWidth),
+                        highlight = false,
+                        alpha = alpha * layer.lineOpacity * source.settings.opacity,
+                    )
+                }
+            }
+        }
+    }
+
+    /**
+     * Cache id for an onion-skin copy of a stroke. The high bits keep ghosts
+     * apart from real stroke ids; a collision would only cost a
+     * re-tessellation, never draw the wrong mesh, because cache entries also
+     * compare a geometry hash.
+     */
+    private fun onionGhostId(id: Long, before: Boolean): Long =
+        id xor (if (before) 0x6E00000000000000L else 0x6F00000000000000L)
 
     fun release() {
         for (entry in strokeMeshes.values) entry.mesh.release()

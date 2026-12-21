@@ -108,6 +108,6 @@ Status values:
 | Vertex Paint Mode | paint color attributes on strokes/fills | remaining | Not implemented |
 | Weight Paint Mode | paint weights for rigging | remaining | Not implemented |
 | Object Mode | Trace Image to Grease Pencil | remaining | Not implemented |
-| Layers | onion skinning, masks, blend modes, opacity, line/fill opacity, tint, transform, reference | partial | Layers, opacity keys, reference images, line/fill opacity exist; onion skin/masks/blend modes remaining |
+| Layers | onion skinning, masks, blend modes, opacity, line/fill opacity, tint, transform, reference | partial | Layers, opacity keys, reference images, line/fill opacity, onion skinning exist; masks/blend modes/tint/transform remaining |
 | Modifiers | thickness/noise/offset/mirror/array/shrinkwrap/time | remaining | Not implemented |
 | Import/Export | SVG, PDF, images, Alembic | remaining | Not implemented |

@@ -344,6 +344,53 @@ private fun LayerTab(state: EditorState) {
         SmallAction("Opacity Key") { state.insertKeyframe() }
         SmallAction("Del Opacity") { state.deleteKeyframe() }
     }
+
+    Spacer(modifier = Modifier.height(8.dp))
+    SectionHeader("Onion Skin")
+    CheckRow(
+        label = "Show Onion Skin",
+        checked = state.onionSkinEnabled,
+        onClick = { state.onionSkinEnabled = !state.onionSkinEnabled },
+    )
+    PropertyRow("Before") {
+        NumberField(
+            value = state.onionSkinBefore.toFloat(),
+            onChange = { state.onionSkinBefore = it.toInt().coerceIn(0, 8) },
+            modifier = Modifier.fillMaxWidth(),
+            min = 0f,
+            max = 8f,
+            step = 1f,
+            decimals = 0,
+        )
+    }
+    PropertyRow("After") {
+        NumberField(
+            value = state.onionSkinAfter.toFloat(),
+            onChange = { state.onionSkinAfter = it.toInt().coerceIn(0, 8) },
+            modifier = Modifier.fillMaxWidth(),
+            min = 0f,
+            max = 8f,
+            step = 1f,
+            decimals = 0,
+        )
+    }
+    PropertyRow("Opacity") {
+        NumberField(
+            value = state.onionSkinOpacity,
+            onChange = { state.onionSkinOpacity = it },
+            modifier = Modifier.fillMaxWidth(),
+            min = 0.05f,
+            max = 1f,
+            step = 0.05f,
+            decimals = 2,
+        )
+    }
+    Text(
+        text = "Ghosts of the previous and next drawing keys, red before and green after.",
+        fontSize = 10.sp,
+        color = Blender.textFaint,
+        modifier = Modifier.padding(top = 2.dp),
+    )
 }
 
 @Composable

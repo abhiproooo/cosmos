@@ -20,6 +20,7 @@ import com.abhiproooo.cosmos.core.FlipMode
 import com.abhiproooo.cosmos.core.InterpolationSettings
 import com.abhiproooo.cosmos.core.Layer
 import com.abhiproooo.cosmos.core.Material
+import com.abhiproooo.cosmos.core.OnionSkinSettings
 import com.abhiproooo.cosmos.core.OpacityKey
 import com.abhiproooo.cosmos.core.PointWeld
 import com.abhiproooo.cosmos.core.Polygons
@@ -1715,6 +1716,28 @@ class EditorState {
         val v = value.coerceIn(0f, 1f)
         mutate { it.updateLayer(layer.id) { l -> l.copy(fillOpacity = v) } }
     }
+
+    // ------------------------------------------------------------ onion skin
+
+    /** Viewport onion skinning: ghost neighbouring drawing keys. Not saved. */
+    var onionSkinEnabled by mutableStateOf(false)
+
+    /** Number of drawing keys ghosted before the current one (0..8). */
+    var onionSkinBefore by mutableStateOf(1)
+
+    /** Number of drawing keys ghosted after the current one (0..8). */
+    var onionSkinAfter by mutableStateOf(1)
+
+    /** Alpha of the nearest ghost; further ghosts fade by key distance. */
+    var onionSkinOpacity by mutableStateOf(0.3f)
+
+    /** Immutable snapshot of the onion-skin controls for the renderer. */
+    fun onionSkinSettings(): OnionSkinSettings = OnionSkinSettings(
+        enabled = onionSkinEnabled,
+        before = onionSkinBefore.coerceIn(0, OnionSkinSettings.MAX_KEYS),
+        after = onionSkinAfter.coerceIn(0, OnionSkinSettings.MAX_KEYS),
+        opacity = onionSkinOpacity.coerceIn(0f, 1f),
+    )
 
     // --------------------------------------------------------------- strokes
 

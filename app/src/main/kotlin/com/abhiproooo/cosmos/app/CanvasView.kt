@@ -1065,6 +1065,7 @@ class CanvasView(
                 cursorY = cursor?.y,
                 zoom = camera.zoom,
                 minStrokeScreenPx = minStrokeScreenPx,
+                onion = state.onionSkinSettings(),
             )
         }
     }
