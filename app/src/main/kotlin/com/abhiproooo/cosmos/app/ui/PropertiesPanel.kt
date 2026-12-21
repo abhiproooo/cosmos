@@ -44,6 +44,7 @@ import com.abhiproooo.cosmos.core.CurveKind
 import com.abhiproooo.cosmos.core.CurvePrimitive
 import com.abhiproooo.cosmos.core.FlipMode
 import com.abhiproooo.cosmos.core.HandleType
+import com.abhiproooo.cosmos.core.LayerBlendMode
 import com.abhiproooo.cosmos.core.LineType
 import com.abhiproooo.cosmos.core.StrokeMode
 
@@ -319,6 +320,13 @@ private fun LayerTab(state: EditorState) {
             max = 1f,
             step = 0.05f,
             decimals = 2,
+        )
+    }
+    PropertyRow("Blend") {
+        ChoiceField(
+            value = layer.blendMode.label,
+            options = LayerBlendMode.values().map { it.label },
+            onPick = { state.setActiveLayerBlend(LayerBlendMode.values()[it]) },
         )
     }
 

@@ -32,6 +32,23 @@ data class ImageRef(
 )
 
 /**
+ * How a layer composites its strokes onto the layers below it.
+ *
+ * This is the subset of Grease Pencil's layer blend modes that maps directly
+ * onto fixed-function OpenGL blending: [NORMAL] alpha-over, [ADD] lightens by
+ * adding, [MULTIPLY] darkens by multiplying, [SCREEN] lightens toward white and
+ * [SUBTRACT] removes colour. The GL renderer implements each one with blend
+ * factors, so no shader variant is needed.
+ */
+enum class LayerBlendMode(val label: String) {
+    NORMAL("Regular"),
+    ADD("Add"),
+    MULTIPLY("Multiply"),
+    SCREEN("Screen"),
+    SUBTRACT("Subtract"),
+}
+
+/**
  * A layer owns strokes. Index 0 is the bottom-most layer.
  * Layers are the unit of ordering, masking and (later) bone parenting.
  *
@@ -47,6 +64,7 @@ data class Layer(
     val opacity: Float = 1f,
     val lineOpacity: Float = 1f,
     val fillOpacity: Float = 1f,
+    val blendMode: LayerBlendMode = LayerBlendMode.NORMAL,
     val locked: Boolean = false,
     val opacityKeys: List<OpacityKey> = emptyList(),
     val drawings: List<DrawingKey> = emptyList(),

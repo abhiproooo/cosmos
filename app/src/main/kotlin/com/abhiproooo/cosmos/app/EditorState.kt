@@ -19,6 +19,7 @@ import com.abhiproooo.cosmos.core.ImageRef
 import com.abhiproooo.cosmos.core.FlipMode
 import com.abhiproooo.cosmos.core.InterpolationSettings
 import com.abhiproooo.cosmos.core.Layer
+import com.abhiproooo.cosmos.core.LayerBlendMode
 import com.abhiproooo.cosmos.core.Material
 import com.abhiproooo.cosmos.core.OnionSkinSettings
 import com.abhiproooo.cosmos.core.OpacityKey
@@ -1715,6 +1716,11 @@ class EditorState {
         val layer = activeLayer() ?: return
         val v = value.coerceIn(0f, 1f)
         mutate { it.updateLayer(layer.id) { l -> l.copy(fillOpacity = v) } }
+    }
+
+    fun setActiveLayerBlend(mode: LayerBlendMode) {
+        val layer = activeLayer() ?: return
+        mutate { it.updateLayer(layer.id) { l -> l.copy(blendMode = mode) } }
     }
 
     // ------------------------------------------------------------ onion skin

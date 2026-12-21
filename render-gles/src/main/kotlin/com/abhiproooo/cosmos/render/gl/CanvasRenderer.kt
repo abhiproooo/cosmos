@@ -4,6 +4,7 @@ import android.opengl.GLES30
 import com.abhiproooo.cosmos.core.Document
 import com.abhiproooo.cosmos.core.FillTessellator
 import com.abhiproooo.cosmos.core.Layer
+import com.abhiproooo.cosmos.core.LayerBlendMode
 import com.abhiproooo.cosmos.core.LineType
 import com.abhiproooo.cosmos.core.Material
 import com.abhiproooo.cosmos.core.OnionSkinSettings
@@ -97,6 +98,9 @@ class CanvasRenderer {
             if (!layer.visible) continue
             val layerAlpha = layer.opacityAt(frame).coerceIn(0f, 1f)
 
+            // References and ghosts always composite normally.
+            applyBlend(LayerBlendMode.NORMAL)
+
             val reference = layer.image
             if (reference != null) {
                 imageRenderer.draw(layer.id, reference, viewProj, layerAlpha)
@@ -114,6 +118,7 @@ class CanvasRenderer {
             // current drawing but over the layers below it.
             drawOnionSkins(layer, document, frame, onion, minWorldWidth)
 
+            applyBlend(layer.blendMode)
             for (stroke in layer.drawingAt(frame)) {
                 val material = document.material(stroke.materialId) ?: document.materials.firstOrNull()
                 if (material == null || !material.visible) continue
@@ -145,6 +150,8 @@ class CanvasRenderer {
             }
         }
 
+        applyBlend(LayerBlendMode.NORMAL)
+
         // The in-progress stroke is the only geometry rebuilt per frame.
         if (activeStroke != null && activeStroke.points.isNotEmpty()) {
             val material = document.material(activeStroke.materialId)
@@ -170,6 +177,33 @@ class CanvasRenderer {
         }
 
         GLES30.glBindVertexArray(0)
+    }
+
+    /**
+     * Sets fixed-function blending for a layer's blend mode. Colours are
+     * non-premultiplied (the shader emits straight alpha), so each mode picks
+     * the blend factors that reproduce its 2D compositing result.
+     */
+    private fun applyBlend(mode: LayerBlendMode) {
+        GLES30.glBlendEquation(GLES30.GL_FUNC_ADD)
+        when (mode) {
+            LayerBlendMode.NORMAL ->
+                GLES30.glBlendFunc(GLES30.GL_SRC_ALPHA, GLES30.GL_ONE_MINUS_SRC_ALPHA)
+            LayerBlendMode.ADD ->
+                GLES30.glBlendFunc(GLES30.GL_SRC_ALPHA, GLES30.GL_ONE)
+            // dst * src + dst * (1 - srcA): opaque strokes multiply, feathered
+            // edges keep the destination instead of darkening it twice.
+            LayerBlendMode.MULTIPLY ->
+                GLES30.glBlendFunc(GLES30.GL_DST_COLOR, GLES30.GL_ONE_MINUS_SRC_ALPHA)
+            // src * A + dst * (1 - src): a screen-like lighten that still
+            // respects the stroke's alpha.
+            LayerBlendMode.SCREEN ->
+                GLES30.glBlendFunc(GLES30.GL_SRC_ALPHA, GLES30.GL_ONE_MINUS_SRC_COLOR)
+            LayerBlendMode.SUBTRACT -> {
+                GLES30.glBlendEquation(GLES30.GL_FUNC_REVERSE_SUBTRACT)
+                GLES30.glBlendFunc(GLES30.GL_SRC_ALPHA, GLES30.GL_ONE)
+            }
+        }
     }
 
     /**
