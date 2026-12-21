@@ -1723,6 +1723,13 @@ class EditorState {
         mutate { it.updateLayer(layer.id) { l -> l.copy(blendMode = mode) } }
     }
 
+    /** Sets (or clears) the layer that masks the active layer. */
+    fun setActiveLayerMask(maskLayerId: Long?) {
+        val layer = activeLayer() ?: return
+        val id = maskLayerId?.takeIf { it != layer.id }
+        mutate { it.updateLayer(layer.id) { l -> l.copy(maskLayerId = id) } }
+    }
+
     // ------------------------------------------------------------ onion skin
 
     /** Viewport onion skinning: ghost neighbouring drawing keys. Not saved. */

@@ -65,6 +65,12 @@ data class Layer(
     val lineOpacity: Float = 1f,
     val fillOpacity: Float = 1f,
     val blendMode: LayerBlendMode = LayerBlendMode.NORMAL,
+    /**
+     * Another layer on the same document whose drawn content clips this one
+     * (a Grease Pencil layer mask). Null means unmasked; the mask layer's own
+     * visibility only controls whether it is also drawn normally.
+     */
+    val maskLayerId: Long? = null,
     val locked: Boolean = false,
     val opacityKeys: List<OpacityKey> = emptyList(),
     val drawings: List<DrawingKey> = emptyList(),
@@ -126,6 +132,16 @@ data class Document(
     val activeLayer: Layer? get() = layers.lastOrNull()
 
     fun layer(id: Long): Layer? = layers.firstOrNull { it.id == id }
+
+    /**
+     * The layer that masks [layer], or null when it is unmasked, names itself,
+     * or points at a layer that no longer exists.
+     */
+    fun maskLayerFor(layer: Layer): Layer? {
+        val id = layer.maskLayerId ?: return null
+        if (id == layer.id) return null
+        return this.layer(id)
+    }
 
     fun material(id: Long): Material? = materials.firstOrNull { it.id == id }
 

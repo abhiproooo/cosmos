@@ -119,6 +119,8 @@ class CanvasRenderer {
             drawOnionSkins(layer, document, frame, onion, minWorldWidth)
 
             applyBlend(layer.blendMode)
+            val mask = document.maskLayerFor(layer)
+            if (mask != null) beginMask(mask, document, frame, minWorldWidth)
             for (stroke in layer.drawingAt(frame)) {
                 val material = document.material(stroke.materialId) ?: document.materials.firstOrNull()
                 if (material == null || !material.visible) continue
@@ -148,6 +150,7 @@ class CanvasRenderer {
                     )
                 }
             }
+            if (mask != null) endMask()
         }
 
         applyBlend(LayerBlendMode.NORMAL)
@@ -248,6 +251,53 @@ class CanvasRenderer {
                 }
             }
         }
+    }
+
+    /**
+     * Clips the next draws to [maskLayer]'s content using the stencil buffer:
+     * its fills and strokes are drawn with colour writes off into stencil bit
+     * 1, then normal drawing passes only where it landed.
+     *
+     * A surface without a stencil buffer ignores these calls, so the masked
+     * layer simply draws unmasked there.
+     */
+    private fun beginMask(
+        maskLayer: Layer,
+        document: Document,
+        frame: Int,
+        minWorldWidth: Float,
+    ) {
+        GLES30.glEnable(GLES30.GL_STENCIL_TEST)
+        GLES30.glStencilMask(0xFF)
+        GLES30.glClearStencil(0)
+        GLES30.glClear(GLES30.GL_STENCIL_BUFFER_BIT)
+        GLES30.glColorMask(false, false, false, false)
+        GLES30.glStencilFunc(GLES30.GL_ALWAYS, 1, 0xFF)
+        GLES30.glStencilOp(GLES30.GL_KEEP, GLES30.GL_KEEP, GLES30.GL_REPLACE)
+        for (stroke in maskLayer.drawingAt(frame)) {
+            val material = document.material(stroke.materialId)
+                ?: document.materials.firstOrNull() ?: continue
+            if (stroke.closed || stroke.fillOnly) {
+                drawFill(stroke, material.fillColorArgb, 1f)
+            }
+            if (!stroke.fillOnly) {
+                drawStroke(
+                    stroke = stroke,
+                    material = material,
+                    color = material.strokeColorArgb,
+                    width = max(stroke.settings.width, minWorldWidth),
+                    highlight = false,
+                    alpha = 1f,
+                )
+            }
+        }
+        GLES30.glColorMask(true, true, true, true)
+        GLES30.glStencilFunc(GLES30.GL_EQUAL, 1, 0xFF)
+        GLES30.glStencilOp(GLES30.GL_KEEP, GLES30.GL_KEEP, GLES30.GL_KEEP)
+    }
+
+    private fun endMask() {
+        GLES30.glDisable(GLES30.GL_STENCIL_TEST)
     }
 
     /**

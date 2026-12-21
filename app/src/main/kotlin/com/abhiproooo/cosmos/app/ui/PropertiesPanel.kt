@@ -329,6 +329,18 @@ private fun LayerTab(state: EditorState) {
             onPick = { state.setActiveLayerBlend(LayerBlendMode.values()[it]) },
         )
     }
+    val maskLayers = state.document.layers.asReversed().filter { !it.isReference }
+    PropertyRow("Mask") {
+        ChoiceField(
+            value = layer.maskLayerId?.let { id -> state.document.layer(id)?.name } ?: "None",
+            options = listOf("None") + maskLayers.map { it.name },
+            onPick = { index ->
+                state.setActiveLayerMask(
+                    if (index == 0) null else maskLayers.getOrNull(index - 1)?.id,
+                )
+            },
+        )
+    }
 
     Spacer(modifier = Modifier.height(8.dp))
     SectionHeader("Animation")
