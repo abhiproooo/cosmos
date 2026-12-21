@@ -600,18 +600,20 @@ private fun MaterialPopup(
                     label = "Stroke Color:",
                     color = material.strokeColorArgb,
                     onChange = { c ->
-                        state.updateActiveMaterial { it.copy(strokeColorArgb = c) }
+                        state.updateActiveMaterialColor { it.copy(strokeColorArgb = c) }
                     },
                     modifier = Modifier.fillMaxWidth(),
+                    onChangeEnd = { state.endColorEdit() },
                 )
                 Spacer(modifier = Modifier.height(8.dp))
                 ColorField(
                     label = "Fill Color:",
                     color = material.fillColorArgb,
                     onChange = { c ->
-                        state.updateActiveMaterial { it.copy(fillColorArgb = c) }
+                        state.updateActiveMaterialColor { it.copy(fillColorArgb = c) }
                     },
                     modifier = Modifier.fillMaxWidth(),
+                    onChangeEnd = { state.endColorEdit() },
                 )
                 Spacer(modifier = Modifier.height(8.dp))
                 Row(

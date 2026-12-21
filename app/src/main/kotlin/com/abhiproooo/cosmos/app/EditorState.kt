@@ -1578,6 +1578,26 @@ class EditorState {
         mutate { it.updateMaterial(material.id, block) }
     }
 
+    private var colorEditBase: Document? = null
+
+    /**
+     * Live colour edit (wheel drag): the first change snapshots the document,
+     * and [endColorEdit] commits the whole drag as one undo step.
+     */
+    fun updateActiveMaterialColor(block: (Material) -> Material) {
+        val material = activeMaterial() ?: return
+        if (colorEditBase == null) colorEditBase = document
+        document = document.updateMaterial(material.id, block)
+        revision++
+    }
+
+    /** Commits a run of [updateActiveMaterialColor] changes as one undo step. */
+    fun endColorEdit() {
+        val base = colorEditBase ?: return
+        colorEditBase = null
+        if (document !== base) pushUndo(base)
+    }
+
     fun addMaterial() {
         val base = activeMaterial() ?: return
         val id = nextMaterialId++

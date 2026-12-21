@@ -551,8 +551,9 @@ private fun MaterialTab(state: EditorState) {
     ColorField(
         label = "Stroke Color:",
         color = material.strokeColorArgb,
-        onChange = { c -> state.updateActiveMaterial { it.copy(strokeColorArgb = c) } },
+        onChange = { c -> state.updateActiveMaterialColor { it.copy(strokeColorArgb = c) } },
         modifier = Modifier.fillMaxWidth(),
+        onChangeEnd = { state.endColorEdit() },
     )
 
     Spacer(modifier = Modifier.height(8.dp))
@@ -563,8 +564,9 @@ private fun MaterialTab(state: EditorState) {
     ColorField(
         label = "Fill Color:",
         color = material.fillColorArgb,
-        onChange = { c -> state.updateActiveMaterial { it.copy(fillColorArgb = c) } },
+        onChange = { c -> state.updateActiveMaterialColor { it.copy(fillColorArgb = c) } },
         modifier = Modifier.fillMaxWidth(),
+        onChangeEnd = { state.endColorEdit() },
     )
     Spacer(modifier = Modifier.height(4.dp))
     Text(

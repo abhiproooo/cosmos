@@ -52,7 +52,7 @@ Status values:
 
 | Blender feature | Status | Notes |
 |---|---|---|
-| Paint Mode — color source, primary/secondary, color picker, mix factor, palette | remaining | Only active material color |
+| Paint Mode — color source, primary/secondary, color picker, mix factor, palette | partial | HSV colour wheel + value bar picker; primary/secondary, mix factor and palette remaining |
 | Material slots — active material, stroke references material | built | Implemented |
 | Material visibility/lock + bulk Show All, Hide Others, Lock All, etc. | partial | Basic visibility/lock; bulk/isolate remaining |
 | Stroke appearance — Line / Dots / Squares | built | LineType enum implemented |

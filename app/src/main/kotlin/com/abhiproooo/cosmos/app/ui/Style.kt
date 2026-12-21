@@ -1,8 +1,11 @@
 package com.abhiproooo.cosmos.app.ui
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,10 +24,16 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -35,6 +44,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.PopupProperties
+import com.abhiproooo.cosmos.core.argbToHsv
+import com.abhiproooo.cosmos.core.hsvToArgb
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.min
+import kotlin.math.sin
+import kotlin.math.sqrt
 
 /** Blender's dark theme palette, recreated as Cosmos chrome colours. */
 object Blender {
@@ -302,6 +318,7 @@ fun ColorField(
     color: Int,
     onChange: (Int) -> Unit,
     modifier: Modifier = Modifier,
+    onChangeEnd: () -> Unit = {},
 ) {
     var open by remember { mutableStateOf(false) }
     Column(modifier = modifier) {
@@ -309,6 +326,7 @@ fun ColorField(
         Spacer(modifier = Modifier.height(3.dp))
         Box(
             modifier = Modifier
+                .fillMaxWidth()
                 .height(24.dp)
                 .background(Color(color), RoundedCornerShape(3.dp))
                 .border(1.dp, Blender.border, RoundedCornerShape(3.dp))
@@ -316,10 +334,171 @@ fun ColorField(
         )
         if (open) {
             Spacer(modifier = Modifier.height(6.dp))
-            PaletteRow(selected = color, onPick = { onChange(it); open = false })
+            ColorWheel(selected = color, onChange = { onChange(it) }, onChangeEnd = onChangeEnd)
         }
     }
 }
+
+/**
+ * Blender-style HSV colour wheel: hue runs around the disc, saturation from
+ * the centre out, and the bar under it sets the value. Tapping or dragging
+ * anywhere on either control picks live. Alpha is kept from [selected],
+ * because stroke opacity is a separate brush control.
+ *
+ * [onChangeEnd] fires when a gesture (or a palette tap) finishes, so callers can
+ * coalesce the live changes into one undo step.
+ */
+@Composable
+fun ColorWheel(
+    selected: Int,
+    onChange: (Int) -> Unit,
+    onChangeEnd: () -> Unit = {},
+    modifier: Modifier = Modifier,
+) {
+    val hsv = argbToHsv(selected)
+    val hue = hsv[0]
+    val saturation = hsv[1]
+    val value = hsv[2]
+    val alpha = (selected ushr 24) and 0xFF
+    val hueNow = rememberUpdatedState(hue)
+    val saturationNow = rememberUpdatedState(saturation)
+    val valueNow = rememberUpdatedState(value)
+    val alphaNow = rememberUpdatedState(alpha)
+
+    Column(modifier = modifier, horizontalAlignment = Alignment.CenterHorizontally) {
+        Canvas(
+            modifier = Modifier
+                .size(140.dp)
+                .pointerInput(Unit) {
+                    val center = Offset(size.width / 2f, size.height / 2f)
+                    val radius = min(size.width, size.height) / 2f
+                    fun emit(position: Offset) {
+                        val dx = position.x - center.x
+                        val dy = position.y - center.y
+                        val distance = sqrt(dx * dx + dy * dy)
+                        val sat = (distance / radius).coerceIn(0f, 1f)
+                        var h = Math.toDegrees(atan2(dy.toDouble(), dx.toDouble())).toFloat()
+                        if (h < 0f) h += 360f
+                        onChange(
+                            hsvToArgb(
+                                h, sat,
+                                valueNow.value.coerceAtLeast(0.02f),
+                                alphaNow.value,
+                            )
+                        )
+                    }
+                    awaitEachGesture {
+                        val down = awaitFirstDown()
+                        emit(down.position)
+                        down.consume()
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                            if (!change.pressed) break
+                            emit(change.position)
+                            change.consume()
+                        }
+                        onChangeEnd()
+                    }
+                },
+        ) {
+            val radius = size.minDimension / 2f
+            val center = Offset(size.width / 2f, size.height / 2f)
+            drawCircle(
+                brush = Brush.sweepGradient(HUE_COLORS, center = center),
+                radius = radius,
+                center = center,
+            )
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(Color.White, Color.White.copy(alpha = 0f)),
+                    center = center,
+                    radius = radius,
+                ),
+                radius = radius,
+                center = center,
+            )
+            if (value < 0.999f) {
+                drawCircle(
+                    color = Color.Black.copy(alpha = 1f - value),
+                    radius = radius,
+                    center = center,
+                )
+            }
+            val angle = Math.toRadians(hue.toDouble())
+            val marker = Offset(
+                center.x + cos(angle).toFloat() * saturation * radius,
+                center.y + sin(angle).toFloat() * saturation * radius,
+            )
+            drawCircle(
+                color = Color.Black.copy(alpha = 0.6f),
+                radius = 5.dp.toPx(),
+                center = marker,
+                style = Stroke(width = 3.dp.toPx()),
+            )
+            drawCircle(
+                color = Color.White,
+                radius = 5.dp.toPx(),
+                center = marker,
+                style = Stroke(width = 1.5.dp.toPx()),
+            )
+        }
+
+        Spacer(Modifier.height(6.dp))
+        Canvas(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(16.dp)
+                .pointerInput(Unit) {
+                    fun emit(position: Offset) {
+                        val v = (position.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
+                        onChange(
+                            hsvToArgb(hueNow.value, saturationNow.value, v, alphaNow.value)
+                        )
+                    }
+                    awaitEachGesture {
+                        val down = awaitFirstDown()
+                        emit(down.position)
+                        down.consume()
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                            if (!change.pressed) break
+                            emit(change.position)
+                            change.consume()
+                        }
+                        onChangeEnd()
+                    }
+                },
+        ) {
+            drawRect(
+                brush = Brush.horizontalGradient(
+                    listOf(Color.Black, Color(hsvToArgb(hue, 1f, 1f)))
+                )
+            )
+            val x = (value * size.width).coerceIn(0f, size.width)
+            drawRect(
+                color = Color.White,
+                topLeft = Offset(x - 1.5f, 0f),
+                size = Size(3f, size.height),
+            )
+        }
+
+        Spacer(Modifier.height(6.dp))
+        PaletteRow(selected = selected, onPick = { onChange(it); onChangeEnd() })
+    }
+}
+
+private val HUE_COLORS = listOf(
+    Color.Red,
+    Color.Yellow,
+    Color.Green,
+    Color.Cyan,
+    Color.Blue,
+    Color.Magenta,
+    Color.Red,
+)
+
 
 @Composable
 fun PaletteRow(selected: Int, onPick: (Int) -> Unit) {
