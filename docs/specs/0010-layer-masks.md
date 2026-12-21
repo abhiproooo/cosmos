@@ -3,8 +3,11 @@
 Status: implemented (v0.4)
 
 Source of behaviour: Blender Manual — Grease Pencil Layers, masks
-(`https://docs.blender.org/manual/en/latest/grease_pencil/properties/layers.html`).
-No Blender code, assets or icons are reused; the implementation is Cosmos's own.
+(`https://docs.blender.org/manual/en/latest/grease_pencil/properties/layers.html`),
+and Moho's layer masking model (a group-scoped mask built from mask layers,
+with add/subtract entries, `exclude_lines_from_mask` and mask expansion).
+No Blender or Moho code, assets or icons are reused; the implementation is
+Cosmos's own.
 
 ## Model
 
@@ -12,16 +15,17 @@ No Blender code, assets or icons are reused; the implementation is Cosmos's own.
 entry of the mask list:
 
 - `layerId` — another layer on the same document whose drawn content clips
-  this layer (Blender: any layer can mask any other).
+  this layer (Blender: any layer can mask any other; Moho: the mask lives in
+  the same group).
 - `invert` — the mask passes outside the mask layer's artwork instead of
   inside it (Blender's Invert icon).
 - `enabled` — the entry takes part in masking (Blender's Hide icon; here it
   disables the mask entry, not the mask layer's own visibility).
 
 `Document.masksOf(layer)` resolves the list: self references and stale ids are
-dropped, duplicates removed and the list capped to `MAX_LAYER_MASKS` (8, one
-stencil bit each). A mask layer's own visibility only controls whether it is
-also drawn normally; its content masks even when hidden.
+dropped, duplicates removed and the list capped to `MAX_LAYER_MASKS` (8). A
+mask layer's own visibility only controls whether it is also drawn normally;
+its content masks even when hidden.
 
 The tutorial project (`GPHeadTurn.blend`, Blender 2.83 legacy Grease Pencil)
 masks `Shade`, `Mouth`, `Cheeks`, `Eye crease` and `Tint` with `Base colour` or
@@ -30,36 +34,34 @@ masks `Shade`, `Mouth`, `Cheeks`, `Eye crease` and `Tint` with `Base colour` or
 ## Combining several masks
 
 Blender's masks multiply the masked layer's alpha, so a pixel shows only where
-every mask has content. The renderer reproduces that intersection: mask `k`
-writes stencil bit `k`, and the masked layer is tested for all bits at once.
-A stroke overlapping itself inside one mask still sets that mask's bit once,
-so overlaps do not break the combination. Two layers masking each other is
-therefore valid: each is clipped by the other, and a layer with no content at
-the frame hides its partner.
+every mask has content. Cosmos reproduces that: the mask target starts at
+alpha 1 and each enabled mask multiplies its rendered alpha in. Two layers
+masking each other is therefore valid — each is clipped by the other, and a
+layer with no content at the frame hides its partner.
 
 ## Rendering
 
-The canvas requests an EGL config with 8 stencil bits
-(`setEGLConfigChooser(8, 8, 8, 8, 24, 8)`). For a masked layer the renderer:
+`CanvasRenderer` keeps one offscreen RGBA target at viewport size (created on
+demand, recreated when the surface resizes, released with the renderer). For a
+masked layer:
 
-1. enables the stencil test and clears stencil to 0;
-2. for each enabled mask, draws its fills and strokes for the current frame
-   with `glColorMask(false, false, false, false)`, a per-mask stencil write mask
-   and stencil op `REPLACE` on pass. An inverted mask first fills its bit with a
-   canvas-covering quad, then clears the bit where the mask draws;
-3. restores colour writes and draws the masked layer with stencil test
-   `EQUAL` to the combined bits;
-4. disables the stencil test.
+1. bind the target and clear its alpha to 1;
+2. for every enabled mask, draw its fills and strokes for the current frame
+   with colour writes limited to alpha and a multiplicative blend
+   (`src * dst`); an inverted mask uses reverse subtract (`dst * (1 - src)`);
+3. bind the default framebuffer and draw the masked layer normally, with the
+   fragment shader sampling the mask alpha at `gl_FragCoord / uViewport` and
+   multiplying it into the stroke's alpha;
+4. stop sampling for the next layers.
 
-Masks are one level deep (a mask layer's own mask list is ignored), and
-reference image layers are not offered as masks. On a surface without stencil
-bits the GL calls are no-ops and the layer draws unmasked instead of
-disappearing.
+So the clip is per-pixel and soft: anti-aliased mask edges fade the masked art
+instead of cutting it. The shader samples the mask only while a masked layer
+draws; every other pass (ghosts, references, in-progress stroke, cursor) is
+unchanged. Masks are one level deep (a mask layer's own mask list is ignored)
+and reference image layers are not offered as masks.
 
-The mask edge is binary: the stencil is written wherever a fragment is
-rasterised, so the soft alpha edge of the mask strokes is not reproduced (the
-layer's own anti-aliased edge inside the mask is). A per-pixel alpha mask
-would need an offscreen buffer pass instead.
+Cost is one viewport-sized RGBA texture and one extra draw pass per mask layer
+(the mask geometry is already cached).
 
 ## UI
 
@@ -72,3 +74,10 @@ The Layer tab has a **Masks** section under Blend:
 - `Clear` empties the list.
 
 Every change is one undo step.
+
+## Limits
+
+No mask expansion, no per-mask H/V flip and no separate masking of lines vs
+fills inside one mask entry. Overlapping strokes inside a single mask layer
+multiply their alpha rather than taking the maximum, slightly darkening the
+mask where they cross.

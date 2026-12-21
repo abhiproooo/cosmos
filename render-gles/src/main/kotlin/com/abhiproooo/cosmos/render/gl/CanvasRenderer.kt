@@ -35,6 +35,9 @@ class CanvasRenderer {
     private var uRoughness = -1
     private var uCoreEdge = -1
     private var uSeed = -1
+    private var uMask = -1
+    private var uUseMask = -1
+    private var uViewport = -1
 
     private data class StrokeKey(val hash: Int)
 
@@ -49,7 +52,14 @@ class CanvasRenderer {
     private var activeMesh: StrokeMesh? = null
     private var cursorMesh: StrokeMesh? = null
     private var cursorKey: Float = -1f
-    private var maskQuadMesh: StrokeMesh? = null
+
+    // Offscreen alpha target for layer masks. One RGBA texture and FBO at
+    // surface size; masks are drawn into its alpha, then sampled by the
+    // stroke shader while the masked layer draws.
+    private var maskFbo = 0
+    private var maskTexture = 0
+    private var maskWidth = 0
+    private var maskHeight = 0
 
     private val identityBones = FloatArray(16).also {
         it[0] = 1f
@@ -68,6 +78,9 @@ class CanvasRenderer {
         uRoughness = GLES30.glGetUniformLocation(program, "uRoughness")
         uCoreEdge = GLES30.glGetUniformLocation(program, "uCoreEdge")
         uSeed = GLES30.glGetUniformLocation(program, "uSeed")
+        uMask = GLES30.glGetUniformLocation(program, "uMask")
+        uUseMask = GLES30.glGetUniformLocation(program, "uUseMask")
+        uViewport = GLES30.glGetUniformLocation(program, "uViewport")
         imageRenderer.onSurfaceCreated()
     }
 
@@ -82,6 +95,8 @@ class CanvasRenderer {
         zoom: Float,
         minStrokeScreenPx: Float = 0f,
         onion: OnionSkinSettings = OnionSkinSettings(),
+        viewportWidth: Int = 1,
+        viewportHeight: Int = 1,
     ) {
         if (program == 0) return
 
@@ -95,6 +110,12 @@ class CanvasRenderer {
         GLES30.glUseProgram(program)
         GLES30.glUniformMatrix4fv(uViewProj, 1, false, viewProj, 0)
         GLES30.glUniformMatrix4fv(uBones, 1, false, identityBones, 0)
+        GLES30.glUniform1i(uUseMask, 0)
+        GLES30.glUniform2f(
+            uViewport,
+            viewportWidth.coerceAtLeast(1).toFloat(),
+            viewportHeight.coerceAtLeast(1).toFloat(),
+        )
         setInk(roughness = 0f, bleed = 0f, seed = 0f)
 
         for (layer in document.layers) {
@@ -121,9 +142,19 @@ class CanvasRenderer {
             // current drawing but over the layers below it.
             drawOnionSkins(layer, document, frame, onion, minWorldWidth)
 
-            applyBlend(layer.blendMode)
             val masks = document.masksOf(layer).filter { it.enabled }
-            if (masks.isNotEmpty()) beginMask(masks, document, frame, minWorldWidth)
+            val maskReady = masks.isNotEmpty() &&
+                drawMaskTexture(
+                    masks, document, frame, minWorldWidth,
+                    viewportWidth, viewportHeight,
+                )
+            applyBlend(layer.blendMode)
+            if (maskReady) {
+                GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
+                GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, maskTexture)
+                GLES30.glUniform1i(uMask, 0)
+                GLES30.glUniform1i(uUseMask, 1)
+            }
             for (stroke in layer.drawingAt(frame)) {
                 val material = document.material(stroke.materialId) ?: document.materials.firstOrNull()
                 if (material == null || !material.visible) continue
@@ -153,7 +184,7 @@ class CanvasRenderer {
                     )
                 }
             }
-            if (masks.isNotEmpty()) endMask()
+            if (maskReady) GLES30.glUniform1i(uUseMask, 0)
         }
 
         applyBlend(LayerBlendMode.NORMAL)
@@ -257,49 +288,105 @@ class CanvasRenderer {
     }
 
     /**
-     * Clips the next draws to the mask layers' content using the stencil
-     * buffer. Each mask gets its own stencil bit (up to [MAX_LAYER_MASKS]), so
-     * overlapping strokes inside one mask still count once, and the masked
-     * layer passes only where every mask landed. An inverted mask sets its bit
-     * everywhere and clears it where the mask draws.
+     * Renders the mask layers' alpha into the offscreen mask texture.
      *
-     * A surface without a stencil buffer ignores these calls, so the masked
-     * layer simply draws unmasked there.
+     * The texture starts fully opaque and every mask multiplies its alpha in
+     * (Blender's mask list), or erases with 1 - alpha when inverted. The
+     * masked layer then samples it per fragment, so the clip follows the
+     * masks' soft edges instead of a binary stencil.
+     *
+     * Returns false when no mask could be resolved (or the target failed), so
+     * the layer draws unmasked instead of disappearing.
      */
-    private fun beginMask(
+    private fun drawMaskTexture(
         masks: List<LayerMask>,
         document: Document,
         frame: Int,
         minWorldWidth: Float,
-    ) {
+        width: Int,
+        height: Int,
+    ): Boolean {
         val resolved = masks.mapNotNull { entry ->
             document.layer(entry.layerId)?.let { entry to it }
-        }
-        if (resolved.isEmpty()) return
-        val count = resolved.size.coerceAtMost(MAX_LAYER_MASKS)
-        GLES30.glEnable(GLES30.GL_STENCIL_TEST)
-        GLES30.glStencilMask(0xFF)
-        GLES30.glClearStencil(0)
-        GLES30.glClear(GLES30.GL_STENCIL_BUFFER_BIT)
-        GLES30.glColorMask(false, false, false, false)
-        for (k in 0 until count) {
-            val (entry, maskLayer) = resolved[k]
-            val bit = 1 shl k
-            GLES30.glStencilMask(bit)
-            GLES30.glStencilFunc(GLES30.GL_ALWAYS, bit, 0xFF)
-            GLES30.glStencilOp(GLES30.GL_KEEP, GLES30.GL_KEEP, GLES30.GL_REPLACE)
+        }.take(MAX_LAYER_MASKS)
+        if (resolved.isEmpty() || !ensureMaskTarget(width, height)) return false
+
+        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, maskFbo)
+        GLES30.glColorMask(true, true, true, true)
+        GLES30.glClearColor(0f, 0f, 0f, 1f)
+        GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT)
+        // Only alpha matters: each mask multiplies what is already there.
+        GLES30.glColorMask(false, false, false, true)
+        for ((entry, maskLayer) in resolved) {
             if (entry.invert) {
-                // Fill the bit first, then clear it where the mask draws, so
-                // an inverted mask passes outside its artwork.
-                drawMaskQuad()
-                GLES30.glStencilFunc(GLES30.GL_ALWAYS, 0, 0xFF)
+                // dst * (1 - src): reverse subtract with src scaled by dst.
+                GLES30.glBlendEquation(GLES30.GL_FUNC_REVERSE_SUBTRACT)
+                GLES30.glBlendFunc(GLES30.GL_DST_ALPHA, GLES30.GL_ONE)
+            } else {
+                // dst * src.
+                GLES30.glBlendEquation(GLES30.GL_FUNC_ADD)
+                GLES30.glBlendFunc(GLES30.GL_DST_ALPHA, GLES30.GL_ZERO)
             }
             drawMaskContent(maskLayer, document, frame, minWorldWidth)
         }
-        GLES30.glStencilMask(0xFF)
         GLES30.glColorMask(true, true, true, true)
-        GLES30.glStencilFunc(GLES30.GL_EQUAL, (1 shl count) - 1, 0xFF)
-        GLES30.glStencilOp(GLES30.GL_KEEP, GLES30.GL_KEEP, GLES30.GL_KEEP)
+        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
+        return true
+    }
+
+    /** Creates or resizes the offscreen mask target; false when unavailable. */
+    private fun ensureMaskTarget(width: Int, height: Int): Boolean {
+        val w = width.coerceAtLeast(1)
+        val h = height.coerceAtLeast(1)
+        if (maskTexture != 0 && maskWidth == w && maskHeight == h) return true
+        releaseMaskTarget()
+
+        val tex = IntArray(1)
+        GLES30.glGenTextures(1, tex, 0)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, tex[0])
+        GLES30.glTexImage2D(
+            GLES30.GL_TEXTURE_2D, 0, GLES30.GL_RGBA8, w, h, 0,
+            GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, null,
+        )
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_LINEAR)
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_LINEAR)
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_S, GLES30.GL_CLAMP_TO_EDGE)
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_T, GLES30.GL_CLAMP_TO_EDGE)
+
+        val fbo = IntArray(1)
+        GLES30.glGenFramebuffers(1, fbo, 0)
+        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, fbo[0])
+        GLES30.glFramebufferTexture2D(
+            GLES30.GL_FRAMEBUFFER, GLES30.GL_COLOR_ATTACHMENT0,
+            GLES30.GL_TEXTURE_2D, tex[0], 0,
+        )
+        val ok = GLES30.glCheckFramebufferStatus(GLES30.GL_FRAMEBUFFER) ==
+            GLES30.GL_FRAMEBUFFER_COMPLETE
+        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, 0)
+        if (!ok) {
+            GLES30.glDeleteFramebuffers(1, fbo, 0)
+            GLES30.glDeleteTextures(1, tex, 0)
+            return false
+        }
+        maskTexture = tex[0]
+        maskFbo = fbo[0]
+        maskWidth = w
+        maskHeight = h
+        return true
+    }
+
+    private fun releaseMaskTarget() {
+        if (maskFbo != 0) {
+            GLES30.glDeleteFramebuffers(1, intArrayOf(maskFbo), 0)
+            maskFbo = 0
+        }
+        if (maskTexture != 0) {
+            GLES30.glDeleteTextures(1, intArrayOf(maskTexture), 0)
+            maskTexture = 0
+        }
+        maskWidth = 0
+        maskHeight = 0
     }
 
     /** Draws one mask layer's fills and strokes; colour writes are off. */
@@ -328,34 +415,6 @@ class CanvasRenderer {
         }
     }
 
-    /** Covers the canvas with a quad so an inverted mask can pre-fill its bit. */
-    private fun drawMaskQuad() {
-        val mesh = maskQuadMesh ?: StrokeMesh().also { created ->
-            created.upload(maskQuadData())
-            maskQuadMesh = created
-        }
-        GLES30.glUniform1f(uAlpha, 1f)
-        setInk(roughness = 0f, bleed = 0f, seed = 0f)
-        mesh.draw()
-    }
-
-    private fun maskQuadData(): RibbonTessellator.MeshData {
-        val verts = FloatArray(4 * RibbonTessellator.FLOATS_PER_VERTEX)
-        val indices = IntArray(6)
-        val s = 1_000_000f
-        writeVertex(verts, 0, -s, -s, 0f, 1f, 1f, 1f, 1f)
-        writeVertex(verts, 1, s, -s, 0f, 1f, 1f, 1f, 1f)
-        writeVertex(verts, 2, -s, s, 0f, 1f, 1f, 1f, 1f)
-        writeVertex(verts, 3, s, s, 0f, 1f, 1f, 1f, 1f)
-        indices[0] = 0; indices[1] = 1; indices[2] = 2
-        indices[3] = 1; indices[4] = 3; indices[5] = 2
-        return RibbonTessellator.MeshData(verts, indices)
-    }
-
-    private fun endMask() {
-        GLES30.glDisable(GLES30.GL_STENCIL_TEST)
-    }
-
     /**
      * Cache id for an onion-skin copy of a stroke. The high bits keep ghosts
      * apart from real stroke ids; a collision would only cost a
@@ -375,8 +434,7 @@ class CanvasRenderer {
         cursorMesh?.release()
         cursorMesh = null
         cursorKey = -1f
-        maskQuadMesh?.release()
-        maskQuadMesh = null
+        releaseMaskTarget()
         imageRenderer.release()
         if (program != 0) {
             GLES30.glDeleteProgram(program)
@@ -693,6 +751,9 @@ uniform float uBleed;
 uniform float uRoughness;
 uniform float uCoreEdge;
 uniform float uSeed;
+uniform sampler2D uMask;
+uniform int uUseMask;
+uniform vec2 uViewport;
 
 out vec4 fragColor;
 
@@ -717,6 +778,10 @@ void main() {
         coverage = max(coverage, halo);
     }
     float alpha = vColor.a * coverage * uAlpha;
+    // Layer mask: the offscreen alpha at this pixel clips the layer softly.
+    if (uUseMask == 1) {
+        alpha *= texture(uMask, gl_FragCoord.xy / uViewport).a;
+    }
     if (alpha <= 0.001) discard;
     fragColor = vec4(vColor.rgb, alpha);
 }

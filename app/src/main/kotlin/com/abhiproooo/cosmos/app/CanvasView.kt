@@ -79,9 +79,8 @@ class CanvasView(
 
     init {
         setEGLContextClientVersion(3)
-        // RGBA8888 with a depth buffer and 8 stencil bits: layer masks clip
-        // through the stencil buffer. A device that cannot provide this
-        // config ignores stencil work and masks degrade to no-ops.
+        // RGBA8888 instead of the default RGB565, so layer blending and the
+        // soft mask edges keep their precision.
         setEGLConfigChooser(8, 8, 8, 8, 24, 8)
         preserveEGLContextOnPause = true
         setRenderer(scene)
@@ -1070,6 +1069,8 @@ class CanvasView(
                 zoom = camera.zoom,
                 minStrokeScreenPx = minStrokeScreenPx,
                 onion = state.onionSkinSettings(),
+                viewportWidth = surfaceWidth,
+                viewportHeight = surfaceHeight,
             )
         }
     }
