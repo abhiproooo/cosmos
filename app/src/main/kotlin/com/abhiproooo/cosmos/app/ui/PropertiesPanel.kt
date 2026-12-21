@@ -329,15 +329,25 @@ private fun LayerTab(state: EditorState) {
             onPick = { state.setActiveLayerBlend(LayerBlendMode.values()[it]) },
         )
     }
-    val maskLayers = state.document.layers.asReversed().filter { !it.isReference }
-    PropertyRow("Mask") {
+    val maskLayers = state.document.layers.asReversed().filter {
+        !it.isReference && it.id != layer.id
+    }
+    PropertyRow("Masks") {
         ChoiceField(
-            value = layer.maskLayerId?.let { id -> state.document.layer(id)?.name } ?: "None",
-            options = listOf("None") + maskLayers.map { it.name },
+            value = when (layer.maskLayerIds.size) {
+                0 -> "None"
+                1 -> state.document.layer(layer.maskLayerIds.first())?.name ?: "1 layer"
+                else -> "${layer.maskLayerIds.size} layers"
+            },
+            options = listOf("None") + maskLayers.map { l ->
+                if (l.id in layer.maskLayerIds) "✓ ${l.name}" else l.name
+            },
             onPick = { index ->
-                state.setActiveLayerMask(
-                    if (index == 0) null else maskLayers.getOrNull(index - 1)?.id,
-                )
+                if (index == 0) {
+                    state.clearActiveLayerMasks()
+                } else {
+                    maskLayers.getOrNull(index - 1)?.let { state.toggleActiveLayerMask(it.id) }
+                }
             },
         )
     }

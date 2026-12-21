@@ -20,6 +20,7 @@ import com.abhiproooo.cosmos.core.FlipMode
 import com.abhiproooo.cosmos.core.InterpolationSettings
 import com.abhiproooo.cosmos.core.Layer
 import com.abhiproooo.cosmos.core.LayerBlendMode
+import com.abhiproooo.cosmos.core.MAX_LAYER_MASKS
 import com.abhiproooo.cosmos.core.Material
 import com.abhiproooo.cosmos.core.OnionSkinSettings
 import com.abhiproooo.cosmos.core.OpacityKey
@@ -1723,11 +1724,26 @@ class EditorState {
         mutate { it.updateLayer(layer.id) { l -> l.copy(blendMode = mode) } }
     }
 
-    /** Sets (or clears) the layer that masks the active layer. */
-    fun setActiveLayerMask(maskLayerId: Long?) {
+    /** Adds or removes [maskLayerId] from the active layer's mask list. */
+    fun toggleActiveLayerMask(maskLayerId: Long) {
         val layer = activeLayer() ?: return
-        val id = maskLayerId?.takeIf { it != layer.id }
-        mutate { it.updateLayer(layer.id) { l -> l.copy(maskLayerId = id) } }
+        if (maskLayerId == layer.id) return
+        mutate { doc ->
+            doc.updateLayer(layer.id) { l ->
+                val ids = if (maskLayerId in l.maskLayerIds) {
+                    l.maskLayerIds - maskLayerId
+                } else {
+                    (l.maskLayerIds + maskLayerId).take(MAX_LAYER_MASKS)
+                }
+                l.copy(maskLayerIds = ids)
+            }
+        }
+    }
+
+    /** Removes every mask from the active layer. */
+    fun clearActiveLayerMasks() {
+        val layer = activeLayer() ?: return
+        mutate { it.updateLayer(layer.id) { l -> l.copy(maskLayerIds = emptyList()) } }
     }
 
     // ------------------------------------------------------------ onion skin

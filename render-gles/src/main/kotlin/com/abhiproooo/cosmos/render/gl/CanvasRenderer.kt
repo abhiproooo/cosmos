@@ -6,6 +6,7 @@ import com.abhiproooo.cosmos.core.FillTessellator
 import com.abhiproooo.cosmos.core.Layer
 import com.abhiproooo.cosmos.core.LayerBlendMode
 import com.abhiproooo.cosmos.core.LineType
+import com.abhiproooo.cosmos.core.MAX_LAYER_MASKS
 import com.abhiproooo.cosmos.core.Material
 import com.abhiproooo.cosmos.core.OnionSkinSettings
 import com.abhiproooo.cosmos.core.RibbonTessellator
@@ -119,8 +120,8 @@ class CanvasRenderer {
             drawOnionSkins(layer, document, frame, onion, minWorldWidth)
 
             applyBlend(layer.blendMode)
-            val mask = document.maskLayerFor(layer)
-            if (mask != null) beginMask(mask, document, frame, minWorldWidth)
+            val masks = document.maskLayersFor(layer)
+            if (masks.isNotEmpty()) beginMask(masks, document, frame, minWorldWidth)
             for (stroke in layer.drawingAt(frame)) {
                 val material = document.material(stroke.materialId) ?: document.materials.firstOrNull()
                 if (material == null || !material.visible) continue
@@ -150,7 +151,7 @@ class CanvasRenderer {
                     )
                 }
             }
-            if (mask != null) endMask()
+            if (masks.isNotEmpty()) endMask()
         }
 
         applyBlend(LayerBlendMode.NORMAL)
@@ -254,45 +255,52 @@ class CanvasRenderer {
     }
 
     /**
-     * Clips the next draws to [maskLayer]'s content using the stencil buffer:
-     * its fills and strokes are drawn with colour writes off into stencil bit
-     * 1, then normal drawing passes only where it landed.
+     * Clips the next draws to the mask layers' content using the stencil
+     * buffer. Each mask gets its own stencil bit (up to [MAX_LAYER_MASKS]), so
+     * overlapping strokes inside one mask still count once, and the masked
+     * layer passes only where every mask landed.
      *
      * A surface without a stencil buffer ignores these calls, so the masked
      * layer simply draws unmasked there.
      */
     private fun beginMask(
-        maskLayer: Layer,
+        masks: List<Layer>,
         document: Document,
         frame: Int,
         minWorldWidth: Float,
     ) {
+        val count = masks.size.coerceIn(1, MAX_LAYER_MASKS)
         GLES30.glEnable(GLES30.GL_STENCIL_TEST)
         GLES30.glStencilMask(0xFF)
         GLES30.glClearStencil(0)
         GLES30.glClear(GLES30.GL_STENCIL_BUFFER_BIT)
         GLES30.glColorMask(false, false, false, false)
-        GLES30.glStencilFunc(GLES30.GL_ALWAYS, 1, 0xFF)
         GLES30.glStencilOp(GLES30.GL_KEEP, GLES30.GL_KEEP, GLES30.GL_REPLACE)
-        for (stroke in maskLayer.drawingAt(frame)) {
-            val material = document.material(stroke.materialId)
-                ?: document.materials.firstOrNull() ?: continue
-            if (stroke.closed || stroke.fillOnly) {
-                drawFill(stroke, material.fillColorArgb, 1f)
-            }
-            if (!stroke.fillOnly) {
-                drawStroke(
-                    stroke = stroke,
-                    material = material,
-                    color = material.strokeColorArgb,
-                    width = max(stroke.settings.width, minWorldWidth),
-                    highlight = false,
-                    alpha = 1f,
-                )
+        for (k in 0 until count) {
+            val bit = 1 shl k
+            GLES30.glStencilMask(bit)
+            GLES30.glStencilFunc(GLES30.GL_ALWAYS, bit, 0xFF)
+            for (stroke in masks[k].drawingAt(frame)) {
+                val material = document.material(stroke.materialId)
+                    ?: document.materials.firstOrNull() ?: continue
+                if (stroke.closed || stroke.fillOnly) {
+                    drawFill(stroke, material.fillColorArgb, 1f)
+                }
+                if (!stroke.fillOnly) {
+                    drawStroke(
+                        stroke = stroke,
+                        material = material,
+                        color = material.strokeColorArgb,
+                        width = max(stroke.settings.width, minWorldWidth),
+                        highlight = false,
+                        alpha = 1f,
+                    )
+                }
             }
         }
+        GLES30.glStencilMask(0xFF)
         GLES30.glColorMask(true, true, true, true)
-        GLES30.glStencilFunc(GLES30.GL_EQUAL, 1, 0xFF)
+        GLES30.glStencilFunc(GLES30.GL_EQUAL, (1 shl count) - 1, 0xFF)
         GLES30.glStencilOp(GLES30.GL_KEEP, GLES30.GL_KEEP, GLES30.GL_KEEP)
     }
 

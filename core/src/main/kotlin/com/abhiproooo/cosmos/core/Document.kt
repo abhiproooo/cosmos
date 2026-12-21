@@ -48,6 +48,9 @@ enum class LayerBlendMode(val label: String) {
     SUBTRACT("Subtract"),
 }
 
+/** Most mask layers one layer can use (one stencil bit each). */
+const val MAX_LAYER_MASKS = 8
+
 /**
  * A layer owns strokes. Index 0 is the bottom-most layer.
  * Layers are the unit of ordering, masking and (later) bone parenting.
@@ -66,11 +69,12 @@ data class Layer(
     val fillOpacity: Float = 1f,
     val blendMode: LayerBlendMode = LayerBlendMode.NORMAL,
     /**
-     * Another layer on the same document whose drawn content clips this one
-     * (a Grease Pencil layer mask). Null means unmasked; the mask layer's own
-     * visibility only controls whether it is also drawn normally.
+     * Layers on the same document whose drawn content clips this one (a
+     * Grease Pencil mask list). A pixel shows only where every mask has
+     * content, matching Blender's multiplicative mask alpha. A mask layer's
+     * own visibility only controls whether it is also drawn normally.
      */
-    val maskLayerId: Long? = null,
+    val maskLayerIds: List<Long> = emptyList(),
     val locked: Boolean = false,
     val opacityKeys: List<OpacityKey> = emptyList(),
     val drawings: List<DrawingKey> = emptyList(),
@@ -134,14 +138,18 @@ data class Document(
     fun layer(id: Long): Layer? = layers.firstOrNull { it.id == id }
 
     /**
-     * The layer that masks [layer], or null when it is unmasked, names itself,
-     * or points at a layer that no longer exists.
+     * The layers that mask [layer], in list order. Self references and ids
+     * that no longer exist are dropped, and the list is capped to
+     * [MAX_LAYER_MASKS] stencil bits.
      */
-    fun maskLayerFor(layer: Layer): Layer? {
-        val id = layer.maskLayerId ?: return null
-        if (id == layer.id) return null
-        return this.layer(id)
-    }
+    fun maskLayersFor(layer: Layer): List<Layer> =
+        layer.maskLayerIds
+            .asSequence()
+            .filter { it != layer.id }
+            .mapNotNull { id -> this.layer(id) }
+            .distinctBy { it.id }
+            .take(MAX_LAYER_MASKS)
+            .toList()
 
     fun material(id: Long): Material? = materials.firstOrNull { it.id == id }
 
