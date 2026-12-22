@@ -341,7 +341,7 @@ class CanvasView(
         lastScreenY = event.y
         val world = camera.screenToWorld(event.x, event.y)
         when (state.activeTool) {
-            Tool.BRUSH -> commitFreehand(allowClose = true)
+            Tool.BRUSH -> commitFreehand()
             Tool.SHAPE_CURVE -> endCurveInput(world)
             Tool.SHAPE_BOX, Tool.SHAPE_CIRCLE, Tool.SHAPE_LINE -> {
                 if (state.shapeTweakHandle != null) {
@@ -622,35 +622,16 @@ class CanvasView(
         return stabilized
     }
 
-    private fun commitFreehand(allowClose: Boolean) {
+    private fun commitFreehand() {
         val stroke = activeStroke ?: return
         activeStroke = null
         activePoints.clear()
         if (stroke.points.isEmpty()) return
-
-        var pts = stroke.points
-        var closed = false
-        if (allowClose && pts.size > 9) {
-            val first = pts.first().position
-            val last = pts.last().position
-            val dx = first.x - last.x
-            val dy = first.y - last.y
-            val gap = sqrt(dx * dx + dy * dy)
-            val threshold = max(14f / camera.zoom, stroke.settings.width * 1.6f)
-            var pathLength = 0f
-            for (i in 1 until pts.size) {
-                val a = pts[i - 1].position
-                val b = pts[i].position
-                pathLength += sqrt((b.x - a.x) * (b.x - a.x) + (b.y - a.y) * (b.y - a.y))
-            }
-            if (gap < threshold && pathLength > 60f / camera.zoom) {
-                closed = true
-                pts = pts.dropLast(1) + pts.first()
-            }
-        }
+        // No implicit closing: an open stroke can still be filled with the
+        // Fill tool's gap closure, and Close in Edit Mode is explicit.
         state.addStroke(
             StrokeSimplifier.simplify(
-                stroke.copy(points = pts, closed = closed),
+                stroke,
                 max(stroke.settings.width * 0.35f, 2.5f / camera.zoom),
             )
         )

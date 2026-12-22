@@ -32,6 +32,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
@@ -45,6 +46,7 @@ import com.abhiproooo.cosmos.core.CurveKind
 import com.abhiproooo.cosmos.core.CurvePrimitive
 import com.abhiproooo.cosmos.core.FlipMode
 import com.abhiproooo.cosmos.core.HandleType
+import com.abhiproooo.cosmos.core.Layer
 import com.abhiproooo.cosmos.core.LayerBlendMode
 import com.abhiproooo.cosmos.core.LineType
 import com.abhiproooo.cosmos.core.StrokeMode
@@ -178,59 +180,26 @@ private fun LayerTab(state: EditorState) {
     }
     Spacer(modifier = Modifier.height(4.dp))
 
+    val seenGroups = HashSet<Long>()
     for (l in state.document.layers.asReversed()) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(28.dp)
-                .background(
-                    if (l.id == state.activeLayerId) Blender.accent else Color.Transparent,
-                    RoundedCornerShape(3.dp),
-                )
-                .clickable { state.selectLayer(l.id) }
-                .padding(horizontal = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            Box(
-                modifier = Modifier.size(20.dp).clickable {
-                    state.mutate { doc -> doc.updateLayer(l.id) { it.copy(visible = !it.visible) } }
-                },
-                contentAlignment = Alignment.Center,
-            ) {
-                CosmosIcon(
-                    glyph = if (l.visible) Glyph.EYE else Glyph.EYE_OFF,
-                    modifier = Modifier.size(13.dp),
-                    tint = if (l.id == state.activeLayerId) Blender.accentText else Blender.textDim,
+        val group = l.groupId?.let { state.document.layerGroup(it) }
+        if (group != null) {
+            if (seenGroups.add(group.id)) {
+                LayerGroupRow(
+                    name = group.name,
+                    count = state.document.layers.count { it.groupId == group.id },
+                    collapsed = group.collapsed,
+                    onToggle = { state.toggleLayerGroupCollapsed(group.id) },
+                    onDelete = { state.removeLayerGroup(group.id) },
                 )
             }
-            Text(
-                text = l.name,
-                fontSize = 12.sp,
-                color = if (l.id == state.activeLayerId) Blender.accentText else Blender.text,
-                modifier = Modifier.weight(1f),
-                maxLines = 1,
-            )
-            if (l.isReference) {
-                Text(
-                    text = "IMG",
-                    fontSize = 9.sp,
-                    color = if (l.id == state.activeLayerId) Blender.accentText else Blender.textDim,
-                )
-            }
-            Box(
-                modifier = Modifier.size(20.dp).clickable {
-                    state.mutate { doc -> doc.updateLayer(l.id) { it.copy(locked = !it.locked) } }
-                },
-                contentAlignment = Alignment.Center,
-            ) {
-                CosmosIcon(
-                    glyph = if (l.locked) Glyph.LOCK else Glyph.UNLOCK,
-                    modifier = Modifier.size(12.dp),
-                    tint = if (l.id == state.activeLayerId) Blender.accentText else Blender.textDim,
-                )
-            }
+            if (group.collapsed) continue
         }
+        LayerRow(state, l, grouped = group != null)
+    }
+    Spacer(modifier = Modifier.height(4.dp))
+    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        SmallAction("New Group") { state.addLayerGroup() }
     }
 
     if (layer.isReference) {
@@ -328,6 +297,16 @@ private fun LayerTab(state: EditorState) {
             value = layer.blendMode.label,
             options = LayerBlendMode.values().map { it.label },
             onPick = { state.setActiveLayerBlend(LayerBlendMode.values()[it]) },
+        )
+    }
+    PropertyRow("Group") {
+        val groups = state.document.layerGroups
+        ChoiceField(
+            value = layer.groupId?.let { state.document.layerGroup(it)?.name } ?: "None",
+            options = listOf("None") + groups.map { it.name },
+            onPick = { index ->
+                state.setActiveLayerGroup(if (index == 0) null else groups.getOrNull(index - 1)?.id)
+            },
         )
     }
     val maskCandidates = state.document.layers.asReversed().filter {
@@ -1058,6 +1037,105 @@ private fun CheckRow(label: String, checked: Boolean, onClick: () -> Unit) {
         }
         Spacer(modifier = Modifier.width(6.dp))
         Text(text = label, fontSize = 12.sp, color = Blender.text)
+    }
+}
+
+@Composable
+private fun LayerGroupRow(
+    name: String,
+    count: Int,
+    collapsed: Boolean,
+    onToggle: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(24.dp)
+            .background(Blender.headerLight, RoundedCornerShape(3.dp))
+            .clickable(onClick = onToggle)
+            .padding(horizontal = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        CosmosIcon(
+            glyph = Glyph.CHEVRON_DOWN,
+            modifier = Modifier.size(11.dp).rotate(if (collapsed) -90f else 0f),
+            tint = Blender.textDim,
+        )
+        Text(
+            text = name,
+            fontSize = 11.sp,
+            color = Blender.text,
+            modifier = Modifier.weight(1f),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Text(text = "$count", fontSize = 9.sp, color = Blender.textFaint)
+        Box(
+            modifier = Modifier.size(18.dp).clickable(onClick = onDelete),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(text = "×", fontSize = 12.sp, color = Blender.textDim)
+        }
+    }
+}
+
+@Composable
+private fun LayerRow(state: EditorState, l: Layer, grouped: Boolean) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(28.dp)
+            .background(
+                if (l.id == state.activeLayerId) Blender.accent else Color.Transparent,
+                RoundedCornerShape(3.dp),
+            )
+            .clickable { state.selectLayer(l.id) }
+            .padding(horizontal = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        if (grouped) Spacer(modifier = Modifier.width(12.dp))
+        Box(
+            modifier = Modifier.size(20.dp).clickable {
+                state.mutate { doc -> doc.updateLayer(l.id) { it.copy(visible = !it.visible) } }
+            },
+            contentAlignment = Alignment.Center,
+        ) {
+            CosmosIcon(
+                glyph = if (l.visible) Glyph.EYE else Glyph.EYE_OFF,
+                modifier = Modifier.size(13.dp),
+                tint = if (l.id == state.activeLayerId) Blender.accentText else Blender.textDim,
+            )
+        }
+        Text(
+            text = l.name,
+            fontSize = 12.sp,
+            color = if (l.id == state.activeLayerId) Blender.accentText else Blender.text,
+            modifier = Modifier.weight(1f),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        if (l.isReference) {
+            Text(
+                text = "IMG",
+                fontSize = 9.sp,
+                color = if (l.id == state.activeLayerId) Blender.accentText else Blender.textDim,
+            )
+        }
+        Box(
+            modifier = Modifier.size(20.dp).clickable {
+                state.mutate { doc -> doc.updateLayer(l.id) { it.copy(locked = !it.locked) } }
+            },
+            contentAlignment = Alignment.Center,
+        ) {
+            CosmosIcon(
+                glyph = if (l.locked) Glyph.LOCK else Glyph.UNLOCK,
+                modifier = Modifier.size(12.dp),
+                tint = if (l.id == state.activeLayerId) Blender.accentText else Blender.textDim,
+            )
+        }
     }
 }
 

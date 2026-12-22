@@ -20,6 +20,7 @@ import com.abhiproooo.cosmos.core.FlipMode
 import com.abhiproooo.cosmos.core.InterpolationSettings
 import com.abhiproooo.cosmos.core.Layer
 import com.abhiproooo.cosmos.core.LayerBlendMode
+import com.abhiproooo.cosmos.core.LayerGroup
 import com.abhiproooo.cosmos.core.LayerMask
 import com.abhiproooo.cosmos.core.MAX_LAYER_MASKS
 import com.abhiproooo.cosmos.core.Material
@@ -1749,6 +1750,44 @@ class EditorState {
     fun moveActiveLayer(delta: Int) {
         val layer = activeLayer() ?: return
         mutate { it.moveLayer(layer.id, delta) }
+    }
+
+    // ---------------------------------------------------------- layer groups
+
+    /** Creates a folder and puts the active layer in it. */
+    fun addLayerGroup() {
+        val layer = activeLayer() ?: return
+        val id = (document.layerGroups.maxOfOrNull { it.id } ?: 0L) + 1L
+        mutate { doc ->
+            doc.copy(layerGroups = doc.layerGroups + LayerGroup(id, "Group $id"))
+                .updateLayer(layer.id) { it.copy(groupId = id) }
+        }
+    }
+
+    /** Deletes a folder; its layers stay and become ungrouped. */
+    fun removeLayerGroup(id: Long) {
+        mutate { doc ->
+            doc.copy(
+                layerGroups = doc.layerGroups.filterNot { it.id == id },
+                layers = doc.layers.map { if (it.groupId == id) it.copy(groupId = null) else it },
+            )
+        }
+    }
+
+    fun toggleLayerGroupCollapsed(id: Long) {
+        mutate { doc ->
+            doc.copy(
+                layerGroups = doc.layerGroups.map {
+                    if (it.id == id) it.copy(collapsed = !it.collapsed) else it
+                },
+            )
+        }
+    }
+
+    /** Puts the active layer in [groupId], or removes it from its folder. */
+    fun setActiveLayerGroup(groupId: Long?) {
+        val layer = activeLayer() ?: return
+        mutate { it.updateLayer(layer.id) { l -> l.copy(groupId = groupId) } }
     }
 
     fun setActiveLayerVisible(visible: Boolean) {

@@ -62,6 +62,19 @@ data class LayerMask(
 )
 
 /**
+ * A collapsible folder in the Layers panel.
+ *
+ * Purely organizational: draw order is still the order of [Document.layers],
+ * so grouping never changes what is drawn on top. A collapsed group hides its
+ * layers in the panel, which keeps a long layer list usable on a phone.
+ */
+data class LayerGroup(
+    val id: Long,
+    val name: String,
+    val collapsed: Boolean = false,
+)
+
+/**
  * A layer owns strokes. Index 0 is the bottom-most layer.
  * Layers are the unit of ordering, masking and (later) bone parenting.
  *
@@ -78,6 +91,8 @@ data class Layer(
     val lineOpacity: Float = 1f,
     val fillOpacity: Float = 1f,
     val blendMode: LayerBlendMode = LayerBlendMode.NORMAL,
+    /** Optional Layers-panel folder; purely organizational. */
+    val groupId: Long? = null,
     /**
      * Layers on the same document whose drawn content clips this one, with
      * per-entry invert/enable flags. A pixel shows only where every enabled
@@ -141,11 +156,14 @@ data class Layer(
 data class Document(
     val layers: List<Layer> = listOf(Layer(id = 1L, name = "Layer 1")),
     val materials: List<Material> = DefaultMaterials,
+    val layerGroups: List<LayerGroup> = emptyList(),
 ) {
 
     val activeLayer: Layer? get() = layers.lastOrNull()
 
     fun layer(id: Long): Layer? = layers.firstOrNull { it.id == id }
+
+    fun layerGroup(id: Long): LayerGroup? = layerGroups.firstOrNull { it.id == id }
 
     /**
      * Valid mask entries of [layer], in list order: self references and ids
