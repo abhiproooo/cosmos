@@ -41,6 +41,7 @@ gradle :app:assembleDebug
 - [x] GLES 3.0 renderer with cached meshes and analytic edge antialiasing
 - [x] Pressure-aware stylus drawing, pan/zoom, undo/redo
 - [x] Materials with independent stroke/fill, line types, visibility and lock
+- [x] Shared materials with per-object ordered slots and collection Materials roll-up
 - [x] Closed-loop fills and Fill tool
 - [x] Blender-style chrome, tool rail, properties panel and dope sheet
 - [x] 17 canvas tools: Cursor, Select (4), Brush, Erase, Fill, Trim, Carver, Shape (5), Eyedropper, Interpolate

@@ -74,6 +74,7 @@ those start in Video 2.
 #### Materials and brushes
 - [x] Create/duplicate/delete materials - **done**
 - [x] Assign an existing material to a new part or selected strokes - **done**
+- [x] Per-object material slots and collection Materials roll-up - **done** (Materials tab: shared materials sorted by object/collection; slots Up/Down/Add/Remove)
 - [x] Separate Eye/Hair materials changed independently - **done**
 - [x] Stroke vs fill colour and enabled/disabled - **done**
 - [x] Colour picker and colour tweaking - **done**
@@ -111,8 +112,9 @@ step table.
 ### Object / layer group limits
 - **Collections are organisation-only** - nested Outliner collections hold
   object groups/layers and carry visibility and lock, but have no own
-  transform, opacity, blend mode, masks or material slots. Collection order
-  is fixed by creation order.
+  transform, opacity, blend mode, masks or owned materials. Collection order
+  is fixed by creation order. Their Materials view is a derived roll-up
+  grouped by object, not a separate material list on the collection.
 - **Global layer list** - layers of different groups still share one ordered
   list. Two layers of the same group can be separated by another group's layer,
   and a group cannot be reordered/moved as one block; Up/Down moves one layer
@@ -135,9 +137,12 @@ step table.
   (`Timeline.kt` was not modified).
 - **No group-level opacity, blend mode, masks or tint** - these remain per
   layer; the group only provides visibility, lock, transforms and organisation.
-- **No per-object material slots** - materials are document-wide shared blocks
-  and each stroke points at one material. This produces the same visual result
-  as the tutorial's shared materials, but there is no separate object slot list.
+- **Material slots are list-based** - each group (object) or loose layer owns
+  an ordered slot list shown in the Materials tab and collection roll-up, but
+  reordering uses Up/Down buttons (no drag), slots cannot be empty
+  placeholders, and a material still used by strokes cannot be removed from
+  the object's list. Materials remain one shared data-block project-wide;
+  collections only derive their Materials view and never own copies.
 
 ### Video 1 drawing/editing limits
 - **No Mirror modifier** - live mirrored strokes while sketching/drawing and

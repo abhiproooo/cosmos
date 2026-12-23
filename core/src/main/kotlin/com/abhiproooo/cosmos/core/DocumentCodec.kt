@@ -63,11 +63,19 @@ object ProjectCodec {
         val materials = map.arrOrNull("materials")?.map { decodeMaterial(it.obj("material")) }
         val groups = map.arrOrNull("layerGroups")?.map { decodeGroup(it.obj("layer group")) }
         val collections = map.arrOrNull("collections")?.map { decodeCollection(it.obj("collection")) }
-        return Document(
+        val document = Document(
             layers = layers?.takeIf { it.isNotEmpty() } ?: defaults.layers,
             materials = materials?.takeIf { it.isNotEmpty() } ?: defaults.materials,
             layerGroups = groups ?: emptyList(),
             collections = collections ?: emptyList(),
+        )
+        // Missing/duplicate object slots are skipped on load (empty slots are
+        // dropped) so a deleted material can never come back via a stale id.
+        val validIds = document.materials.map { it.id }.toSet()
+        fun clean(ids: List<Long>): List<Long> = ids.filter { it in validIds }.distinct()
+        return document.copy(
+            layers = document.layers.map { if (it.materialIds.isEmpty()) it else it.copy(materialIds = clean(it.materialIds)) },
+            layerGroups = document.layerGroups.map { if (it.materialIds.isEmpty()) it else it.copy(materialIds = clean(it.materialIds)) },
         )
     }
 
@@ -89,6 +97,7 @@ object ProjectCodec {
         "groupId" to layer.groupId?.let(::num),
         "collectionId" to layer.collectionId?.let(::num),
         "image" to layer.image?.let(::encodeImage),
+        "materialIds" to Json.Arr(layer.materialIds.map(::num)),
     )
 
     private fun decodeLayer(map: Map<String, Json>): Layer = Layer(
@@ -109,6 +118,7 @@ object ProjectCodec {
         drawings = map.arrOrNull("drawings")?.map(::decodeDrawingKey) ?: emptyList(),
         image = map.objOrNull("image")?.let(::decodeImage),
         collectionId = map.longOrNull("collectionId"),
+        materialIds = map.idList("materialIds"),
     )
 
     private fun encodeMask(mask: LayerMask): Json = obj(
@@ -324,6 +334,7 @@ object ProjectCodec {
         "visible" to Json.Bool(group.visible),
         "locked" to Json.Bool(group.locked),
         "collectionId" to group.collectionId?.let(::num),
+        "materialIds" to Json.Arr(group.materialIds.map(::num)),
     )
 
     private fun decodeGroup(map: Map<String, Json>): LayerGroup = LayerGroup(
@@ -333,6 +344,7 @@ object ProjectCodec {
         visible = map.bool("visible", true),
         locked = map.bool("locked", false),
         collectionId = map.longOrNull("collectionId"),
+        materialIds = map.idList("materialIds"),
     )
 
     private fun encodeCollection(collection: LayerCollection): Json = obj(
@@ -641,6 +653,12 @@ private fun Map<String, Json>.long(key: String, default: Long = 0L): Long = long
 private fun Map<String, Json>.intOrNull(key: String): Int? = longOrNull(key)?.toInt()
 
 private fun Map<String, Json>.int(key: String, default: Int = 0): Int = intOrNull(key) ?: default
+
+private fun Map<String, Json>.idList(key: String): List<Long> =
+    arrOrNull(key)?.map { value ->
+        val raw = (value as? Json.Number)?.raw ?: error("Field '$key' must contain numbers")
+        raw.toLongOrNull() ?: raw.toDoubleOrNull()?.toLong() ?: error("Field '$key' must contain whole numbers")
+    } ?: emptyList()
 
 private fun Map<String, Json>.float(key: String, default: Float): Float = when (val value = this[key]) {
     null, Json.Null -> default

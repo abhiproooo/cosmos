@@ -82,6 +82,12 @@ data class LayerGroup(
     val locked: Boolean = false,
     /** Optional Outliner collection this object-like group lives in. */
     val collectionId: Long? = null,
+    /**
+     * Ordered material slots owned by this object, referencing shared
+     * document materials. Strokes still name a material directly; slots are
+     * the object's palette/organisation list shown in the Materials tab.
+     */
+    val materialIds: List<Long> = emptyList(),
 )
 
 /**
@@ -131,6 +137,11 @@ data class Layer(
     val image: ImageRef? = null,
     /** Collection for an ungrouped layer; grouped layers use their group's collection. */
     val collectionId: Long? = null,
+    /**
+     * Ordered material slots for an ungrouped layer treated as its own object.
+     * Layers inside a [LayerGroup] use the group's slots instead.
+     */
+    val materialIds: List<Long> = emptyList(),
 ) {
     /** True for a tracing reference: it draws a bitmap and takes no strokes. */
     val isReference: Boolean get() = image != null
@@ -178,6 +189,18 @@ data class Layer(
         return usable.lastOrNull { it.frame < frame } to usable.firstOrNull { it.frame > frame }
     }
 }
+
+/**
+ * One object row in the Materials tab roll-up: either a layer group (object)
+ * or an ungrouped layer, with its ordered effective material slots.
+ */
+data class MaterialSlotObject(
+    val id: Long,
+    val isGroup: Boolean,
+    val name: String,
+    val collectionName: String?,
+    val materialIds: List<Long>,
+)
 
 /** Immutable document: undo is a pointer swap, not a replay. */
 data class Document(
@@ -324,6 +347,86 @@ data class Document(
             .toList()
 
     fun material(id: Long): Material? = materials.firstOrNull { it.id == id }
+
+    /**
+     * Ordered materials of the object that [layer] belongs to: a group's
+     * layers share the group's slots, while an ungrouped layer owns its own.
+     * Explicit slots come first; any material used by the object's strokes is
+     * appended so geometry never points at a hidden material.
+     */
+    fun effectiveMaterialSlots(layer: Layer): List<Long> {
+        val group = groupOf(layer)
+        val explicit = if (group != null) group.materialIds else layer.materialIds
+        return effectiveSlots(explicit, objectLayersOf(layer))
+    }
+
+    /** Layers that make up the same object as [layer]: the group's layers or itself. */
+    fun objectLayersOf(layer: Layer): List<Layer> {
+        val group = groupOf(layer)
+        return if (group != null) layers.filter { it.groupId == group.id } else listOf(layer)
+    }
+
+    /** True when any drawing stroke in [layer]'s object points at [materialId]. */
+    fun objectUsesMaterial(layer: Layer, materialId: Long): Boolean =
+        objectLayersOf(layer).any { member ->
+            allStrokesOf(member).any { it.materialId == materialId }
+        }
+
+    private fun effectiveSlots(explicit: List<Long>, objectLayers: List<Layer>): List<Long> {
+        val slots = explicit.filter { material(it) != null }.distinct()
+        val used = LinkedHashSet<Long>()
+        for (l in objectLayers) {
+            for (stroke in allStrokesOf(l)) {
+                if (material(stroke.materialId) != null) used.add(stroke.materialId)
+            }
+        }
+        return (slots + used.filterNot { it in slots }).distinct()
+    }
+
+    /**
+     * Materials-tab roll-up for the active collection scope. When
+     * [collectionId] is non-null, objects in that collection and its nested
+     * child collections are included; null means objects outside collections.
+     * Each object appears once, in layer order, grouped by its own slots.
+     */
+    fun materialScope(collectionId: Long?): List<MaterialSlotObject> {
+        val targetLayers = layers.filter { layer ->
+            val owner = collectionOf(layer)
+            if (collectionId == null) {
+                owner == null
+            } else {
+                owner != null && collectionChain(owner.id).any { it.id == collectionId }
+            }
+        }
+        val out = ArrayList<MaterialSlotObject>()
+        val seenGroups = HashSet<Long>()
+        for (layer in targetLayers) {
+            val group = groupOf(layer)
+            if (group != null) {
+                if (!seenGroups.add(group.id)) continue
+                out.add(
+                    MaterialSlotObject(
+                        id = group.id,
+                        isGroup = true,
+                        name = group.name,
+                        collectionName = collectionOf(layer)?.name,
+                        materialIds = effectiveMaterialSlots(layer),
+                    ),
+                )
+            } else {
+                out.add(
+                    MaterialSlotObject(
+                        id = layer.id,
+                        isGroup = false,
+                        name = layer.name,
+                        collectionName = collectionOf(layer)?.name,
+                        materialIds = effectiveMaterialSlots(layer),
+                    ),
+                )
+            }
+        }
+        return out
+    }
 
     fun addStroke(
         stroke: Stroke,
@@ -513,7 +616,23 @@ data class Document(
 
     fun removeMaterial(materialId: Long): Document {
         if (materials.size <= 1) return this
-        return copy(materials = materials.filterNot { it.id == materialId })
+        return copy(
+            materials = materials.filterNot { it.id == materialId },
+            layers = layers.map { layer ->
+                if (materialId in layer.materialIds) {
+                    layer.copy(materialIds = layer.materialIds.filterNot { it == materialId })
+                } else {
+                    layer
+                }
+            },
+            layerGroups = layerGroups.map { group ->
+                if (materialId in group.materialIds) {
+                    group.copy(materialIds = group.materialIds.filterNot { it == materialId })
+                } else {
+                    group
+                }
+            },
+        )
     }
 
     /** Inserts or replaces the opacity key at [frame]. */

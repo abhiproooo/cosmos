@@ -53,7 +53,7 @@ Status values:
 | Blender feature | Status | Notes |
 |---|---|---|
 | Paint Mode — color source, primary/secondary, color picker, mix factor, palette | partial | HSV colour wheel + value bar picker; primary/secondary, mix factor and palette remaining |
-| Material slots — active material, stroke references material | built | Implemented; Assign to Selection gives existing strokes another material |
+| Material slots — active material, stroke references material | built | Implemented; Assign to Selection gives existing strokes another material; per-object ordered slots and collection Materials roll-up added (Up/Down buttons, Add/Remove) |
 | Material visibility/lock + bulk Show All, Hide Others, Lock All, etc. | partial | Basic visibility/lock; bulk/isolate remaining |
 | Stroke appearance — Line / Dots / Squares | built | LineType enum implemented |
 | Stroke Solid color | built | Material strokeColorArgb |

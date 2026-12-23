@@ -52,6 +52,8 @@ import com.abhiproooo.cosmos.core.LayerBlendMode
 import com.abhiproooo.cosmos.core.LayerCollection
 import com.abhiproooo.cosmos.core.LayerGroup
 import com.abhiproooo.cosmos.core.LineType
+import com.abhiproooo.cosmos.core.Material
+import com.abhiproooo.cosmos.core.MaterialSlotObject
 import com.abhiproooo.cosmos.core.StrokeMode
 
 @Composable
@@ -625,6 +627,7 @@ private fun MaterialTab(state: EditorState) {
     val material = state.activeMaterial() ?: return
     var lineOpen by remember { mutableStateOf(false) }
     var renameTarget by remember { mutableStateOf<RenameTarget?>(null) }
+    var addSlotOpen by remember { mutableStateOf(false) }
 
     SectionHeader("Materials")
     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -635,29 +638,113 @@ private fun MaterialTab(state: EditorState) {
     }
     Spacer(modifier = Modifier.height(4.dp))
 
-    for (m in state.document.materials) {
-        MaterialRow(
-            name = m.name,
-            preview = if (m.strokeEnabled) m.strokeColorArgb else m.fillColorArgb,
-            selected = m.id == state.activeMaterialId,
-            visible = m.visible,
-            locked = m.locked,
-            onSelect = { state.setActiveMaterial(m.id) },
-            onToggleVisible = {
-                state.setActiveMaterial(m.id)
-                state.updateActiveMaterial { it.copy(visible = !it.visible) }
-            },
-            onToggleLock = {
-                state.setActiveMaterial(m.id)
-                state.updateActiveMaterial { it.copy(locked = !it.locked) }
-            },
-            onRename = {
-                renameTarget = RenameTarget("Rename Material", m.name) {
-                    state.renameMaterial(m.id, it)
-                }
-            },
-        )
+    MaterialScopePicker(state)
+    Spacer(modifier = Modifier.height(4.dp))
+
+    val scope: MaterialScope = when (val chosen = state.materialScope) {
+        is MaterialScope.Collection ->
+            if (state.document.collection(chosen.id) != null) chosen else MaterialScope.All
+        else -> chosen
     }
+    when (scope) {
+        MaterialScope.All -> {
+            for (m in state.document.materials) {
+                MaterialRow(
+                    name = m.name,
+                    preview = if (m.strokeEnabled) m.strokeColorArgb else m.fillColorArgb,
+                    selected = m.id == state.activeMaterialId,
+                    visible = m.visible,
+                    locked = m.locked,
+                    onSelect = { state.setActiveMaterial(m.id) },
+                    onToggleVisible = {
+                        state.setActiveMaterial(m.id)
+                        state.updateActiveMaterial { it.copy(visible = !it.visible) }
+                    },
+                    onToggleLock = {
+                        state.setActiveMaterial(m.id)
+                        state.updateActiveMaterial { it.copy(locked = !it.locked) }
+                    },
+                    onRename = {
+                        renameTarget = RenameTarget("Rename Material", m.name) {
+                            state.renameMaterial(m.id, it)
+                        }
+                    },
+                )
+            }
+            Text(
+                text = "One shared material data-block per row. Edit it once and every stroke using it updates.",
+                fontSize = 9.sp,
+                color = Blender.textFaint,
+                modifier = Modifier.padding(horizontal = 2.dp, vertical = 2.dp),
+            )
+        }
+        MaterialScope.Uncollected, is MaterialScope.Collection -> {
+            val objects = when (scope) {
+                MaterialScope.Uncollected -> state.document.materialScope(null)
+                is MaterialScope.Collection -> state.document.materialScope(scope.id)
+                else -> emptyList()
+            }
+            MaterialCollectionRollup(
+                state = state,
+                objects = objects,
+                onRename = { m ->
+                    renameTarget = RenameTarget("Rename Material", m.name) {
+                        state.renameMaterial(m.id, it)
+                    }
+                },
+            )
+        }
+    }
+
+    Spacer(modifier = Modifier.height(8.dp))
+    SectionHeader("Slots · ${state.activeMaterialObjectName()}")
+    val slots = state.activeMaterialSlots()
+    Box {
+        SmallAction("Add Slot") { addSlotOpen = true }
+        CosmosDropdown(addSlotOpen, { addSlotOpen = false }, width = 200) {
+            for (m in state.document.materials) {
+                val present = m.id in slots
+                MenuRow(
+                    label = m.name,
+                    checked = present,
+                    enabled = !present,
+                    onClick = {
+                        addSlotOpen = false
+                        state.addActiveMaterialSlot(m.id)
+                    },
+                )
+            }
+        }
+    }
+    Spacer(modifier = Modifier.height(3.dp))
+    if (slots.isEmpty()) {
+        Text(
+            text = "No material slots yet. Add Slot puts a shared material on this object's palette.",
+            fontSize = 10.sp,
+            color = Blender.textFaint,
+            modifier = Modifier.padding(horizontal = 2.dp),
+        )
+    } else {
+        for ((index, materialId) in slots.withIndex()) {
+            val slotMaterial = state.document.material(materialId) ?: continue
+            MaterialSlotRow(
+                material = slotMaterial,
+                selected = materialId == state.activeMaterialId,
+                first = index == 0,
+                last = index == slots.lastIndex,
+                onSelect = { state.setActiveMaterial(materialId) },
+                onUp = { state.moveActiveMaterialSlot(materialId, -1) },
+                onDown = { state.moveActiveMaterialSlot(materialId, 1) },
+                onRemove = { state.removeActiveMaterialSlot(materialId) },
+            )
+        }
+    }
+    Text(
+        text = "Slots only order this object's palette. Strokes use the same shared material, so a colour or visibility change affects every object that uses it.",
+        fontSize = 9.sp,
+        color = Blender.textFaint,
+        modifier = Modifier.padding(horizontal = 2.dp, vertical = 2.dp),
+    )
 
     Spacer(modifier = Modifier.height(4.dp))
     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -752,6 +839,281 @@ private fun MaterialTab(state: EditorState) {
                 renameTarget = null
             },
         )
+    }
+}
+
+@Composable
+private fun MaterialScopePicker(state: EditorState) {
+    var open by remember { mutableStateOf(false) }
+    val doc = state.document
+    val activeScope: MaterialScope = when (val scope = state.materialScope) {
+        is MaterialScope.Collection ->
+            if (doc.collection(scope.id) != null) scope else MaterialScope.All
+        else -> scope
+    }
+    val label = when (activeScope) {
+        MaterialScope.All -> "All Materials"
+        MaterialScope.Uncollected -> "Uncollected Objects"
+        is MaterialScope.Collection ->
+            doc.collectionChain(activeScope.id)
+                .joinToString(" / ") { it.name }
+                .ifEmpty { "Collection" }
+    }
+    Box(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(25.dp)
+                .background(Blender.field, RoundedCornerShape(3.dp))
+                .clickable { open = true }
+                .padding(horizontal = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+            Text(text = "View", fontSize = 9.sp, color = Blender.textDim)
+            Text(
+                text = label,
+                fontSize = 11.sp,
+                color = Blender.text,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            CosmosIcon(Glyph.CHEVRON_DOWN, modifier = Modifier.size(10.dp), tint = Blender.textDim)
+        }
+        CosmosDropdown(expanded = open, onDismissRequest = { open = false }, width = 220) {
+            MenuRow(
+                label = "All Materials",
+                checked = activeScope == MaterialScope.All,
+                onClick = {
+                    open = false
+                    state.chooseMaterialScope(MaterialScope.All)
+                },
+            )
+            MenuRow(
+                label = "Uncollected Objects",
+                checked = activeScope == MaterialScope.Uncollected,
+                onClick = {
+                    open = false
+                    state.chooseMaterialScope(MaterialScope.Uncollected)
+                },
+            )
+            if (doc.collections.isNotEmpty()) {
+                MenuSeparator()
+                for (collection in doc.collections) {
+                    val depth = (doc.collectionChain(collection.id).size - 1).coerceAtLeast(0)
+                    MenuRow(
+                        label = "  ".repeat(depth) + collection.name,
+                        checked = activeScope == MaterialScope.Collection(collection.id),
+                        onClick = {
+                            open = false
+                            state.chooseMaterialScope(MaterialScope.Collection(collection.id))
+                        },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MaterialCollectionRollup(
+    state: EditorState,
+    objects: List<MaterialSlotObject>,
+    onRename: (Material) -> Unit,
+) {
+    val distinct = objects.flatMap { it.materialIds }.distinct().size
+    Text(
+        text = "${objects.size} objects · $distinct shared materials · tap an object to edit its slots",
+        fontSize = 9.sp,
+        color = Blender.textFaint,
+        modifier = Modifier.padding(horizontal = 2.dp, vertical = 1.dp),
+    )
+    if (objects.isEmpty()) {
+        Text(
+            text = "No objects in this scope yet. Move layers or groups into it from the Layers tab.",
+            fontSize = 10.sp,
+            color = Blender.textFaint,
+            modifier = Modifier.padding(horizontal = 2.dp, vertical = 4.dp),
+        )
+    }
+    for (obj in objects) {
+        MaterialObjectBlock(state = state, obj = obj, onRename = onRename)
+    }
+    Text(
+        text = "Collections list their objects and slots; they do not own copies of materials. Editing a shared material updates every object that uses it.",
+        fontSize = 9.sp,
+        color = Blender.textFaint,
+        modifier = Modifier.padding(horizontal = 2.dp, vertical = 2.dp),
+    )
+}
+
+@Composable
+private fun MaterialObjectBlock(
+    state: EditorState,
+    obj: MaterialSlotObject,
+    onRename: (Material) -> Unit,
+) {
+    val doc = state.document
+    val activeLayer = state.activeLayer()
+    val active = activeLayer != null && (
+        (obj.isGroup && doc.groupOf(activeLayer)?.id == obj.id) ||
+            (!obj.isGroup && activeLayer.id == obj.id)
+        )
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(25.dp)
+            .background(
+                if (active) Blender.headerLight else Color.Transparent,
+                RoundedCornerShape(3.dp),
+            )
+            .clickable { state.selectMaterialObject(obj) }
+            .padding(horizontal = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Text(
+            text = if (obj.isGroup) "GP" else "L",
+            fontSize = 8.sp,
+            color = if (active) Blender.accentLight else Blender.textDim,
+        )
+        Text(
+            text = obj.name,
+            fontSize = 11.sp,
+            color = if (active) Blender.accentLight else Blender.text,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        obj.collectionName?.let { collectionName ->
+            Text(
+                text = collectionName,
+                fontSize = 8.sp,
+                color = Blender.textFaint,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Text(text = "${obj.materialIds.size}", fontSize = 9.sp, color = Blender.textFaint)
+    }
+    if (obj.materialIds.isEmpty()) {
+        Text(
+            text = "No material slots",
+            fontSize = 9.sp,
+            color = Blender.textFaint,
+            modifier = Modifier.padding(start = 12.dp, top = 2.dp, bottom = 2.dp),
+        )
+    } else {
+        for (materialId in obj.materialIds) {
+            val m = doc.material(materialId) ?: continue
+            MaterialRow(
+                name = m.name,
+                preview = if (m.strokeEnabled) m.strokeColorArgb else m.fillColorArgb,
+                selected = m.id == state.activeMaterialId,
+                visible = m.visible,
+                locked = m.locked,
+                indentDp = 10,
+                onSelect = {
+                    state.selectMaterialObject(obj)
+                    state.setActiveMaterial(m.id)
+                },
+                onToggleVisible = {
+                    state.setActiveMaterial(m.id)
+                    state.updateActiveMaterial { it.copy(visible = !it.visible) }
+                },
+                onToggleLock = {
+                    state.setActiveMaterial(m.id)
+                    state.updateActiveMaterial { it.copy(locked = !it.locked) }
+                },
+                onRename = { onRename(m) },
+            )
+        }
+    }
+    Spacer(modifier = Modifier.height(3.dp))
+}
+
+@Composable
+private fun MaterialSlotRow(
+    material: Material,
+    selected: Boolean,
+    first: Boolean,
+    last: Boolean,
+    onSelect: () -> Unit,
+    onUp: () -> Unit,
+    onDown: () -> Unit,
+    onRemove: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(25.dp)
+            .padding(vertical = 1.dp)
+            .background(if (selected) Blender.accent else Blender.field, RoundedCornerShape(3.dp))
+            .clickable(onClick = onSelect)
+            .padding(start = 6.dp, end = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(3.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .size(11.dp)
+                .background(
+                    Color(if (material.strokeEnabled) material.strokeColorArgb else material.fillColorArgb),
+                    RoundedCornerShape(6.dp),
+                )
+                .border(1.dp, Blender.border, RoundedCornerShape(6.dp)),
+        )
+        Text(
+            text = material.name,
+            fontSize = 11.sp,
+            color = if (selected) Blender.accentText else Blender.text,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        Box(
+            modifier = Modifier
+                .size(20.dp)
+                .clickable(enabled = !first, onClick = onUp),
+            contentAlignment = Alignment.Center,
+        ) {
+            CosmosIcon(
+                glyph = Glyph.ARROW_UP,
+                modifier = Modifier.size(10.dp),
+                tint = when {
+                    selected -> Blender.accentText
+                    first -> Blender.textFaint.copy(alpha = 0.35f)
+                    else -> Blender.textDim
+                },
+            )
+        }
+        Box(
+            modifier = Modifier
+                .size(20.dp)
+                .clickable(enabled = !last, onClick = onDown),
+            contentAlignment = Alignment.Center,
+        ) {
+            CosmosIcon(
+                glyph = Glyph.ARROW_DOWN,
+                modifier = Modifier.size(10.dp),
+                tint = when {
+                    selected -> Blender.accentText
+                    last -> Blender.textFaint.copy(alpha = 0.35f)
+                    else -> Blender.textDim
+                },
+            )
+        }
+        Box(
+            modifier = Modifier.size(20.dp).clickable(onClick = onRemove),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = "×",
+                fontSize = 14.sp,
+                color = if (selected) Blender.accentText else Blender.textDim,
+            )
+        }
     }
 }
 

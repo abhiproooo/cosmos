@@ -677,6 +677,7 @@ fun MaterialRow(
     onToggleVisible: () -> Unit,
     onToggleLock: () -> Unit,
     onRename: (() -> Unit)? = null,
+    indentDp: Int = 0,
 ) {
     Row(
         modifier = Modifier
@@ -684,7 +685,7 @@ fun MaterialRow(
             .height(30.dp)
             .background(if (selected) Blender.accent else Color.Transparent, RoundedCornerShape(3.dp))
             .clickable(onClick = onSelect)
-            .padding(horizontal = 5.dp),
+            .padding(start = (5 + indentDp).dp, end = 5.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {

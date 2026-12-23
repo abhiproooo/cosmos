@@ -25,6 +25,7 @@ import com.abhiproooo.cosmos.core.LayerGroup
 import com.abhiproooo.cosmos.core.LayerMask
 import com.abhiproooo.cosmos.core.MAX_LAYER_MASKS
 import com.abhiproooo.cosmos.core.Material
+import com.abhiproooo.cosmos.core.MaterialSlotObject
 import com.abhiproooo.cosmos.core.OnionSkinSettings
 import com.abhiproooo.cosmos.core.OpacityKey
 import com.abhiproooo.cosmos.core.PointWeld
@@ -59,6 +60,17 @@ data class BrushPreset(
     val roughness: Float = 0f,
     val bleed: Float = 0f,
 )
+
+/**
+ * Which objects the Materials tab lists. [All] keeps the flat shared-material
+ * list; [Uncollected] and [Collection] show a derived roll-up grouped by
+ * object (each collection view includes its nested child collections).
+ */
+sealed interface MaterialScope {
+    data object All : MaterialScope
+    data object Uncollected : MaterialScope
+    data class Collection(val id: Long) : MaterialScope
+}
 
 /**
  * Holds the document plus editor state (active tool, material, frame, panels).
@@ -132,6 +144,10 @@ class EditorState {
     var activeShapeTool by mutableStateOf(Tool.SHAPE_BOX)
 
     var activeMaterialId by mutableLongStateOf(1L)
+        private set
+
+    /** Materials-tab view: flat list or a collection's derived object roll-up. */
+    var materialScope by mutableStateOf<MaterialScope>(MaterialScope.All)
         private set
 
     var activeBrushName by mutableStateOf("Pencil")
@@ -1612,6 +1628,7 @@ class EditorState {
         mutate { Document() }
         activeLayerId = 1L
         activeMaterialId = 1L
+        materialScope = MaterialScope.All
         selectedStrokeIds = emptySet()
         currentFrame = 1
         startFrame = 1
@@ -1672,6 +1689,7 @@ class EditorState {
 
         activeLayerId = loaded.layers.lastOrNull()?.id ?: 1L
         activeMaterialId = loaded.materials.firstOrNull()?.id ?: 1L
+        materialScope = MaterialScope.All
         currentFrame = 1
         startFrame = 1
         endFrame = 250
@@ -1801,6 +1819,115 @@ class EditorState {
         mutate { it.copy(materials = list) }
     }
 
+    // ---------------------------------------------------- object material slots
+
+    /** Changes the Materials-tab view; a missing collection falls back to All. */
+    fun chooseMaterialScope(scope: MaterialScope) {
+        materialScope = when (scope) {
+            MaterialScope.All, MaterialScope.Uncollected -> scope
+            is MaterialScope.Collection ->
+                if (document.collection(scope.id) != null) scope else MaterialScope.All
+        }
+    }
+
+    /** Name of the object owning the active layer's slots (its group or itself). */
+    fun activeMaterialObjectName(): String {
+        val layer = activeLayer() ?: return ""
+        return document.groupOf(layer)?.name ?: layer.name
+    }
+
+    /** Ordered, valid slots of the active object, including materials used by strokes. */
+    fun activeMaterialSlots(): List<Long> =
+        activeLayer()?.let { document.effectiveMaterialSlots(it) }.orEmpty()
+
+    /** Selects the layer/object behind a Materials roll-up row. */
+    fun selectMaterialObject(target: MaterialSlotObject) {
+        val layer = if (target.isGroup) {
+            document.layers.firstOrNull { it.groupId == target.id }
+        } else {
+            document.layer(target.id)
+        } ?: return
+        selectLayer(layer.id)
+    }
+
+    /**
+     * Rewrites the active object's stored slots from its effective list. Used
+     * materials become explicit entries when a slot is reordered, so moving a
+     * palette slot never loses a material the object's strokes still use.
+     */
+    private fun updateActiveObjectMaterialSlots(transform: (List<Long>) -> List<Long>): Boolean {
+        val layer = activeLayer() ?: return false
+        val group = document.groupOf(layer)
+        val current = document.effectiveMaterialSlots(layer)
+        val next = transform(current)
+            .filter { document.material(it) != null }
+            .distinct()
+        val previousStored = if (group != null) group.materialIds else layer.materialIds
+        if (next == previousStored) return false
+        mutate { doc ->
+            if (group != null) {
+                doc.copy(
+                    layerGroups = doc.layerGroups.map {
+                        if (it.id == group.id) it.copy(materialIds = next) else it
+                    },
+                )
+            } else {
+                doc.updateLayer(layer.id) { it.copy(materialIds = next) }
+            }
+        }
+        return true
+    }
+
+    /** Appends a shared material to the active object's ordered slots. */
+    fun addActiveMaterialSlot(materialId: Long): Boolean {
+        val material = document.material(materialId) ?: return false
+        val layer = activeLayer() ?: return false
+        val current = document.effectiveMaterialSlots(layer)
+        if (materialId in current) {
+            notice = "${material.name} is already in ${activeMaterialObjectName()} slots"
+            return false
+        }
+        val changed = updateActiveObjectMaterialSlots { it + materialId }
+        if (changed) notice = "Added ${material.name} to ${activeMaterialObjectName()}"
+        return changed
+    }
+
+    /** Removes an unused slot from the active object. */
+    fun removeActiveMaterialSlot(materialId: Long): Boolean {
+        val layer = activeLayer() ?: return false
+        val material = document.material(materialId) ?: return false
+        val current = document.effectiveMaterialSlots(layer)
+        if (materialId !in current) return false
+        if (document.objectUsesMaterial(layer, materialId)) {
+            notice = "${material.name} is used by strokes — reassign them first"
+            return false
+        }
+        val changed = updateActiveObjectMaterialSlots { ids -> ids.filterNot { it == materialId } }
+        if (changed) notice = "Removed ${material.name} slot from ${activeMaterialObjectName()}"
+        return changed
+    }
+
+    /** Moves a slot up/down in the active object's ordered slot list. */
+    fun moveActiveMaterialSlot(materialId: Long, delta: Int): Boolean {
+        val layer = activeLayer() ?: return false
+        val current = document.effectiveMaterialSlots(layer)
+        val index = current.indexOf(materialId)
+        if (index < 0) return false
+        val target = (index + delta).coerceIn(0, current.lastIndex)
+        if (target == index) return false
+        val changed = updateActiveObjectMaterialSlots { ids ->
+            val moved = ids.toMutableList()
+            val item = moved.removeAt(index)
+            moved.add(target, item)
+            moved
+        }
+        if (changed) {
+            val name = document.material(materialId)?.name ?: "Slot"
+            notice = "Moved $name in ${activeMaterialObjectName()}"
+        }
+        return changed
+    }
+
     /** New strokes inherit the active material's colour and pressure settings. */
     fun strokeSettings(): com.abhiproooo.cosmos.core.StrokeSettings {
         val material = activeMaterial()
@@ -1882,9 +2009,16 @@ class EditorState {
         mutate { doc ->
             doc.copy(
                 layerGroups = doc.layerGroups +
-                    LayerGroup(id, "Group $id", collectionId = collectionId),
+                    LayerGroup(
+                        id = id,
+                        name = "Group $id",
+                        collectionId = collectionId,
+                        materialIds = layer.materialIds,
+                    ),
             )
-                .updateLayer(layer.id) { it.copy(groupId = id, collectionId = null) }
+                .updateLayer(layer.id) {
+                    it.copy(groupId = id, collectionId = null, materialIds = emptyList())
+                }
         }
     }
 
@@ -1896,7 +2030,11 @@ class EditorState {
                 layerGroups = doc.layerGroups.filterNot { it.id == id },
                 layers = doc.layers.map {
                     if (it.groupId == id) {
-                        it.copy(groupId = null, collectionId = old?.collectionId)
+                        it.copy(
+                            groupId = null,
+                            collectionId = old?.collectionId,
+                            materialIds = old?.materialIds ?: it.materialIds,
+                        )
                     } else {
                         it
                     }
@@ -2019,14 +2157,34 @@ class EditorState {
     fun setActiveLayerGroup(groupId: Long?) {
         val layer = activeLayer() ?: return
         val oldGroup = document.groupOf(layer)
+        val target = groupId?.let { document.layerGroup(it) }
+        val nextGroupId = target?.id
+        if (oldGroup?.id == nextGroupId) return
         mutate { doc ->
-            doc.updateLayer(layer.id) { l ->
+            // Moving a loose layer into an empty group carries its palette over;
+            // leaving a group copies that group's shared slots onto the layer.
+            val carryIntoGroup = oldGroup == null &&
+                target != null &&
+                target.materialIds.isEmpty() &&
+                layer.materialIds.isNotEmpty()
+            val groups = if (carryIntoGroup && target != null) {
+                doc.layerGroups.map {
+                    if (it.id == target.id) it.copy(materialIds = layer.materialIds) else it
+                }
+            } else {
+                doc.layerGroups
+            }
+            doc.copy(layerGroups = groups).updateLayer(layer.id) { l ->
                 l.copy(
-                    groupId = groupId,
-                    collectionId = if (groupId == null) {
+                    groupId = nextGroupId,
+                    collectionId = if (nextGroupId == null) {
                         l.collectionId ?: oldGroup?.collectionId
                     } else {
                         null
+                    },
+                    materialIds = when {
+                        nextGroupId == null -> oldGroup?.materialIds ?: l.materialIds
+                        else -> emptyList()
                     },
                 )
             }
@@ -2075,6 +2233,7 @@ class EditorState {
      */
     fun removeCollection(id: Long) {
         val target = document.collection(id) ?: return
+        if (materialScope == MaterialScope.Collection(id)) materialScope = MaterialScope.All
         mutate { doc ->
             val parent = target.parentId
             doc.copy(
@@ -3382,6 +3541,10 @@ class EditorState {
         }
         if (document.material(activeMaterialId) == null) {
             activeMaterialId = document.materials.firstOrNull()?.id ?: 1L
+        }
+        val scope = materialScope
+        if (scope is MaterialScope.Collection && document.collection(scope.id) == null) {
+            materialScope = MaterialScope.All
         }
         val live = document.layers.flatMap { strokesOf(it) }.map { it.id }.toSet()
         selectedStrokeIds = selectedStrokeIds.intersect(live)
