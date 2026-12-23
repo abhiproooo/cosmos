@@ -3,9 +3,14 @@
 Source: the YouTube series, followed in order. Only Video 1 material is tracked
 here for now. The reference project is `GPHeadTurn.blend`.
 
-**Transcript status: not extracted.** I can't watch videos, and no transcript or
-video file has been provided yet. Paste the transcript (or the video's caption
-text) and every step below can be checked against it and marked precisely.
+Video 1: "Blender Grease Pencil Head-Turn Part 1: Drawing"
+(https://youtu.be/tgy2j3yy9B4)
+
+**Transcript status: not extracted.** I can't watch videos, and YouTube's
+caption endpoint returns empty data from this machine (the caption tracks are
+listed, but the timed-text download is blocked), so I can't pull the transcript
+myself. Paste the transcript text (YouTube: "...more" -> Show transcript) and
+every step below can be checked against it and marked precisely.
 
 What we do know comes from inspecting `GPHeadTurn.blend` (Blender 2.83 legacy
 Grease Pencil) and the Blender layer-panel screenshots.
