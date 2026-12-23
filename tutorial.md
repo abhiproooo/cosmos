@@ -1,83 +1,113 @@
 # Tutorial tracker - Sketchy Squirrel "Blender Grease Pencil Head-Turn"
 
-Source: the YouTube series, followed in order. Only Video 1 material is tracked
-here for now. The reference project is `GPHeadTurn.blend`.
+Source: the YouTube series, followed in order. Only Video 1 is tracked here.
 
 Video 1: "Blender Grease Pencil Head-Turn Part 1: Drawing"
-(https://youtu.be/tgy2j3yy9B4)
+(https://youtu.be/tgy2j3yy9B4, 11:42)
 
-**Transcript status: not extracted.** I can't watch videos, and YouTube's
-caption endpoint returns empty data from this machine (the caption tracks are
-listed, but the timed-text download is blocked), so I can't pull the transcript
-myself. Paste the transcript text (YouTube: "...more" -> Show transcript) and
-every step below can be checked against it and marked precisely.
+**Transcript status: extracted.** The English captions were downloaded with
+`yt-dlp` and the steps below are taken directly from the transcript
+(timestamps are video time). The reference project is `GPHeadTurn.blend`.
 
-What we do know comes from inspecting `GPHeadTurn.blend` (Blender 2.83 legacy
-Grease Pencil) and the Blender layer-panel screenshots.
+Status key: **done** = in Cosmos, **partial** = some options or the Blender
+equivalent is missing, **remaining** = not built, **n/a** = not meaningful in a
+flat 2D canvas.
 
-Status key: **done** = in Cosmos, **partial** = some options missing,
-**remaining** = not built, **n/a** = not meaningful in a flat 2D canvas.
+## What Video 1 actually covers
 
-## Video 1 - head base and face setup
+A four-part series (sketch -> model -> rig -> animation). Video 1 is the
+drawing stage only: building the face parts as Grease Pencil objects, each with
+its own layers, materials, masking and placement in front of or behind the
+head. It does not cover rigging, bones, armatures, lattices or constraints -
+those start in Video 2.
 
-### Objects and layers
-- [x] Grease Pencil object holds layers - **done** (Cosmos layers + groups)
-- [x] Layer list with visibility and lock - **done**
-- [x] Layer reorder - **done**
-- [x] Collapsible layer groups - **done**
+### Step-by-step from the transcript
+
+| Time | What the tutorial does | Cosmos status |
+|---|---|---|
+| 01:18 | Adds a **Mirror modifier** so each stroke is copied to the other side while sketching and drawing the final art | **remaining** - no mirror modifier or stroke mirror; Edit Mode Mirror is also missing |
+| 01:49 | Uses **proportional editing** (`O` in Edit Mode) to move the eyebrows down smoothly, giving a bigger forehead | **remaining** - proportional falloff exists only in the Bezier curve editor, not on strokes/points |
+| 02:07 | **Applies the Mirror modifier** to stop reflecting and add asymmetric parts | **remaining** |
+| 02:34 | Stays organised: names objects and uses **collections** in the Outliner (`sketch` collection, Grease Pencil collection) | **partial** - Cosmos has collapsible layer groups but no separate Grease Pencil objects or outliner collections |
+| 02:58 | Creates a Grease Pencil object `Head base` | **partial** - a Cosmos layer/layer group is the closest equivalent, not a separate object |
+| 03:09 | Creates material **Line**; picks brush **Ink Pen Rough** for irregular line width; sets muddy brown line colour | **partial** - materials, colour and 4 brush presets exist (Pencil, Ink, Bleeding Ink, Marker); no brush asset library/"Ink Pen Rough", though Bleeding Ink has roughness |
+| 03:26 | Scales the sketch/reference to take more screen space | **done** - reference image layer has X/Y/width/height controls |
+| 03:37 | Adds separate **Line** and **colour** layers; traces sketch to make the face base | **done** - layers + freehand brush; line/fill materials per stroke |
+| 03:56 | Flips the drawing by scaling X by -1 to check symmetry, then undoes | **remaining** - no numeric scale or negative-scale flip in Edit Mode/transform box |
+| 04:16 | Creates a new **Skin** material and fills the face lines on the colour layer | **done** - material creation, Fill with live preview, assign to selection |
+| 04:30 | Adds a **Mouth** layer; draws smile lines extending past the nose/face edges | **done** |
+| 04:52 | Turns on the layer's **Mask** option and picks the Base colour layer, clipping the mouth to the face | **done** - per-layer mask list, soft alpha masks, hide/invert per mask |
+| 05:01 | Keeps drawing multiple things on the same layer with different materials (mouth line + mouth fill) | **done** - each stroke stores its own material reference |
+| 05:09 | Adds a new **object** (Nose), assigns existing materials, moves it in front of the head along Y, adds Line + colour layers | **partial** - layer order + Assign to Selection cover materials and front/back; no separate objects or object transform |
+| 05:46 | Hides the main face object (`H`, `Alt+H` to unhide) to see what is behind while colouring | **done** - per-layer eye visibility toggle; no isolate/hide-others shortcut |
+| 06:05 | Creates a new **Hair** material for the eyebrows | **done** |
+| 06:18 | Duplicates an eyebrow, flips it, applies scale (`Ctrl+A`), flips vertically in Edit Mode and reshapes with proportional editing | **remaining** - stroke duplicate, flip, apply-scale and proportional editing missing |
+| 06:49 | Creates a separate **Eye** material even though it matches Hair, so hair colour can change independently | **done** - materials are separate shared data-blocks; Duplicate button exists |
+| 07:05 | Adds eye bags on a new layer of the head base | **done** |
+| 07:22 | Creates a **Tint** blush-pink material, uses a softer thicker brush on cheeks/nose/ears, moves the layer below the line layers | **partial** - material, size/strength and layer reorder work; softer/rounder brush presets and custom brush settings are limited |
+| 07:57 | Adds a **Shade** layer above the colour layer, draws dark transparent blue under the eyes and past the face edge, masks it to the Base colour layer | **done** - layer order, materials with alpha, Fill and masks |
+| 08:31 | Repeats for each part: new object, place in front or behind, add materials/layers, draw | **partial** - layers/groups replace objects; layer reorder handles front/back |
+| 08:56 | Hides the base head to see the covered part of the ear; flips the ear; deletes the tint in Edit Mode and redraws it | **partial** - hide layer, Edit Mode delete and redraw work; flip/duplicate/object transform missing |
+| 09:59 | Draws hair behind the head, then the right side and another object on top | **partial** - layer reorder draws behind/above; no separate objects |
+| 10:41 | Finishes with ear revision and **glabellar/forehead lines** on the head base | **done** - freehand drawing and layer editing |
+| 11:01 | Teaser: next video uses an armature, lattices and basic constraints to build the rig | **not tracked / out of scope** - do not jump to rigging |
+
+### Feature checklist for Video 1
+
+#### Drawing setup and objects
+- [x] Grease Pencil object holds multiple layers - **partial** (layers + groups; no separate objects)
+- [x] Multiple objects per character arranged front/back - **partial** (layers and layer reorder)
+- [x] Collections / outliner organisation - **partial** (collapsible layer groups)
+- [x] Reference sketch placed and scaled on screen - **done**
+- [x] Hide an object/layer to see behind it - **done** (per-layer visibility; no isolate)
+- [ ] Mirror modifier (live mirrored strokes, then apply) - **remaining**
+- [ ] Move/place a whole object in front/behind - **partial** (layer order only)
+- [ ] Apply scale after flipping an object - **remaining**
+
+#### Layers
+- [x] Add, name, reorder, hide, lock layers - **done**
+- [x] Layer groups collapse for space - **done**
+- [x] Move a layer below/above another (Tint, Shade) - **done**
+- [x] Layer mask sourced from another layer - **done**
+- [x] Multiple materials on one layer - **done**
 - [ ] Layer transform (move/rotate/scale a whole layer) - **remaining**
-- [ ] Layer tint colour + factor - **remaining**
 
-### Layer settings
-- [x] Blend mode - **partial** (Regular, Add, Multiply, Screen, Subtract;
-      Overlay/Hue/Saturation/Value/Color remaining)
-- [x] Layer opacity - **done**
-- [ ] Opacity keyframe diamond in the layer row - **remaining** (keys exist on
-      the timeline)
-- [x] Line opacity / fill opacity - **done**
-- [ ] Use Lights - **n/a** (flat 2D canvas)
+#### Materials and brushes
+- [x] Create/duplicate/delete materials - **done**
+- [x] Assign an existing material to a new part or selected strokes - **done**
+- [x] Separate Eye/Hair materials changed independently - **done**
+- [x] Stroke vs fill colour and enabled/disabled - **done**
+- [x] Colour picker and colour tweaking - **done**
+- [x] Ink/brown line, skin fill, tint, transparent shade - **done**
+- [x] Brush size/strength and several presets - **partial**
+- [ ] Brush asset library and Ink Pen Rough-style brush preset - **remaining**
+- [ ] Softer/thicker textured tint brush controls - **partial** (size/strength only)
 
-### Masks (Shade masked by Base colour in the file)
-- [x] Mask list per layer, several masks - **done**
-- [x] Invert / hide per mask - **done**
-- [ ] Mask expansion - **remaining**
+#### Drawing, filling and editing
+- [x] Freehand drawing with automatic simplification - **done**
+- [x] Fill enclosed or open outlines with gap closure - **done**
+- [x] Erase/delete strokes in Edit Mode and redraw - **done**
+- [x] Edit Mode point/segment/stroke selection and transforms - **partial**
+- [ ] Flip drawing/scale X by -1 to check symmetry - **remaining**
+- [ ] Duplicate and flip a stroke (eyebrow/ear) - **remaining**
+- [ ] Mirror modifier applied after symmetric sketching - **remaining**
+- [ ] Proportional editing on points/strokes (eyebrow reshape) - **remaining**
+- [ ] Clean up / merge by distance - **partial** (Merge by Distance exists; broader clean-up options missing)
+- [ ] Transform box covers move/rotate/scale - **done** (no numeric/negative scale yet)
 
-### Onion skinning
-- [x] Show onion skin, before/after keys - **done**
-- [x] Ghost opacity, red/green tints - **done**
-- [ ] Custom ghost colours, loop, frame-range mode - **remaining**
-
-### Materials and colour
-- [x] Shared materials referenced per stroke - **done**
-- [x] Material slots (Line, Skin, Shade, Tint, Teeth...) - **done**
-- [x] Assign material to selected strokes - **done**
-- [x] HSV colour wheel with value bar - **done**
-- [x] Line type Line / Dots / Squares - **done**
-
-### Drawing and filling
-- [x] Freehand brush with adaptive simplification - **done**
-- [x] Fill tool with live region preview - **done**
-- [x] Gap closure for open outlines - **done**
-- [x] Fill from a closed outline - **done**
-- [ ] Fill gradient / fill texture - **remaining**
-
-### Edit Mode
-- [x] Points / Strokes / Segments select modes - **done**
-- [x] Point, segment and whole-stroke editing - **done**
-- [x] Weld, Close - **done**
-- [x] Transform box (scale/rotate/move) - **done**
-- [ ] Mirror, duplicate, split, clean up, set start point - **remaining**
-
-### Animation
-- [x] Drawing keys, breakdowns, dope sheet - **done**
-- [x] Onion skinning while animating - **done**
+### Also in `GPHeadTurn.blend` but not explained in Video 1
+These are present in the file/Blender panel and already tracked in `draw.md`:
+- Onion skinning, blend modes (Regular/Add/Multiply/Screen/Subtract), layer opacity keys,
+  line/fill opacity, multiple masks with invert/hide, additional fill/edit/transform options.
+- Missing from that broader list: Overlay/Hue/Saturation/Value/Color blend modes, opacity-key
+  diamond in the layer row, mask expansion, custom onion-skin colours, fill gradient/texture.
 
 ## Next videos
 
-Not tracked yet. The series is followed in order, and bone/armature work is
-deliberately not jumped to.
+Not tracked yet. Video 2 starts the rig (armature, lattices, constraints). The series is
+followed in order, so rigging is deliberately not started until its video is tracked.
 
 ## How to update this file
 
-When a transcript or a new video screenshot arrives, mark each line above and
-add a "Video N" section with the same structure.
+When a new video's transcript is available, add a "Video N" section with the same
+timestamp table and feature checklist.
