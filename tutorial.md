@@ -65,8 +65,8 @@ those start in Video 2.
 - [ ] Apply scale after flipping an object - **remaining**
 
 #### Layers
-- [x] Add, name, reorder, hide, lock layers - **done**
-- [x] Layer groups collapse for space - **done**
+- [x] Add, reorder, hide, lock layers - **done** (rename UI missing - see limitations)
+- [x] Layer groups collapse for space - **done** (behave as objects: visibility, lock, transform)
 - [x] Move a layer below/above another (Tint, Shade) - **done**
 - [x] Layer mask sourced from another layer - **done**
 - [x] Multiple materials on one layer - **done**
@@ -101,6 +101,74 @@ These are present in the file/Blender panel and already tracked in `draw.md`:
 - Missing from that broader list: layer transform (move/rotate/scale a whole layer), Overlay/Hue/
   Saturation/Value/Color blend modes, opacity-key diamond in the layer row, mask expansion,
   custom onion-skin colours, fill gradient/texture.
+
+## Limitations / Known gaps (to fix later)
+
+These are the things that are still missing or only partly match Blender. They
+are collected here so they can be picked up later without hunting through the
+step table.
+
+### Object / layer group limits
+- **One grouping level only** - a group behaves like a Grease Pencil object,
+  but there are no nested objects or Outliner collections yet. Blender's
+  `sketch` / `Grease Pencil` collections have no separate Cosmos equivalent
+  beyond layer groups.
+- **Global layer list** - layers of different groups still share one ordered
+  list. Two layers of the same group can be separated by another group's layer,
+  and a group cannot be reordered/moved as one block; Up/Down moves one layer
+  at a time.
+- **Group transforms are baked** - Position, Size, Rotate and Flip change the
+  stored stroke points of every layer/key in the group. There is no live object
+  matrix, transform origin/pivot handle, or "reset transform" button; only
+  Undo steps back.
+- **Rotation is 90 degree steps only** - Rotate Left/Right and Horizontal/
+  Vertical Flip work, but free-angle rotation and flip/rotate around a movable
+  pivot are missing.
+- **Group transforms skip reference images** - bitmap reference layers are
+  ignored by group bounds and transforms; they still use their own Position/
+  Size fields (no rotation).
+- **No group rename or duplicate** - groups are auto-named `Group N`; there is
+  no rename/duplicate control. Deleting a group only ungroups its layers and
+  keeps the artwork.
+- **Group visibility is canvas-only** - the group eye hides all layers on the
+  canvas, but the timeline's layer eye icons still show each layer's own flag
+  (`Timeline.kt` was not modified).
+- **No group-level opacity, blend mode, masks or tint** - these remain per
+  layer; the group only provides visibility, lock, transforms and organisation.
+- **No per-object material slots** - materials are document-wide shared blocks
+  and each stroke points at one material. This produces the same visual result
+  as the tutorial's shared materials, but there is no separate object slot list.
+
+### Video 1 drawing/editing limits
+- **No Mirror modifier** - live mirrored strokes while sketching/drawing and
+  "Apply Mirror" to switch to asymmetric editing are missing; Edit Mode Mirror
+  is also missing.
+- **No proportional editing on Grease Pencil strokes** - edit-mode falloff
+  currently exists only in the Bezier curve editor. Moving eyebrows with a
+  smooth radius is not available on points/strokes.
+- **No numeric/negative scale flip** - Edit Mode and the transform box cannot
+  scale X by -1 to check symmetry; the transform box also has no numeric entry.
+- **No stroke duplicate / flip / apply scale** - duplicating an eyebrow or ear,
+  flipping it, applying scale and editing it vertically is not implemented.
+- **Brush assets are limited** - only 4 built-in presets (Pencil, Ink, Bleeding
+  Ink, Marker); no brush library or "Ink Pen Rough" preset. The tint brush is
+  limited to size/strength/roughness/bleed rather than a full soft brush setup.
+- **No one-tap isolate / hide others** - hiding is per layer or per group eye;
+  Blender's `H` / `Alt+H` workflow is manual here.
+- **Layer/group rename missing** - the tutorial names objects like `Head base`
+  and `Nose`; Cosmos currently uses generated names.
+
+### Broader Blender panel gaps (also tracked in `draw.md`)
+- Layer transform (move/rotate/scale a whole layer) and layer tint colour/factor.
+- Blend modes Overlay, Hue, Saturation, Value, Color (Regular, Add, Multiply,
+  Screen, Subtract exist).
+- Opacity keyframe diamond directly in the layer row (keys exist on timeline).
+- Mask expansion (grow/shrink before clipping).
+- Onion-skin extras: custom ghost colours, loop, frame-range mode.
+- Fill gradient and fill texture.
+- Edit Mode Mirror, Duplicate, Split, broader Clean Up, Set Start Point.
+- Rigging features (armature, lattices, constraints) are **intentionally not
+  started** - they belong to Video 2, not a bug in Video 1 work.
 
 ## Next videos
 
