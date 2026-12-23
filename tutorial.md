@@ -70,7 +70,6 @@ those start in Video 2.
 - [x] Move a layer below/above another (Tint, Shade) - **done**
 - [x] Layer mask sourced from another layer - **done**
 - [x] Multiple materials on one layer - **done**
-- [ ] Layer transform (move/rotate/scale a whole layer) - **remaining**
 
 #### Materials and brushes
 - [x] Create/duplicate/delete materials - **done**
@@ -99,8 +98,9 @@ those start in Video 2.
 These are present in the file/Blender panel and already tracked in `draw.md`:
 - Onion skinning, blend modes (Regular/Add/Multiply/Screen/Subtract), layer opacity keys,
   line/fill opacity, multiple masks with invert/hide, additional fill/edit/transform options.
-- Missing from that broader list: Overlay/Hue/Saturation/Value/Color blend modes, opacity-key
-  diamond in the layer row, mask expansion, custom onion-skin colours, fill gradient/texture.
+- Missing from that broader list: layer transform (move/rotate/scale a whole layer), Overlay/Hue/
+  Saturation/Value/Color blend modes, opacity-key diamond in the layer row, mask expansion,
+  custom onion-skin colours, fill gradient/texture.
 
 ## Next videos
 
