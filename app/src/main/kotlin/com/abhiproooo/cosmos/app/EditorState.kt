@@ -29,6 +29,7 @@ import com.abhiproooo.cosmos.core.OnionSkinSettings
 import com.abhiproooo.cosmos.core.OpacityKey
 import com.abhiproooo.cosmos.core.PointWeld
 import com.abhiproooo.cosmos.core.Polygons
+import com.abhiproooo.cosmos.core.ProjectFile
 import com.abhiproooo.cosmos.core.RegionFill
 import com.abhiproooo.cosmos.core.Stroke
 import com.abhiproooo.cosmos.core.StrokeClose
@@ -69,6 +70,23 @@ class EditorState {
 
     var document by mutableStateOf(Document())
         private set
+
+    /** Name shown in the header and used by Save. */
+    var projectName by mutableStateOf("Untitled")
+        private set
+
+    /** Gallery file this session belongs to, or null for a new unsaved project. */
+    var projectId by mutableStateOf<String?>(null)
+        private set
+
+    /**
+     * The document snapshot last written to storage. Pointer comparison works
+     * because Document is immutable: undo back to the saved snapshot is clean.
+     */
+    private var savedDocument by mutableStateOf<Document?>(document)
+
+    val isDirty: Boolean
+        get() = document !== savedDocument
 
     /** Live state of the Curve tool (points, handles, its own undo). */
     val curve = CurveEditor()
@@ -1586,13 +1604,111 @@ class EditorState {
         cancelInterpolation()
         curve.clear()
         clearShapeTweak()
+        clearPointEditSelection()
+        resetTransformState()
+        tweakBase = null
+        tweakOrigin = null
+        colorEditBase = null
         mutate { Document() }
         activeLayerId = 1L
         activeMaterialId = 1L
         selectedStrokeIds = emptySet()
         currentFrame = 1
+        startFrame = 1
+        endFrame = 250
         playing = false
-        notice = "New document"
+        activeTool = Tool.BRUSH
+        editMode = false
+        nextStrokeId = 1L
+        nextLayerId = 2L
+        nextMaterialId = 5L
+        projectName = "Untitled"
+        projectId = null
+        undoStack.clear()
+        redoStack.clear()
+        savedDocument = document
+        revision++
+        notice = "New project"
+    }
+
+    /** Commits an open curve or shape tweak so Save writes what is on screen. */
+    fun commitPendingEdits() {
+        cancelInterpolation()
+        if (shapeTweak != null) confirmShapeTweak()
+        if (curve.hasCurve) commitCurve()
+    }
+
+    /** Immutable snapshot for writing a project file without blocking edits. */
+    fun projectSnapshot(name: String = projectName, savedAt: Long = System.currentTimeMillis()): ProjectFile =
+        ProjectFile(name.trim().take(64).ifEmpty { "Untitled" }, savedAt, document)
+
+    /**
+     * Replaces the editor document with a project loaded from storage. Undo,
+     * transient edits and selection are cleared; id counters continue past
+     * everything in the loaded document so new strokes never collide.
+     */
+    fun loadProject(project: ProjectFile, id: String?, dirty: Boolean = false) {
+        cancelInterpolation()
+        curve.clear()
+        clearShapeTweak()
+        clearPointEditSelection()
+        resetTransformState()
+        tweakBase = null
+        tweakOrigin = null
+        colorEditBase = null
+        interpolationPlan = emptyList()
+        marquee = null
+        fillPreview = null
+        playing = false
+        selectedStrokeIds = emptySet()
+
+        val loaded = project.document
+        undoStack.clear()
+        redoStack.clear()
+        document = loaded
+        savedDocument = if (dirty) null else loaded
+        projectName = project.name.trim().take(64).ifEmpty { "Untitled" }
+        projectId = id
+
+        activeLayerId = loaded.layers.lastOrNull()?.id ?: 1L
+        activeMaterialId = loaded.materials.firstOrNull()?.id ?: 1L
+        currentFrame = 1
+        startFrame = 1
+        endFrame = 250
+        activeTool = Tool.BRUSH
+        editMode = false
+        editSelectMode = EditSelectMode.POINTS
+
+        var maxStrokeId = 0L
+        var maxWeldId = 0L
+        fun scan(stroke: Stroke) {
+            if (stroke.id > maxStrokeId) maxStrokeId = stroke.id
+            for (p in stroke.points) p.weldId?.let { if (it > maxWeldId) maxWeldId = it }
+            for (hole in stroke.holes) {
+                for (p in hole) p.weldId?.let { if (it > maxWeldId) maxWeldId = it }
+            }
+            stroke.curve?.points?.forEach { p ->
+                p.weldId?.let { if (it > maxWeldId) maxWeldId = it }
+            }
+        }
+        for (layer in loaded.layers) {
+            layer.strokes.forEach(::scan)
+            layer.drawings.forEach { key -> key.strokes.forEach(::scan) }
+        }
+        nextStrokeId = maxOf(maxStrokeId, maxWeldId) + 1L
+        nextLayerId = (loaded.layers.maxOfOrNull { it.id } ?: 0L) + 1L
+        nextMaterialId = (loaded.materials.maxOfOrNull { it.id } ?: 0L) + 1L
+        if (nextLayerId < 2L) nextLayerId = 2L
+        if (nextMaterialId < 1L) nextMaterialId = 1L
+        revision++
+        notice = "Opened $projectName"
+    }
+
+    /** Records that a snapshot of [saved] was written under [name]. */
+    fun markSaved(name: String, id: String?, saved: Document = document) {
+        projectName = name.trim().take(64).ifEmpty { "Untitled" }
+        projectId = id
+        savedDocument = saved
     }
 
     fun activateGroupFace(tool: Tool) {

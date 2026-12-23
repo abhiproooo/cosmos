@@ -47,6 +47,9 @@ gradle :app:assembleDebug
 - [x] Layer drawing keys and dope-sheet keys (filled diamonds, breakdowns as outlines)
 - [x] Tool properties tab: Trim (flat caps, threshold), Carver (active layer), Interpolate (layer/all, flip, smooth, iterations, only-selected, exclude-breakdowns)
 - [x] Layer opacity keyframes and timeline playback
+- [x] JSON project save/load, last-session autosave and Gallery with previews
+- [x] Nested Outliner collections and rename for layers, groups, collections and materials
+- [x] Layers/objects organised; collections hold object groups and layers
 - [ ] Bones and weight painting
 - [ ] Driven head-turn rig
 - [ ] Export

@@ -47,7 +47,9 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.abhiproooo.cosmos.app.ui.AboutDialog
 import com.abhiproooo.cosmos.app.ui.Blender
 import com.abhiproooo.cosmos.app.ui.DatablockHeader
+import com.abhiproooo.cosmos.app.ui.GalleryDialog
 import com.abhiproooo.cosmos.app.ui.PropertiesPanel
+import com.abhiproooo.cosmos.app.ui.RenameDialog
 import com.abhiproooo.cosmos.app.ui.TimelinePanel
 import com.abhiproooo.cosmos.app.ui.ToolRail
 import com.abhiproooo.cosmos.app.ui.TopBar
@@ -67,9 +69,62 @@ import kotlin.math.floor
 fun CosmosApp(state: EditorState) {
     val context = LocalContext.current
     val canvasView = remember { CanvasView(context, state) }
+    val store = remember(context) { ProjectStore(context) }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     var showAbout by remember { mutableStateOf(false) }
+    var showGallery by remember { mutableStateOf(false) }
+    var showSaveAs by remember { mutableStateOf(false) }
+    var saving by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
+
+    fun saveProject(name: String, asNew: Boolean) {
+        if (saving) return
+        state.commitPendingEdits()
+        val cleanName = name.trim().take(64).ifEmpty { "Untitled" }
+        val snapshot = state.projectSnapshot(cleanName)
+        val savedDocument = snapshot.document
+        val existingId = if (asNew) null else state.projectId
+        saving = true
+        scope.launch {
+            val stored = withContext(Dispatchers.IO) {
+                runCatching {
+                    val result = if (asNew) {
+                        store.saveNew(cleanName, savedDocument)
+                    } else {
+                        store.save(cleanName, savedDocument, existingId)
+                    }
+                    store.saveSession(result.project, result.id, dirty = false)
+                    result
+                }.getOrNull()
+            }
+            saving = false
+            if (stored != null) {
+                state.markSaved(stored.project.name, stored.id, savedDocument)
+                state.notice = "Saved ${stored.project.name}"
+            } else {
+                state.notice = "Could not save project"
+            }
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        val restored = withContext(Dispatchers.IO) { store.loadSession() }
+        if (restored != null) {
+            state.loadProject(restored.project, restored.projectId, dirty = restored.dirty)
+            state.notice = if (restored.dirty) "Restored unsaved work" else "Continued ${restored.project.name}"
+        }
+    }
+
+    LaunchedEffect(state.revision, state.isDirty) {
+        if (state.isDirty) {
+            delay(1200)
+            val snapshot = state.projectSnapshot()
+            val id = state.projectId
+            withContext(Dispatchers.IO) {
+                store.saveSession(snapshot, id, dirty = true)
+            }
+        }
+    }
 
     val importImage = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) {
@@ -113,6 +168,11 @@ fun CosmosApp(state: EditorState) {
             canvas = { canvasView },
             onAbout = { showAbout = true },
             onImportImage = { importImage.launch("image/*") },
+            onSave = {
+                if (state.projectId == null) showSaveAs = true else saveProject(state.projectName, asNew = false)
+            },
+            onSaveAs = { showSaveAs = true },
+            onOpenGallery = { showGallery = true },
         )
         ViewportHeader(state = state, canvas = { canvasView })
         DatablockHeader(state = state, canvas = { canvasView })
@@ -152,11 +212,49 @@ fun CosmosApp(state: EditorState) {
         AboutDialog { showAbout = false }
     }
 
+    if (showSaveAs) {
+        RenameDialog(
+            title = "Save Project As",
+            initial = state.projectName,
+            confirmLabel = "Save",
+            onDismiss = { showSaveAs = false },
+            onConfirm = { name ->
+                showSaveAs = false
+                saveProject(name, asNew = true)
+            },
+        )
+    }
+
+    if (showGallery) {
+        GalleryDialog(
+            store = store,
+            currentProjectId = state.projectId,
+            dirty = state.isDirty,
+            onDismiss = { showGallery = false },
+            onOpen = { item ->
+                showGallery = false
+                state.loadProject(item.project, item.id, dirty = false)
+                canvasView.refreshCurvePreview()
+                scope.launch(Dispatchers.IO) {
+                    store.saveSession(item.project, item.id, dirty = false)
+                }
+            },
+        )
+    }
+
     DisposableEffect(lifecycle, canvasView) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
                 Lifecycle.Event.ON_RESUME -> canvasView.onResume()
-                Lifecycle.Event.ON_PAUSE -> canvasView.onPause()
+                Lifecycle.Event.ON_PAUSE -> {
+                    canvasView.onPause()
+                    val snapshot = state.projectSnapshot()
+                    val id = state.projectId
+                    val dirty = state.isDirty
+                    scope.launch(Dispatchers.IO) {
+                        store.saveSession(snapshot, id, dirty)
+                    }
+                }
                 else -> Unit
             }
         }

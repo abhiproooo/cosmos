@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -46,6 +47,9 @@ fun TopBar(
     canvas: () -> CanvasView?,
     onAbout: () -> Unit,
     onImportImage: () -> Unit,
+    onSave: () -> Unit,
+    onSaveAs: () -> Unit,
+    onOpenGallery: () -> Unit,
 ) {
     Row(
         modifier = Modifier
@@ -64,7 +68,11 @@ fun TopBar(
         }
 
         MenubarMenu("File") { close ->
-            MenuRow("New Document", onClick = { close(); state.newDocument() })
+            MenuRow("New Project", onClick = { close(); state.newDocument() })
+            MenuRow("Open Gallery…", onClick = { close(); onOpenGallery() })
+            MenuRow("Save Project", shortcut = state.projectName, onClick = { close(); onSave() })
+            MenuRow("Save As…", onClick = { close(); onSaveAs() })
+            MenuSeparator()
             MenuRow("New Layer", onClick = { close(); state.addLayer() })
             MenuRow("New Material", onClick = { close(); state.addMaterial() })
             MenuSeparator()
@@ -137,6 +145,14 @@ fun TopBar(
 
         Spacer(modifier = Modifier.weight(1f))
 
+        Text(
+            text = state.projectName + if (state.isDirty) " *" else "",
+            fontSize = 9.sp,
+            color = if (state.isDirty) Blender.warning else Blender.textDim,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.widthIn(max = 130.dp).padding(horizontal = 4.dp),
+        )
         WorkspaceTab("2D Animation", active = !state.fullCanvas) { state.fullCanvas = false }
         WorkspaceTab("2D Full Canvas", active = state.fullCanvas) { state.fullCanvas = true }
         Spacer(modifier = Modifier.width(8.dp))

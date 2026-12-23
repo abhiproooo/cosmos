@@ -316,6 +316,7 @@ fun RenameDialog(
     title: String,
     initial: String,
     onDismiss: () -> Unit,
+    confirmLabel: String = "Rename",
     onConfirm: (String) -> Unit,
 ) {
     var text by remember(initial) { mutableStateOf(initial) }
@@ -348,7 +349,7 @@ fun RenameDialog(
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 ChromeTextButton("Cancel", modifier = Modifier.weight(1f), onClick = onDismiss)
                 ChromeTextButton(
-                    "Rename",
+                    confirmLabel,
                     modifier = Modifier.weight(1f),
                     active = true,
                     onClick = {
