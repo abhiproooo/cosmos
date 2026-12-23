@@ -1708,7 +1708,8 @@ private fun buildObjectOutlinerRows(doc: Document): List<OutlinerRow> {
         emitCollection(root, 0)
     }
     for (obj in doc.objects.asReversed()) {
-        if (obj.collectionId == null || doc.collection(obj.collectionId) == null) {
+        val cid = obj.collectionId
+        if (cid == null || doc.collection(cid) == null) {
             emitObject(obj, 0)
         }
     }
