@@ -1,6 +1,6 @@
 # Spec 0014 — Layer groups behave like Grease Pencil objects
 
-Status: implemented (v0.4)
+Status: superseded by [0018](0018-objects-own-layers.md) (originally implemented v0.4)
 
 Source of behaviour: Blender Grease Pencil objects are containers for layers
 with their own visibility, lock and transform. No Blender code or assets are

@@ -8,20 +8,26 @@ import kotlin.test.assertTrue
 class LayerMaskTest {
 
     private fun doc() = Document(
-        layers = listOf(
-            Layer(id = 1L, name = "base"),
-            Layer(
-                id = 2L,
-                name = "shade",
-                masks = listOf(
-                    LayerMask(1L, invert = true),
-                    LayerMask(1L),
-                    LayerMask(5L, enabled = false),
+        objects = listOf(
+            GpObject(
+                id = 1L,
+                name = "Group 1",
+                layers = listOf(
+                    Layer(id = 1L, name = "base"),
+                    Layer(
+                        id = 2L,
+                        name = "shade",
+                        masks = listOf(
+                            LayerMask(1L, invert = true),
+                            LayerMask(1L),
+                            LayerMask(5L, enabled = false),
+                        ),
+                    ),
+                    Layer(id = 3L, name = "self", masks = listOf(LayerMask(3L))),
+                    Layer(id = 4L, name = "missing", masks = listOf(LayerMask(99L))),
+                    Layer(id = 5L, name = "other"),
                 ),
             ),
-            Layer(id = 3L, name = "self", masks = listOf(LayerMask(3L))),
-            Layer(id = 4L, name = "missing", masks = listOf(LayerMask(99L))),
-            Layer(id = 5L, name = "other"),
         ),
     )
 
@@ -46,7 +52,7 @@ class LayerMaskTest {
     fun `mask list is capped to the stencil bits`() {
         val layers = (1L..12L).map { Layer(id = it, name = "l$it") } +
             Layer(id = 100L, name = "masked", masks = (1L..12L).map { LayerMask(it) })
-        val d = Document(layers = layers)
+        val d = Document(objects = listOf(GpObject(id = 1L, name = "Group 1", layers = layers)))
         assertEquals(MAX_LAYER_MASKS, d.masksOf(d.layer(100L)!!).size)
     }
 

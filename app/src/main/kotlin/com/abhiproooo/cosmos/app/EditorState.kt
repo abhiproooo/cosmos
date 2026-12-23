@@ -21,7 +21,7 @@ import com.abhiproooo.cosmos.core.InterpolationSettings
 import com.abhiproooo.cosmos.core.Layer
 import com.abhiproooo.cosmos.core.LayerBlendMode
 import com.abhiproooo.cosmos.core.LayerCollection
-import com.abhiproooo.cosmos.core.LayerGroup
+import com.abhiproooo.cosmos.core.GpObject
 import com.abhiproooo.cosmos.core.LayerMask
 import com.abhiproooo.cosmos.core.MAX_LAYER_MASKS
 import com.abhiproooo.cosmos.core.Material
@@ -131,6 +131,10 @@ class EditorState {
         private set
 
     var activeLayerId by mutableLongStateOf(1L)
+        private set
+
+    /** Selected Grease Pencil object (its layers are the Layer tab's scope). */
+    var activeObjectId by mutableLongStateOf(1L)
         private set
 
     var activeTool by mutableStateOf(Tool.BRUSH)
@@ -276,6 +280,7 @@ class EditorState {
     private val redoStack = ArrayDeque<Document>()
     private var nextStrokeId = 1L
     private var nextLayerId = 2L
+    private var nextObjectId = 2L
     private var nextMaterialId = 5L
 
     private data class InterpolationPlan(
@@ -1482,8 +1487,17 @@ class EditorState {
         BrushPreset("Marker", size = 14f),
     )
 
-    fun activeLayer(): Layer? =
-        document.layer(activeLayerId) ?: document.activeLayer
+    /** Selected object, falling back to the owner of the active layer or top object. */
+    fun activeObject(): GpObject? =
+        document.gpObject(activeObjectId)
+            ?: document.layer(activeLayerId)?.let { document.gpObjectOf(it) }
+            ?: document.objects.lastOrNull()
+
+    /** The active layer inside the active object, or null for an empty object. */
+    fun activeLayer(): Layer? {
+        val obj = activeObject() ?: return null
+        return obj.layers.firstOrNull { it.id == activeLayerId } ?: obj.layers.lastOrNull()
+    }
 
     /** True when the layer or its object-like group is locked. */
     private fun layerLocked(layer: Layer): Boolean = document.isLayerLocked(layer)
@@ -1627,6 +1641,7 @@ class EditorState {
         colorEditBase = null
         mutate { Document() }
         activeLayerId = 1L
+        activeObjectId = 1L
         activeMaterialId = 1L
         materialScope = MaterialScope.All
         selectedStrokeIds = emptySet()
@@ -1638,6 +1653,7 @@ class EditorState {
         editMode = false
         nextStrokeId = 1L
         nextLayerId = 2L
+        nextObjectId = 2L
         nextMaterialId = 5L
         projectName = "Untitled"
         projectId = null
@@ -1687,7 +1703,9 @@ class EditorState {
         projectName = project.name.trim().take(64).ifEmpty { "Untitled" }
         projectId = id
 
-        activeLayerId = loaded.layers.lastOrNull()?.id ?: 1L
+        val topObject = loaded.objects.lastOrNull()
+        activeObjectId = topObject?.id ?: 1L
+        activeLayerId = topObject?.layers?.lastOrNull()?.id ?: 0L
         activeMaterialId = loaded.materials.firstOrNull()?.id ?: 1L
         materialScope = MaterialScope.All
         currentFrame = 1
@@ -1715,8 +1733,10 @@ class EditorState {
         }
         nextStrokeId = maxOf(maxStrokeId, maxWeldId) + 1L
         nextLayerId = (loaded.layers.maxOfOrNull { it.id } ?: 0L) + 1L
+        nextObjectId = (loaded.objects.maxOfOrNull { it.id } ?: 0L) + 1L
         nextMaterialId = (loaded.materials.maxOfOrNull { it.id } ?: 0L) + 1L
         if (nextLayerId < 2L) nextLayerId = 2L
+        if (nextObjectId < 2L) nextObjectId = 2L
         if (nextMaterialId < 1L) nextMaterialId = 1L
         revision++
         notice = "Opened $projectName"
@@ -1830,24 +1850,16 @@ class EditorState {
         }
     }
 
-    /** Name of the object owning the active layer's slots (its group or itself). */
-    fun activeMaterialObjectName(): String {
-        val layer = activeLayer() ?: return ""
-        return document.groupOf(layer)?.name ?: layer.name
-    }
+    /** Name of the active object owning the material slots. */
+    fun activeMaterialObjectName(): String = activeObject()?.name ?: ""
 
     /** Ordered, valid slots of the active object, including materials used by strokes. */
     fun activeMaterialSlots(): List<Long> =
-        activeLayer()?.let { document.effectiveMaterialSlots(it) }.orEmpty()
+        activeObject()?.let { document.effectiveMaterialSlots(it) }.orEmpty()
 
-    /** Selects the layer/object behind a Materials roll-up row. */
+    /** Selects the object and its top layer behind a Materials roll-up row. */
     fun selectMaterialObject(target: MaterialSlotObject) {
-        val layer = if (target.isGroup) {
-            document.layers.firstOrNull { it.groupId == target.id }
-        } else {
-            document.layer(target.id)
-        } ?: return
-        selectLayer(layer.id)
+        selectObject(target.id)
     }
 
     /**
@@ -1856,24 +1868,18 @@ class EditorState {
      * palette slot never loses a material the object's strokes still use.
      */
     private fun updateActiveObjectMaterialSlots(transform: (List<Long>) -> List<Long>): Boolean {
-        val layer = activeLayer() ?: return false
-        val group = document.groupOf(layer)
-        val current = document.effectiveMaterialSlots(layer)
+        val obj = activeObject() ?: return false
+        val current = document.effectiveMaterialSlots(obj)
         val next = transform(current)
             .filter { document.material(it) != null }
             .distinct()
-        val previousStored = if (group != null) group.materialIds else layer.materialIds
-        if (next == previousStored) return false
+        if (next == obj.materialIds) return false
         mutate { doc ->
-            if (group != null) {
-                doc.copy(
-                    layerGroups = doc.layerGroups.map {
-                        if (it.id == group.id) it.copy(materialIds = next) else it
-                    },
-                )
-            } else {
-                doc.updateLayer(layer.id) { it.copy(materialIds = next) }
-            }
+            doc.copy(
+                objects = doc.objects.map {
+                    if (it.id == obj.id) it.copy(materialIds = next) else it
+                },
+            )
         }
         return true
     }
@@ -1881,36 +1887,36 @@ class EditorState {
     /** Appends a shared material to the active object's ordered slots. */
     fun addActiveMaterialSlot(materialId: Long): Boolean {
         val material = document.material(materialId) ?: return false
-        val layer = activeLayer() ?: return false
-        val current = document.effectiveMaterialSlots(layer)
+        val obj = activeObject() ?: return false
+        val current = document.effectiveMaterialSlots(obj)
         if (materialId in current) {
-            notice = "${material.name} is already in ${activeMaterialObjectName()} slots"
+            notice = "${material.name} is already in ${obj.name} slots"
             return false
         }
         val changed = updateActiveObjectMaterialSlots { it + materialId }
-        if (changed) notice = "Added ${material.name} to ${activeMaterialObjectName()}"
+        if (changed) notice = "Added ${material.name} to ${obj.name}"
         return changed
     }
 
     /** Removes an unused slot from the active object. */
     fun removeActiveMaterialSlot(materialId: Long): Boolean {
-        val layer = activeLayer() ?: return false
+        val obj = activeObject() ?: return false
         val material = document.material(materialId) ?: return false
-        val current = document.effectiveMaterialSlots(layer)
+        val current = document.effectiveMaterialSlots(obj)
         if (materialId !in current) return false
-        if (document.objectUsesMaterial(layer, materialId)) {
+        if (document.objectUsesMaterial(obj, materialId)) {
             notice = "${material.name} is used by strokes — reassign them first"
             return false
         }
         val changed = updateActiveObjectMaterialSlots { ids -> ids.filterNot { it == materialId } }
-        if (changed) notice = "Removed ${material.name} slot from ${activeMaterialObjectName()}"
+        if (changed) notice = "Removed ${material.name} slot from ${obj.name}"
         return changed
     }
 
     /** Moves a slot up/down in the active object's ordered slot list. */
     fun moveActiveMaterialSlot(materialId: Long, delta: Int): Boolean {
-        val layer = activeLayer() ?: return false
-        val current = document.effectiveMaterialSlots(layer)
+        val obj = activeObject() ?: return false
+        val current = document.effectiveMaterialSlots(obj)
         val index = current.indexOf(materialId)
         if (index < 0) return false
         val target = (index + delta).coerceIn(0, current.lastIndex)
@@ -1923,7 +1929,7 @@ class EditorState {
         }
         if (changed) {
             val name = document.material(materialId)?.name ?: "Slot"
-            notice = "Moved $name in ${activeMaterialObjectName()}"
+            notice = "Moved $name in ${obj.name}"
         }
         return changed
     }
@@ -1945,22 +1951,31 @@ class EditorState {
     // --------------------------------------------------------------- layers
 
     fun selectLayer(id: Long) {
-        if (document.layer(id) != null) {
-            activeLayerId = id
-            selectedStrokeIds = emptySet()
-        }
+        val layer = document.layer(id) ?: return
+        val owner = document.gpObjectOf(layer) ?: return
+        activeObjectId = owner.id
+        activeLayerId = id
+        selectedStrokeIds = emptySet()
     }
 
+    /** Adds a layer to the top of the active object. */
     fun addLayer() {
+        val obj = activeObject()
+        if (obj == null) {
+            addObject()
+            return
+        }
         val id = nextLayerId++
         val name = "Layer $id"
-        mutate { it.addLayer(name, id) }
+        mutate { it.addLayer(name, id, obj.id) }
+        activeObjectId = obj.id
         activeLayerId = id
+        selectedStrokeIds = emptySet()
     }
 
     /**
-     * Adds a tracing reference below every drawing layer. The layer is not
-     * drawable; artwork goes on a normal layer above it.
+     * Imports a tracing reference as its own object at the bottom of the
+     * stack. Its single layer is not drawable; artwork goes on normal layers.
      */
     fun addImageLayer(
         path: String,
@@ -1969,11 +1984,16 @@ class EditorState {
         width: Float,
         height: Float,
     ) {
-        val id = nextLayerId++
-        val name = "Reference $id"
+        val layerId = nextLayerId++
+        val objectId = nextObjectId++
         val ref = ImageRef(path = path, x = x, y = y, width = width, height = height)
-        mutate { it.addImageLayer(name, id, ref) }
-        notice = "Reference added under your layers — draw on a drawing layer"
+        val obj = GpObject(
+            id = objectId,
+            name = "Reference $objectId",
+            layers = listOf(Layer(id = layerId, name = "Reference $layerId", image = ref)),
+        )
+        mutate { it.addObject(obj, atBottom = true) }
+        notice = "Reference added under your objects — draw on a drawing layer"
     }
 
     /** Edits the active reference layer's placement or size. */
@@ -1984,107 +2004,117 @@ class EditorState {
     }
 
     fun removeActiveLayer() {
+        val obj = activeObject() ?: return
         val layer = activeLayer() ?: return
-        if (document.layers.size <= 1) {
-            notice = "A document needs at least one layer"
+        if (obj.layers.size <= 1) {
+            notice = "An object needs at least one layer"
             return
         }
         mutate { it.removeLayer(layer.id) }
-        activeLayerId = document.layers.last().id
+        activeLayerId = activeObject()?.layers?.lastOrNull()?.id ?: 0L
         selectedStrokeIds = emptySet()
     }
 
+    /** Reorders a layer inside the active object (Up = higher draw order). */
     fun moveActiveLayer(delta: Int) {
         val layer = activeLayer() ?: return
         mutate { it.moveLayer(layer.id, delta) }
     }
 
-    // ---------------------------------------------------------- layer groups
+    // -------------------------------------------------------------- objects
 
-    /** Creates a folder and puts the active layer in it. */
-    fun addLayerGroup() {
-        val layer = activeLayer() ?: return
-        val id = (document.layerGroups.maxOfOrNull { it.id } ?: 0L) + 1L
-        val collectionId = document.collectionOf(layer)?.id
-        mutate { doc ->
-            doc.copy(
-                layerGroups = doc.layerGroups +
-                    LayerGroup(
-                        id = id,
-                        name = "Group $id",
-                        collectionId = collectionId,
-                        materialIds = layer.materialIds,
-                    ),
-            )
-                .updateLayer(layer.id) {
-                    it.copy(groupId = id, collectionId = null, materialIds = emptyList())
-                }
-        }
+    /** Selects an object and keeps its current layer when possible. */
+    fun selectObject(id: Long) {
+        val obj = document.gpObject(id) ?: return
+        val keepLayer = obj.layers.any { it.id == activeLayerId }
+        activeObjectId = id
+        if (!keepLayer) activeLayerId = obj.layers.lastOrNull()?.id ?: 0L
+        selectedStrokeIds = emptySet()
     }
 
-    /** Deletes a folder; its layers stay and become ungrouped. */
-    fun removeLayerGroup(id: Long) {
-        mutate { doc ->
-            val old = doc.layerGroup(id)
-            doc.copy(
-                layerGroups = doc.layerGroups.filterNot { it.id == id },
-                layers = doc.layers.map {
-                    if (it.groupId == id) {
-                        it.copy(
-                            groupId = null,
-                            collectionId = old?.collectionId,
-                            materialIds = old?.materialIds ?: it.materialIds,
-                        )
-                    } else {
-                        it
-                    }
-                },
-            )
-        }
+    /** Creates a Grease Pencil object with one empty layer at the top. */
+    fun addObject() {
+        val objectId = nextObjectId++
+        val layerId = nextLayerId++
+        val obj = GpObject(
+            id = objectId,
+            name = "Group $objectId",
+            layers = listOf(Layer(id = layerId, name = "Layer $layerId")),
+        )
+        mutate { it.addObject(obj) }
+        activeObjectId = objectId
+        activeLayerId = layerId
+        selectedStrokeIds = emptySet()
+        notice = "Added Group $objectId"
     }
 
-    fun toggleLayerGroupCollapsed(id: Long) {
+    /** Deletes an object with all its layers; the document keeps one object. */
+    fun removeObject(id: Long) {
+        if (document.objects.size <= 1) {
+            notice = "A document needs at least one object"
+            return
+        }
+        val existing = document.gpObject(id) ?: return
+        val wasActive = activeObject()?.id == id
+        mutate { it.removeObject(id) }
+        if (wasActive || document.gpObject(activeObjectId) == null) {
+            val next = document.objects.last()
+            activeObjectId = next.id
+            activeLayerId = next.layers.lastOrNull()?.id ?: 0L
+            selectedStrokeIds = emptySet()
+        }
+        notice = "Deleted ${existing.name}"
+    }
+
+    fun removeActiveObject() {
+        activeObject()?.let { removeObject(it.id) }
+    }
+
+    /** Reorders the active object among objects (Up = closer to the front). */
+    fun moveActiveObject(delta: Int) {
+        val obj = activeObject() ?: return
+        mutate { it.moveObject(obj.id, delta) }
+    }
+
+    fun toggleObjectCollapsed(id: Long) {
         mutate { doc ->
             doc.copy(
-                layerGroups = doc.layerGroups.map {
+                objects = doc.objects.map {
                     if (it.id == id) it.copy(collapsed = !it.collapsed) else it
                 },
             )
         }
     }
 
-    /** Hides/shows every layer in a group, like hiding a Grease Pencil object. */
-    fun toggleLayerGroupVisible(id: Long) {
+    /** Hides/shows every layer in an object, like Blender's object visibility. */
+    fun toggleObjectVisible(id: Long) {
         mutate { doc ->
             doc.copy(
-                layerGroups = doc.layerGroups.map {
+                objects = doc.objects.map {
                     if (it.id == id) it.copy(visible = !it.visible) else it
                 },
             )
         }
     }
 
-    /** Locks/unlocks every layer in a group for editing. */
-    fun toggleLayerGroupLocked(id: Long) {
+    /** Locks/unlocks every layer in an object for editing. */
+    fun toggleObjectLocked(id: Long) {
         mutate { doc ->
             doc.copy(
-                layerGroups = doc.layerGroups.map {
+                objects = doc.objects.map {
                     if (it.id == id) it.copy(locked = !it.locked) else it
                 },
             )
         }
     }
 
-    /** The object-like group containing the active layer, if any. */
-    fun activeGroup(): LayerGroup? = activeLayer()?.let { document.groupOf(it) }
-
-    fun groupBounds(groupId: Long): Polygons.Bounds? = document.groupBounds(groupId)
+    fun objectBounds(objectId: Long): Polygons.Bounds? = document.objectBounds(objectId)
 
     /**
      * One undo step that transforms every stroke of every layer in the active
-     * layer's group. The group's own lock blocks it just like a layer lock.
+     * object. The object's own lock (or a collection lock) blocks it.
      */
-    private fun transformActiveGroup(
+    private fun transformActiveObject(
         origin: Vec2,
         scaleX: Float = 1f,
         scaleY: Float = 1f,
@@ -2093,13 +2123,13 @@ class EditorState {
         dy: Float = 0f,
         label: String,
     ): Boolean {
-        val group = activeGroup() ?: return false
-        if (group.locked) {
-            notice = "Group is locked"
+        val obj = activeObject() ?: return false
+        if (document.isObjectLocked(obj)) {
+            notice = "Object is locked"
             return false
         }
-        val next = document.transformGroup(
-            groupId = group.id,
+        val next = document.transformObject(
+            objectId = obj.id,
             origin = origin,
             scaleX = scaleX,
             scaleY = scaleY,
@@ -2109,18 +2139,18 @@ class EditorState {
         )
         if (next === document) return false
         mutate { next }
-        notice = "$label ${group.name}"
+        notice = "$label ${obj.name}"
         return true
     }
 
-    fun rotateActiveGroup(degrees: Float): Boolean {
-        val bounds = activeGroup()?.let { groupBounds(it.id) } ?: return false
-        return transformActiveGroup(bounds.center, rotationDegrees = degrees, label = "Rotated")
+    fun rotateActiveObject(degrees: Float): Boolean {
+        val bounds = activeObject()?.let { objectBounds(it.id) } ?: return false
+        return transformActiveObject(bounds.center, rotationDegrees = degrees, label = "Rotated")
     }
 
-    fun flipActiveGroup(horizontal: Boolean): Boolean {
-        val bounds = activeGroup()?.let { groupBounds(it.id) } ?: return false
-        return transformActiveGroup(
+    fun flipActiveObject(horizontal: Boolean): Boolean {
+        val bounds = activeObject()?.let { objectBounds(it.id) } ?: return false
+        return transformActiveObject(
             bounds.center,
             scaleX = if (horizontal) -1f else 1f,
             scaleY = if (horizontal) 1f else -1f,
@@ -2128,11 +2158,11 @@ class EditorState {
         )
     }
 
-    /** Moves the group so its content bounds centre lands on ([x], [y]). */
-    fun moveActiveGroupTo(x: Float, y: Float): Boolean {
-        val bounds = activeGroup()?.let { groupBounds(it.id) } ?: return false
+    /** Moves the active object so its content bounds centre lands on ([x], [y]). */
+    fun moveActiveObjectTo(x: Float, y: Float): Boolean {
+        val bounds = activeObject()?.let { objectBounds(it.id) } ?: return false
         val center = bounds.center
-        return transformActiveGroup(
+        return transformActiveObject(
             origin = center,
             dx = x - center.x,
             dy = y - center.y,
@@ -2140,12 +2170,12 @@ class EditorState {
         )
     }
 
-    /** Scales the group around its bounds centre to the requested size. */
-    fun resizeActiveGroup(width: Float, height: Float): Boolean {
-        val bounds = activeGroup()?.let { groupBounds(it.id) } ?: return false
+    /** Scales the active object around its bounds centre to the requested size. */
+    fun resizeActiveObject(width: Float, height: Float): Boolean {
+        val bounds = activeObject()?.let { objectBounds(it.id) } ?: return false
         val sx = if (bounds.width > 0.001f) (width / bounds.width).coerceIn(0.01f, 100f) else 1f
         val sy = if (bounds.height > 0.001f) (height / bounds.height).coerceIn(0.01f, 100f) else 1f
-        return transformActiveGroup(
+        return transformActiveObject(
             origin = bounds.center,
             scaleX = sx,
             scaleY = sy,
@@ -2153,76 +2183,27 @@ class EditorState {
         )
     }
 
-    /** Puts the active layer in [groupId], or removes it from its folder. */
-    fun setActiveLayerGroup(groupId: Long?) {
-        val layer = activeLayer() ?: return
-        val oldGroup = document.groupOf(layer)
-        val target = groupId?.let { document.layerGroup(it) }
-        val nextGroupId = target?.id
-        if (oldGroup?.id == nextGroupId) return
-        mutate { doc ->
-            // Moving a loose layer into an empty group carries its palette over;
-            // leaving a group copies that group's shared slots onto the layer.
-            val carryIntoGroup = oldGroup == null &&
-                target != null &&
-                target.materialIds.isEmpty() &&
-                layer.materialIds.isNotEmpty()
-            val groups = if (carryIntoGroup && target != null) {
-                doc.layerGroups.map {
-                    if (it.id == target.id) it.copy(materialIds = layer.materialIds) else it
-                }
-            } else {
-                doc.layerGroups
-            }
-            doc.copy(layerGroups = groups).updateLayer(layer.id) { l ->
-                l.copy(
-                    groupId = nextGroupId,
-                    collectionId = if (nextGroupId == null) {
-                        l.collectionId ?: oldGroup?.collectionId
-                    } else {
-                        null
-                    },
-                    materialIds = when {
-                        nextGroupId == null -> oldGroup?.materialIds ?: l.materialIds
-                        else -> emptyList()
-                    },
-                )
-            }
-        }
-    }
-
     // ------------------------------------------------------------- collections
 
-    /** The Outliner-style collection containing the active layer/group, if any. */
+    /** The Outliner collection containing the active object, if any. */
     fun activeCollection(): LayerCollection? =
-        activeLayer()?.let { document.collectionOf(it) }
+        activeObject()?.let { document.collectionOf(it) }
 
     /**
-     * Creates a collection and moves the active layer (or its object group)
-     * into it. [parentId] nests the new collection under another collection.
+     * Creates an empty collection at the root or nested under [parentId].
+     * Objects are assigned to it from the Object tab's Collection picker.
      */
     fun addCollection(parentId: Long? = null) {
-        val layer = activeLayer() ?: return
         val id = (document.collections.maxOfOrNull { it.id } ?: 0L) + 1L
         val parent = parentId?.takeIf { document.collection(it) != null }
         mutate { doc ->
-            val group = doc.groupOf(layer)
-            val added = doc.copy(
+            doc.copy(
                 collections = doc.collections + LayerCollection(
                     id = id,
                     name = "Collection $id",
                     parentId = parent,
                 ),
             )
-            if (group != null) {
-                added.copy(
-                    layerGroups = added.layerGroups.map {
-                        if (it.id == group.id) it.copy(collectionId = id) else it
-                    },
-                )
-            } else {
-                added.updateLayer(layer.id) { it.copy(collectionId = id) }
-            }
         }
         notice = "Added Collection $id"
     }
@@ -2240,10 +2221,7 @@ class EditorState {
                 collections = doc.collections
                     .filterNot { it.id == id }
                     .map { if (it.parentId == id) it.copy(parentId = parent) else it },
-                layerGroups = doc.layerGroups.map {
-                    if (it.collectionId == id) it.copy(collectionId = parent) else it
-                },
-                layers = doc.layers.map {
+                objects = doc.objects.map {
                     if (it.collectionId == id) it.copy(collectionId = parent) else it
                 },
             )
@@ -2280,21 +2258,17 @@ class EditorState {
         }
     }
 
-    /** Assigns the active object group (or ungrouped layer) to a collection. */
-    fun setActiveLayerCollection(collectionId: Long?) {
-        val layer = activeLayer() ?: return
+    /** Assigns the active object to a collection, or to the root when null. */
+    fun setActiveObjectCollection(collectionId: Long?) {
+        val obj = activeObject() ?: return
         val validId = collectionId?.takeIf { document.collection(it) != null }
+        if (obj.collectionId == validId) return
         mutate { doc ->
-            val group = doc.groupOf(layer)
-            if (group != null) {
-                doc.copy(
-                    layerGroups = doc.layerGroups.map {
-                        if (it.id == group.id) it.copy(collectionId = validId) else it
-                    },
-                )
-            } else {
-                doc.updateLayer(layer.id) { it.copy(collectionId = validId) }
-            }
+            doc.copy(
+                objects = doc.objects.map {
+                    if (it.id == obj.id) it.copy(collectionId = validId) else it
+                },
+            )
         }
     }
 
@@ -2308,13 +2282,13 @@ class EditorState {
         notice = "Renamed to $clean"
     }
 
-    fun renameLayerGroup(id: Long, name: String) {
+    fun renameObject(id: Long, name: String) {
         val clean = name.trim().take(64)
-        if (clean.isEmpty() || document.layerGroup(id) == null) return
-        if (document.layerGroup(id)?.name == clean) return
+        if (clean.isEmpty() || document.gpObject(id) == null) return
+        if (document.gpObject(id)?.name == clean) return
         mutate { doc ->
             doc.copy(
-                layerGroups = doc.layerGroups.map {
+                objects = doc.objects.map {
                     if (it.id == id) it.copy(name = clean) else it
                 },
             )
@@ -3536,8 +3510,18 @@ class EditorState {
     }
 
     private fun ensureValidRefs() {
-        if (document.layer(activeLayerId) == null) {
-            activeLayerId = document.layers.lastOrNull()?.id ?: 1L
+        val obj = document.gpObject(activeObjectId)
+        if (obj == null) {
+            val owner = document.layer(activeLayerId)?.let { document.gpObjectOf(it) }
+                ?: document.objects.lastOrNull()
+            activeObjectId = owner?.id ?: 0L
+            activeLayerId = if (owner?.layers?.any { it.id == activeLayerId } == true) {
+                activeLayerId
+            } else {
+                owner?.layers?.lastOrNull()?.id ?: 0L
+            }
+        } else if (obj.layers.none { it.id == activeLayerId }) {
+            activeLayerId = obj.layers.lastOrNull()?.id ?: 0L
         }
         if (document.material(activeMaterialId) == null) {
             activeMaterialId = document.materials.firstOrNull()?.id ?: 1L

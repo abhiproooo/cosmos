@@ -49,8 +49,8 @@ gradle :app:assembleDebug
 - [x] Tool properties tab: Trim (flat caps, threshold), Carver (active layer), Interpolate (layer/all, flip, smooth, iterations, only-selected, exclude-breakdowns)
 - [x] Layer opacity keyframes and timeline playback
 - [x] JSON project save/load, last-session autosave and Gallery with previews
-- [x] Nested Outliner collections and rename for layers, groups, collections and materials
-- [x] Layers/objects organised; collections hold object groups and layers
+- [x] Blender-style Objects owning ordered Layers, material slots and Collection membership
+- [x] Properties Object tab, Outliner tree, nested collections and pencil rename for layers/objects/collections/materials
 - [ ] Bones and weight painting
 - [ ] Driven head-turn rig
 - [ ] Export

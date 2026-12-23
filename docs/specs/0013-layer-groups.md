@@ -1,6 +1,6 @@
 # Spec 0013 — Layer groups
 
-Status: implemented (v0.4)
+Status: superseded by [0018](0018-objects-own-layers.md) (originally implemented v0.4)
 
 Source of behaviour: Blender's layer/collection hierarchy (an object holding
 layers, collections holding objects). No Blender code, assets or icons are

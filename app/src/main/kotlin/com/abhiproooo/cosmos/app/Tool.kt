@@ -55,6 +55,7 @@ enum class Tool(val label: String) {
 }
 
 enum class PropertiesTab(val label: String) {
+    OBJECT("Object"),
     LAYER("Layer"),
     MATERIAL("Material"),
     BRUSH("Brush"),

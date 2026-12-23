@@ -11,13 +11,15 @@ storage is used (no storage permission, no file picker needed).
 
 - One project is a UTF-8 JSON file with extension `.cosmos` in
   `filesDir/projects/<id>.cosmos`.
-- Root object: `format = "cosmos-project"`, `version = 1`, `name`, `savedAt`
+- Root object: `format = "cosmos-project"`, `version = 2`, `name`, `savedAt`
   (epoch ms), and `document`.
-- `document` stores the complete immutable `Document`: layers (strokes,
-  drawing keys, opacity keys, masks, blend mode, reference image), materials,
-  layer groups and nested collections. Stroke geometry stores stroke points,
-  settings, holes, smooth flag and editable curve data, so loading restores the
-  exact editable document, not a flattened image.
+- `document` stores the complete immutable `Document`: ordered objects (each
+  owning ordered layers with strokes, drawing keys, opacity keys, masks,
+  blend mode, reference image, plus its own flags, collection and material
+  slots), materials and nested collections. Version 1 files with global layers
+  and layer groups migrate on load (see spec 0018). Stroke geometry stores
+  stroke points, settings, holes, smooth flag and editable curve data, so
+  loading restores the exact editable document, not a flattened image.
 - The codec (`ProjectCodec` in `core`) is self-contained: no Android or
   third-party JSON dependency, so round-trips are covered by JVM unit tests.
   Unknown keys are ignored, missing optional keys use data-class defaults, and
@@ -39,8 +41,8 @@ storage is used (no storage permission, no file picker needed).
   material / stroke counts. Card actions: Open, Rename, Delete. Opening when
   the current document has unsaved changes asks before discarding them.
 - Loading resets undo/redo, transient edit state, selection and tool; id
-  counters are advanced past every loaded stroke, weld, layer and material id
-  so newly drawn items never collide.
+  counters are advanced past every loaded stroke, weld, object, layer and
+  material id so newly drawn items never collide.
 - Header shows the project name and `*` while there are unsaved changes.
 
 ## Last-session autosave

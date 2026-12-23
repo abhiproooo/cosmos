@@ -48,6 +48,7 @@ enum class Glyph {
     REDO,
     TRASH,
     LAYER,
+    OBJECT,
     MATERIAL,
     SETTINGS,
     MONITOR,
@@ -402,6 +403,22 @@ private fun DrawScope.drawGlyph(glyph: Glyph, tint: Color, s: Float, w: Float) {
                 lineTo(0.5f * s, 0.86f * s)
                 lineTo(0.84f * s, 0.68f * s)
             })
+        }
+
+        Glyph.OBJECT -> {
+            // A simple wireframe cube for a Grease Pencil object.
+            path({
+                moveTo(0.5f * s, 0.14f * s)
+                lineTo(0.84f * s, 0.34f * s)
+                lineTo(0.84f * s, 0.68f * s)
+                lineTo(0.5f * s, 0.88f * s)
+                lineTo(0.16f * s, 0.68f * s)
+                lineTo(0.16f * s, 0.34f * s)
+                close()
+            })
+            line(0.16f, 0.34f, 0.5f, 0.54f)
+            line(0.5f, 0.54f, 0.84f, 0.34f)
+            line(0.5f, 0.54f, 0.5f, 0.88f)
         }
 
         Glyph.MATERIAL -> {

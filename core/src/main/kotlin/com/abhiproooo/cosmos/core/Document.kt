@@ -62,25 +62,27 @@ data class LayerMask(
 )
 
 /**
- * A folder of layers in the Layers panel that behaves like a Grease Pencil
- * object: it can hide, lock and transform every layer inside it as one unit.
+ * A Grease Pencil object in the scene, matching Blender's Object → Layers
+ * hierarchy. It owns an ordered list of [layers], ordered shared-material
+ * slots ([materialIds]), its own visibility/lock flags and at most one
+ * Outliner collection ([collectionId]).
  *
- * Draw order is still the order of [Document.layers], so grouping never changes
- * what is drawn on top. A collapsed group hides its layers in the panel, which
- * keeps a long layer list usable on a phone.
+ * Draw order is object order, then layer order inside each object. Objects are
+ * the unit of object-level transforms; layers keep their own visibility, lock,
+ * opacity, masks and drawing keys. [collapsed] hides this object's layer rows
+ * in the Object tree (the separate Layers tab always lists them).
  *
- * [visible] and [locked] are the container's own flags; a layer's effective
- * state is its own flag combined with its group's (see [Document.isLayerVisible]
- * and [Document.isLayerLocked]). Transforms are applied to the group's stored
- * strokes in one undo step, so every layer moves/flips/rotates together.
+ * [visible] and [locked] combine with each layer's and ancestor collection's
+ * flags (see [Document.isLayerVisible] and [Document.isLayerLocked]).
  */
-data class LayerGroup(
+data class GpObject(
     val id: Long,
     val name: String,
+    val layers: List<Layer> = emptyList(),
     val collapsed: Boolean = false,
     val visible: Boolean = true,
     val locked: Boolean = false,
-    /** Optional Outliner collection this object-like group lives in. */
+    /** Optional Outliner collection this object belongs to. */
     val collectionId: Long? = null,
     /**
      * Ordered material slots owned by this object, referencing shared
@@ -91,10 +93,10 @@ data class LayerGroup(
 )
 
 /**
- * An Outliner-style collection: a folder that holds object-like groups and/or
- * ungrouped layers. Collections can nest through [parentId], forming a
- * phone-friendly tree above the object groups. They are organizational only;
- * their visibility and lock flags combine with the objects inside them.
+ * An Outliner-style collection: a folder that holds objects and nested child
+ * collections. Collections nest through [parentId], forming a phone-friendly
+ * tree. They are organisational only; their visibility and lock flags combine
+ * with the objects inside them. They never own layers, slots or materials.
  */
 data class LayerCollection(
     val id: Long,
@@ -122,10 +124,8 @@ data class Layer(
     val lineOpacity: Float = 1f,
     val fillOpacity: Float = 1f,
     val blendMode: LayerBlendMode = LayerBlendMode.NORMAL,
-    /** Optional Layers-panel folder; purely organizational. */
-    val groupId: Long? = null,
     /**
-     * Layers on the same document whose drawn content clips this one, with
+     * Layers in the same document whose drawn content clips this one, with
      * per-entry invert/enable flags. A pixel shows only where every enabled
      * mask has content, matching Blender's multiplicative mask alpha. A mask
      * layer's own visibility only controls whether it is also drawn normally.
@@ -135,13 +135,6 @@ data class Layer(
     val opacityKeys: List<OpacityKey> = emptyList(),
     val drawings: List<DrawingKey> = emptyList(),
     val image: ImageRef? = null,
-    /** Collection for an ungrouped layer; grouped layers use their group's collection. */
-    val collectionId: Long? = null,
-    /**
-     * Ordered material slots for an ungrouped layer treated as its own object.
-     * Layers inside a [LayerGroup] use the group's slots instead.
-     */
-    val materialIds: List<Long> = emptyList(),
 ) {
     /** True for a tracing reference: it draws a bitmap and takes no strokes. */
     val isReference: Boolean get() = image != null
@@ -191,42 +184,59 @@ data class Layer(
 }
 
 /**
- * One object row in the Materials tab roll-up: either a layer group (object)
- * or an ungrouped layer, with its ordered effective material slots.
+ * One object row in the Materials tab roll-up, with its ordered effective
+ * material slots.
  */
 data class MaterialSlotObject(
     val id: Long,
-    val isGroup: Boolean,
     val name: String,
     val collectionName: String?,
     val materialIds: List<Long>,
 )
 
-/** Immutable document: undo is a pointer swap, not a replay. */
+/**
+ * Immutable document: undo is a pointer swap, not a replay.
+ *
+ * [objects] are ordered bottom-to-top and each [GpObject] owns its ordered
+ * [Layer] list. [layers] is the flattened draw/render order (object order,
+ * then layer order inside each object) kept as a read-only view for the
+ * renderer, timeline and drawing tools.
+ */
 data class Document(
-    val layers: List<Layer> = listOf(Layer(id = 1L, name = "Layer 1")),
+    val objects: List<GpObject> = listOf(
+        GpObject(
+            id = 1L,
+            name = "Group 1",
+            layers = listOf(Layer(id = 1L, name = "Layer 1")),
+        ),
+    ),
     val materials: List<Material> = DefaultMaterials,
-    val layerGroups: List<LayerGroup> = emptyList(),
     val collections: List<LayerCollection> = emptyList(),
 ) {
+
+    /** Flattened draw order: each object's layers, object by object. */
+    val layers: List<Layer> get() = objects.flatMap { it.layers }
 
     val activeLayer: Layer? get() = layers.lastOrNull()
 
     fun layer(id: Long): Layer? = layers.firstOrNull { it.id == id }
 
-    fun layerGroup(id: Long): LayerGroup? = layerGroups.firstOrNull { it.id == id }
+    fun gpObject(id: Long): GpObject? = objects.firstOrNull { it.id == id }
+
+    /** The object that owns [layer], or null if the layer is not in any object. */
+    fun gpObjectOf(layer: Layer): GpObject? =
+        objects.firstOrNull { obj -> obj.layers.any { it.id == layer.id } }
+
+    fun gpObjectIndexOf(objectId: Long): Int = objects.indexOfFirst { it.id == objectId }
 
     fun collection(id: Long): LayerCollection? = collections.firstOrNull { it.id == id }
 
-    /** The object-like container a layer belongs to, or null when ungrouped. */
-    fun groupOf(layer: Layer): LayerGroup? = layer.groupId?.let { layerGroup(it) }
+    /** The collection an object sits in, or null for an uncollected object. */
+    fun collectionOf(obj: GpObject): LayerCollection? = obj.collectionId?.let(::collection)
 
-    /** The collection an object/layer sits in, resolved through its group first. */
-    fun collectionOf(layer: Layer): LayerCollection? {
-        val group = groupOf(layer)
-        val id = if (group != null) group.collectionId else layer.collectionId
-        return id?.let { collection(it) }
-    }
+    /** The collection the object owning [layer] sits in, if any. */
+    fun collectionOf(layer: Layer): LayerCollection? =
+        gpObjectOf(layer)?.let(::collectionOf)
 
     /** Ancestor chain root -> leaf for a collection id, guarded against cycles. */
     fun collectionChain(collectionId: Long?): List<LayerCollection> {
@@ -242,23 +252,42 @@ data class Document(
         return out
     }
 
+    fun collectionChainOf(obj: GpObject): List<LayerCollection> =
+        collectionChain(obj.collectionId)
+
     fun collectionChainOf(layer: Layer): List<LayerCollection> =
-        collectionChain(collectionOf(layer)?.id)
+        gpObjectOf(layer)?.let(::collectionChainOf).orEmpty()
 
-    /** Number of layers in a collection, including its nested collections. */
+    /** Number of objects in a collection, including its nested collections. */
+    fun objectCountInCollection(collectionId: Long): Int =
+        objects.count { obj ->
+            collectionChain(obj.collectionId).any { it.id == collectionId }
+        }
+
+    /** Number of layers inside objects of a collection (including nested). */
     fun layerCountInCollection(collectionId: Long): Int =
-        layers.count { layer -> collectionChainOf(layer).any { it.id == collectionId } }
+        objects.filter { obj ->
+            collectionChain(obj.collectionId).any { it.id == collectionId }
+        }.sumOf { it.layers.size }
 
-    /** A layer draws only when the layer, its group and its collections show. */
+    /** An object shows only when the object and every ancestor collection show. */
+    fun isObjectVisible(obj: GpObject): Boolean =
+        obj.visible && collectionChain(obj.collectionId).all { it.visible }
+
+    /** An object is editable only when neither it nor an ancestor collection locks it. */
+    fun isObjectLocked(obj: GpObject): Boolean =
+        obj.locked || collectionChain(obj.collectionId).any { it.locked }
+
+    /** A layer draws only when the layer, its object and its collections show. */
     fun isLayerVisible(layer: Layer): Boolean =
         layer.visible &&
-            (groupOf(layer)?.visible ?: true) &&
+            (gpObjectOf(layer)?.visible ?: true) &&
             collectionChainOf(layer).all { it.visible }
 
-    /** A layer is editable only when neither it, its group nor a collection locks it. */
+    /** A layer is editable only when neither it, its object nor a collection locks it. */
     fun isLayerLocked(layer: Layer): Boolean =
         layer.locked ||
-            (groupOf(layer)?.locked ?: false) ||
+            (gpObjectOf(layer)?.locked ?: false) ||
             collectionChainOf(layer).any { it.locked }
 
     /** Strokes in every drawing of [layer], used by object-level transforms. */
@@ -266,17 +295,18 @@ data class Document(
         if (layer.drawings.isEmpty()) layer.strokes else layer.drawings.flatMap { it.strokes }
 
     /**
-     * Bounding box of every drawing in a group's layers. Reference layers are
+     * Bounding box of every drawing in an object's layers. Reference layers are
      * skipped because their bitmap placement is independent of strokes.
      */
-    fun groupBounds(groupId: Long): Polygons.Bounds? {
+    fun objectBounds(objectId: Long): Polygons.Bounds? {
+        val obj = gpObject(objectId) ?: return null
         var minX = Float.MAX_VALUE
         var minY = Float.MAX_VALUE
         var maxX = -Float.MAX_VALUE
         var maxY = -Float.MAX_VALUE
         var any = false
-        for (layer in layers) {
-            if (layer.groupId != groupId || layer.isReference) continue
+        for (layer in obj.layers) {
+            if (layer.isReference) continue
             for (stroke in allStrokesOf(layer)) {
                 for (point in stroke.expandedPoints()) {
                     val x = point.position.x
@@ -294,11 +324,11 @@ data class Document(
 
     /**
      * Applies one object-style transform to every stored stroke of every layer
-     * in [groupId]. Scale/rotation happen around [origin], then [dx]/[dy]
+     * in [objectId]. Scale/rotation happen around [origin], then [dx]/[dy]
      * translate the result. Drawing keys (all frames) move together.
      */
-    fun transformGroup(
-        groupId: Long,
+    fun transformObject(
+        objectId: Long,
         origin: Vec2,
         scaleX: Float,
         scaleY: Float,
@@ -318,17 +348,22 @@ data class Document(
             return if (dx == 0f && dy == 0f) turned else turned.translated(dx, dy)
         }
         return copy(
-            layers = layers.map { layer ->
-                if (layer.groupId != groupId || layer.isReference) return@map layer
-                if (layer.drawings.isEmpty()) {
-                    layer.copy(strokes = layer.strokes.map(::transform))
-                } else {
-                    layer.copy(
-                        drawings = layer.drawings.map { key ->
-                            key.copy(strokes = key.strokes.map(::transform))
-                        },
-                    )
-                }
+            objects = objects.map { obj ->
+                if (obj.id != objectId) return@map obj
+                obj.copy(
+                    layers = obj.layers.map { layer ->
+                        if (layer.isReference) return@map layer
+                        if (layer.drawings.isEmpty()) {
+                            layer.copy(strokes = layer.strokes.map(::transform))
+                        } else {
+                            layer.copy(
+                                drawings = layer.drawings.map { key ->
+                                    key.copy(strokes = key.strokes.map(::transform))
+                                },
+                            )
+                        }
+                    },
+                )
             },
         )
     }
@@ -349,26 +384,32 @@ data class Document(
     fun material(id: Long): Material? = materials.firstOrNull { it.id == id }
 
     /**
-     * Ordered materials of the object that [layer] belongs to: a group's
-     * layers share the group's slots, while an ungrouped layer owns its own.
-     * Explicit slots come first; any material used by the object's strokes is
-     * appended so geometry never points at a hidden material.
+     * Ordered materials of the object that owns [layer]. Explicit slots come
+     * first; any material used by the object's strokes is appended so geometry
+     * never points at a hidden material.
      */
-    fun effectiveMaterialSlots(layer: Layer): List<Long> {
-        val group = groupOf(layer)
-        val explicit = if (group != null) group.materialIds else layer.materialIds
-        return effectiveSlots(explicit, objectLayersOf(layer))
-    }
+    fun effectiveMaterialSlots(layer: Layer): List<Long> =
+        gpObjectOf(layer)?.let(::effectiveMaterialSlots)
+            ?: effectiveSlots(emptyList(), listOf(layer))
 
-    /** Layers that make up the same object as [layer]: the group's layers or itself. */
-    fun objectLayersOf(layer: Layer): List<Layer> {
-        val group = groupOf(layer)
-        return if (group != null) layers.filter { it.groupId == group.id } else listOf(layer)
-    }
+    /** Ordered, valid material slots of [obj], including used stroke materials. */
+    fun effectiveMaterialSlots(obj: GpObject): List<Long> =
+        effectiveSlots(obj.materialIds, obj.layers)
+
+    fun effectiveMaterialSlots(objectId: Long): List<Long> =
+        gpObject(objectId)?.let(::effectiveMaterialSlots).orEmpty()
+
+    /** Layers that make up the same object as [layer]. */
+    fun objectLayersOf(layer: Layer): List<Layer> =
+        gpObjectOf(layer)?.layers ?: listOf(layer)
 
     /** True when any drawing stroke in [layer]'s object points at [materialId]. */
     fun objectUsesMaterial(layer: Layer, materialId: Long): Boolean =
-        objectLayersOf(layer).any { member ->
+        gpObjectOf(layer)?.let { objectUsesMaterial(it, materialId) } ?: false
+
+    /** True when any drawing stroke in [obj] points at [materialId]. */
+    fun objectUsesMaterial(obj: GpObject, materialId: Long): Boolean =
+        obj.layers.any { member ->
             allStrokesOf(member).any { it.materialId == materialId }
         }
 
@@ -387,46 +428,27 @@ data class Document(
      * Materials-tab roll-up for the active collection scope. When
      * [collectionId] is non-null, objects in that collection and its nested
      * child collections are included; null means objects outside collections.
-     * Each object appears once, in layer order, grouped by its own slots.
+     * Each object appears once, in object order, grouped by its own slots.
      */
-    fun materialScope(collectionId: Long?): List<MaterialSlotObject> {
-        val targetLayers = layers.filter { layer ->
-            val owner = collectionOf(layer)
-            if (collectionId == null) {
+    fun materialScope(collectionId: Long?): List<MaterialSlotObject> =
+        objects.mapNotNull { obj ->
+            val owner = collectionOf(obj)
+            val included = if (collectionId == null) {
                 owner == null
             } else {
                 owner != null && collectionChain(owner.id).any { it.id == collectionId }
             }
-        }
-        val out = ArrayList<MaterialSlotObject>()
-        val seenGroups = HashSet<Long>()
-        for (layer in targetLayers) {
-            val group = groupOf(layer)
-            if (group != null) {
-                if (!seenGroups.add(group.id)) continue
-                out.add(
-                    MaterialSlotObject(
-                        id = group.id,
-                        isGroup = true,
-                        name = group.name,
-                        collectionName = collectionOf(layer)?.name,
-                        materialIds = effectiveMaterialSlots(layer),
-                    ),
-                )
+            if (!included) {
+                null
             } else {
-                out.add(
-                    MaterialSlotObject(
-                        id = layer.id,
-                        isGroup = false,
-                        name = layer.name,
-                        collectionName = collectionOf(layer)?.name,
-                        materialIds = effectiveMaterialSlots(layer),
-                    ),
+                MaterialSlotObject(
+                    id = obj.id,
+                    name = obj.name,
+                    collectionName = owner?.name,
+                    materialIds = effectiveMaterialSlots(obj),
                 )
             }
         }
-        return out
-    }
 
     fun addStroke(
         stroke: Stroke,
@@ -435,7 +457,17 @@ data class Document(
     ): Document = editDrawing(layerId, frame) { it + stroke }
 
     fun updateLayer(layerId: Long, block: (Layer) -> Layer): Document =
-        copy(layers = layers.map { if (it.id == layerId) block(it) else it })
+        copy(
+            objects = objects.map { obj ->
+                if (obj.layers.none { it.id == layerId }) {
+                    obj
+                } else {
+                    obj.copy(
+                        layers = obj.layers.map { if (it.id == layerId) block(it) else it },
+                    )
+                }
+            },
+        )
 
     /**
      * Edits the drawing displayed at [frame]. A layer without keys edits its
@@ -535,19 +567,23 @@ data class Document(
             return list.filterNot { it.id == strokeId }
         }
 
-        val next = layers.map { layer ->
-            if (layer.drawings.isEmpty()) {
-                val strokes = keep(layer.strokes)
-                if (strokes === layer.strokes) layer else layer.copy(strokes = strokes)
-            } else {
-                val drawings = layer.drawings.map { key ->
-                    val strokes = keep(key.strokes)
-                    if (strokes === key.strokes) key else key.copy(strokes = strokes)
-                }
-                if (drawings == layer.drawings) layer else layer.copy(drawings = drawings)
-            }
+        val next = objects.map { obj ->
+            obj.copy(
+                layers = obj.layers.map { layer ->
+                    if (layer.drawings.isEmpty()) {
+                        val strokes = keep(layer.strokes)
+                        if (strokes === layer.strokes) layer else layer.copy(strokes = strokes)
+                    } else {
+                        val drawings = layer.drawings.map { key ->
+                            val strokes = keep(key.strokes)
+                            if (strokes === key.strokes) key else key.copy(strokes = strokes)
+                        }
+                        if (drawings == layer.drawings) layer else layer.copy(drawings = drawings)
+                    }
+                },
+            )
         }
-        return if (changed) copy(layers = next) else this
+        return if (changed) copy(objects = next) else this
     }
 
     /**
@@ -572,41 +608,118 @@ data class Document(
         }
 
         return copy(
-            layers = layers.map { layer ->
-                if (layer.drawings.isEmpty()) {
-                    layer.copy(strokes = move(layer.strokes))
+            objects = objects.map { obj ->
+                obj.copy(
+                    layers = obj.layers.map { layer ->
+                        if (layer.drawings.isEmpty()) {
+                            layer.copy(strokes = move(layer.strokes))
+                        } else {
+                            layer.copy(
+                                drawings = layer.drawings.map { key ->
+                                    if (key.frame == frame) {
+                                        key.copy(strokes = move(key.strokes))
+                                    } else {
+                                        key
+                                    }
+                                },
+                            )
+                        }
+                    },
+                )
+            },
+        )
+    }
+
+    /** Appends a new layer to [objectId] (default: the top object). */
+    fun addLayer(name: String, id: Long, objectId: Long? = null): Document {
+        val targetId = objectId ?: objects.lastOrNull()?.id ?: return this
+        if (gpObject(targetId) == null) return this
+        return copy(
+            objects = objects.map { obj ->
+                if (obj.id == targetId) {
+                    obj.copy(layers = obj.layers + Layer(id = id, name = name))
                 } else {
-                    layer.copy(
-                        drawings = layer.drawings.map { key ->
-                            if (key.frame == frame) key.copy(strokes = move(key.strokes)) else key
-                        },
-                    )
+                    obj
                 }
             },
         )
     }
 
-    fun addLayer(name: String, id: Long): Document =
-        copy(layers = layers + Layer(id = id, name = name))
-
-    /** Adds a non-drawable reference layer underneath every drawing layer. */
-    fun addImageLayer(name: String, id: Long, image: ImageRef): Document =
-        copy(layers = listOf(Layer(id = id, name = name, image = image)) + layers)
-
-    fun removeLayer(layerId: Long): Document {
-        if (layers.size <= 1) return this
-        return copy(layers = layers.filterNot { it.id == layerId })
+    /**
+     * Adds a non-drawable reference layer underneath [objectId]'s other
+     * layers. Without an explicit object, it goes to the top object's bottom.
+     */
+    fun addImageLayer(
+        name: String,
+        id: Long,
+        image: ImageRef,
+        objectId: Long? = null,
+    ): Document {
+        val targetId = objectId ?: objects.lastOrNull()?.id ?: return this
+        if (gpObject(targetId) == null) return this
+        return copy(
+            objects = objects.map { obj ->
+                if (obj.id == targetId) {
+                    obj.copy(layers = listOf(Layer(id = id, name = name, image = image)) + obj.layers)
+                } else {
+                    obj
+                }
+            },
+        )
     }
 
+    /** Removes a layer from its object; an object keeps at least one layer. */
+    fun removeLayer(layerId: Long): Document {
+        val owner = gpObjectOf(layer(layerId) ?: return this) ?: return this
+        if (owner.layers.size <= 1) return this
+        return copy(
+            objects = objects.map { obj ->
+                if (obj.id == owner.id) {
+                    obj.copy(layers = obj.layers.filterNot { it.id == layerId })
+                } else {
+                    obj
+                }
+            },
+        )
+    }
+
+    /** Reorders a layer inside its own object only. */
     fun moveLayer(layerId: Long, delta: Int): Document {
-        val index = layers.indexOfFirst { it.id == layerId }
+        val owner = gpObjectOf(layer(layerId) ?: return this) ?: return this
+        val index = owner.layers.indexOfFirst { it.id == layerId }
         if (index < 0) return this
-        val target = (index + delta).coerceIn(0, layers.size - 1)
+        val target = (index + delta).coerceIn(0, owner.layers.size - 1)
         if (target == index) return this
-        val mutable = layers.toMutableList()
-        val layer = mutable.removeAt(index)
-        mutable.add(target, layer)
-        return copy(layers = mutable)
+        val mutable = owner.layers.toMutableList()
+        val moved = mutable.removeAt(index)
+        mutable.add(target, moved)
+        return copy(
+            objects = objects.map { obj ->
+                if (obj.id == owner.id) obj.copy(layers = mutable) else obj
+            },
+        )
+    }
+
+    /** Adds [obj] at the top of the object order (or bottom when [atBottom]). */
+    fun addObject(obj: GpObject, atBottom: Boolean = false): Document =
+        copy(objects = if (atBottom) listOf(obj) + objects else objects + obj)
+
+    /** Removes an object with all its layers; a document keeps at least one. */
+    fun removeObject(objectId: Long): Document {
+        if (objects.size <= 1 || gpObject(objectId) == null) return this
+        return copy(objects = objects.filterNot { it.id == objectId })
+    }
+
+    /** Reorders an object in the scene's draw order. */
+    fun moveObject(objectId: Long, delta: Int): Document {
+        val index = gpObjectIndexOf(objectId)
+        if (index < 0) return this
+        val target = (index + delta).coerceIn(0, objects.size - 1)
+        if (target == index) return this
+        val mutable = objects.toMutableList()
+        val moved = mutable.removeAt(index)
+        mutable.add(target, moved)
+        return copy(objects = mutable)
     }
 
     fun updateMaterial(materialId: Long, block: (Material) -> Material): Document =
@@ -618,18 +731,11 @@ data class Document(
         if (materials.size <= 1) return this
         return copy(
             materials = materials.filterNot { it.id == materialId },
-            layers = layers.map { layer ->
-                if (materialId in layer.materialIds) {
-                    layer.copy(materialIds = layer.materialIds.filterNot { it == materialId })
+            objects = objects.map { obj ->
+                if (materialId in obj.materialIds) {
+                    obj.copy(materialIds = obj.materialIds.filterNot { it == materialId })
                 } else {
-                    layer
-                }
-            },
-            layerGroups = layerGroups.map { group ->
-                if (materialId in group.materialIds) {
-                    group.copy(materialIds = group.materialIds.filterNot { it == materialId })
-                } else {
-                    group
+                    obj
                 }
             },
         )

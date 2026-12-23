@@ -28,8 +28,8 @@ those start in Video 2.
 | 01:18 | Adds a **Mirror modifier** so each stroke is copied to the other side while sketching and drawing the final art | **remaining** - no mirror modifier or stroke mirror; Edit Mode Mirror is also missing |
 | 01:49 | Uses **proportional editing** (`O` in Edit Mode) to move the eyebrows down smoothly, giving a bigger forehead | **remaining** - proportional falloff exists only in the Bezier curve editor, not on strokes/points |
 | 02:07 | **Applies the Mirror modifier** to stop reflecting and add asymmetric parts | **remaining** |
-| 02:34 | Stays organised: names objects and uses **collections** in the Outliner (`sketch` collection, Grease Pencil collection) | **done** - nested Outliner collections, object-like layer groups and pencil-button rename for layers/groups/collections |
-| 02:58 | Creates a Grease Pencil object `Head base` | **done** - a Cosmos layer group acts as the object container (own visibility, lock and transform) |
+| 02:34 | Stays organised: names objects and uses **collections** in the Outliner (`sketch` collection, Grease Pencil collection) | **done** - nested Outliner collections, Objects owning layers and pencil-button rename for layers/objects/collections |
+| 02:58 | Creates a Grease Pencil object `Head base` | **done** - Cosmos Objects own their layers, visibility, lock, slots and transform |
 | 03:09 | Creates material **Line**; picks brush **Ink Pen Rough** for irregular line width; sets muddy brown line colour | **partial** - materials, colour and 4 brush presets exist (Pencil, Ink, Bleeding Ink, Marker); no brush asset library/"Ink Pen Rough", though Bleeding Ink has roughness |
 | 03:26 | Scales the sketch/reference to take more screen space | **done** - reference image layer has X/Y/width/height controls |
 | 03:37 | Adds separate **Line** and **colour** layers; traces sketch to make the face base | **done** - layers + freehand brush; line/fill materials per stroke |
@@ -38,7 +38,7 @@ those start in Video 2.
 | 04:30 | Adds a **Mouth** layer; draws smile lines extending past the nose/face edges | **done** |
 | 04:52 | Turns on the layer's **Mask** option and picks the Base colour layer, clipping the mouth to the face | **done** - per-layer mask list, soft alpha masks, hide/invert per mask |
 | 05:01 | Keeps drawing multiple things on the same layer with different materials (mouth line + mouth fill) | **done** - each stroke stores its own material reference |
-| 05:09 | Adds a new **object** (Nose), assigns existing materials, moves it in front of the head along Y, adds Line + colour layers | **done** - object-like groups, group Position, layer order and Assign to Selection cover this |
+| 05:09 | Adds a new **object** (Nose), assigns existing materials, moves it in front of the head along Y, adds Line + colour layers | **done** - Object tab, object Position, layer order and Assign to Selection cover this |
 | 05:46 | Hides the main face object (`H`, `Alt+H` to unhide) to see what is behind while colouring | **done** - per-layer eye visibility toggle; no isolate/hide-others shortcut |
 | 06:05 | Creates a new **Hair** material for the eyebrows | **done** |
 | 06:18 | Duplicates an eyebrow, flips it, applies scale (`Ctrl+A`), flips vertically in Edit Mode and reshapes with proportional editing | **remaining** - stroke duplicate, flip, apply-scale and proportional editing missing |
@@ -46,27 +46,27 @@ those start in Video 2.
 | 07:05 | Adds eye bags on a new layer of the head base | **done** |
 | 07:22 | Creates a **Tint** blush-pink material, uses a softer thicker brush on cheeks/nose/ears, moves the layer below the line layers | **partial** - material, size/strength and layer reorder work; softer/rounder brush presets and custom brush settings are limited |
 | 07:57 | Adds a **Shade** layer above the colour layer, draws dark transparent blue under the eyes and past the face edge, masks it to the Base colour layer | **done** - layer order, materials with alpha, Fill and masks |
-| 08:31 | Repeats for each part: new object, place in front or behind, add materials/layers, draw | **done** - object-like groups, group transforms and layer order |
+| 08:31 | Repeats for each part: new object, place in front or behind, add materials/layers, draw | **done** - Objects, object transforms and layer order |
 | 08:56 | Hides the base head to see the covered part of the ear; flips the ear; deletes the tint in Edit Mode and redraws it | **partial** - hide layer, Edit Mode delete and redraw work; flip/duplicate/object transform missing |
-| 09:59 | Draws hair behind the head, then the right side and another object on top | **done** - separate object-like groups ordered above/below |
+| 09:59 | Draws hair behind the head, then the right side and another object on top | **done** - separate Objects ordered above/below |
 | 10:41 | Finishes with ear revision and **glabellar/forehead lines** on the head base | **done** - freehand drawing and layer editing |
 | 11:01 | Teaser: next video uses an armature, lattices and basic constraints to build the rig | **not tracked / out of scope** - do not jump to rigging |
 
 ### Feature checklist for Video 1
 
 #### Drawing setup and objects
-- [x] Grease Pencil object holds multiple layers - **done** (layer group acts as object: own visibility, lock, transform)
-- [x] Multiple objects per character arranged front/back - **done** (groups + layer order)
-- [x] Collections / outliner organisation - **done** (nested collections inside collapsible object-like layer groups)
+- [x] Grease Pencil object holds multiple layers - **done** (Objects own layers: own visibility, lock, slots, transform)
+- [x] Multiple objects per character arranged front/back - **done** (Objects tab + layer order)
+- [x] Collections / outliner organisation - **done** (nested collections holding Objects)
 - [x] Reference sketch placed and scaled on screen - **done**
-- [x] Hide an object/layer to see behind it - **done** (group eye + layer eye; no isolate)
+- [x] Hide an object/layer to see behind it - **done** (object eye + layer eye; no isolate)
 - [ ] Mirror modifier (live mirrored strokes, then apply) - **remaining**
-- [x] Move/place a whole object in front/behind - **done** (group Position + layer order)
+- [x] Move/place a whole object in front/behind - **done** (object Position + layer order)
 - [ ] Apply scale after flipping an object - **remaining**
 
 #### Layers
 - [x] Add, reorder, hide, lock, rename layers - **done** (pencil button on each row)
-- [x] Layer groups collapse for space - **done** (behave as objects: visibility, lock, transform)
+- [x] Objects collapse for space - **done** (Object tab tree collapse)
 - [x] Move a layer below/above another (Tint, Shade) - **done**
 - [x] Layer mask sourced from another layer - **done**
 - [x] Multiple materials on one layer - **done**
@@ -109,40 +109,37 @@ These are the things that are still missing or only partly match Blender. They
 are collected here so they can be picked up later without hunting through the
 step table.
 
-### Object / layer group limits
+### Object / collection limits
 - **Collections are organisation-only** - nested Outliner collections hold
-  object groups/layers and carry visibility and lock, but have no own
+  Objects and child collections and carry visibility and lock, but have no own
   transform, opacity, blend mode, masks or owned materials. Collection order
   is fixed by creation order. Their Materials view is a derived roll-up
   grouped by object, not a separate material list on the collection.
-- **Global layer list** - layers of different groups still share one ordered
-  list. Two layers of the same group can be separated by another group's layer,
-  and a group cannot be reordered/moved as one block; Up/Down moves one layer
-  at a time.
-- **Group transforms are baked** - Position, Size, Rotate and Flip change the
-  stored stroke points of every layer/key in the group. There is no live object
-  matrix, transform origin/pivot handle, or "reset transform" button; only
-  Undo steps back.
+- **Object transforms are baked** - Position, Size, Rotate and Flip change the
+  stored stroke points of every layer/key in the object. There is no live
+  object matrix, transform origin/pivot handle, or "reset transform" button;
+  only Undo steps back.
 - **Rotation is 90 degree steps only** - Rotate Left/Right and Horizontal/
   Vertical Flip work, but free-angle rotation and flip/rotate around a movable
   pivot are missing.
-- **Group transforms skip reference images** - bitmap reference layers are
-  ignored by group bounds and transforms; they still use their own Position/
+- **Object transforms skip reference images** - bitmap reference layers are
+  ignored by object bounds and transforms; they still use their own Position/
   Size fields (no rotation).
-- **No group duplicate** - groups are auto-named `Group N` and can be renamed
-  from the row pencil, but there is no duplicate control. Deleting a group
-  only ungroups its layers and keeps the artwork.
-- **Group visibility is canvas-only** - the group eye hides all layers on the
-  canvas, but the timeline's layer eye icons still show each layer's own flag
-  (`Timeline.kt` was not modified).
-- **No group-level opacity, blend mode, masks or tint** - these remain per
-  layer; the group only provides visibility, lock, transforms and organisation.
-- **Material slots are list-based** - each group (object) or loose layer owns
-  an ordered slot list shown in the Materials tab and collection roll-up, but
-  reordering uses Up/Down buttons (no drag), slots cannot be empty
-  placeholders, and a material still used by strokes cannot be removed from
-  the object's list. Materials remain one shared data-block project-wide;
-  collections only derive their Materials view and never own copies.
+- **No object duplicate** - objects are auto-named `Group N` and can be
+  renamed from the row pencil, but there is no duplicate control. Deleting an
+  object removes it with its layers; the document keeps at least one object.
+- **Object visibility is canvas-only** - the object eye hides all its layers
+  on the canvas, but the timeline's layer eye icons still show each layer's
+  own flag (`Timeline.kt` was not modified).
+- **No object-level opacity, blend mode, masks or tint** - these remain per
+  layer; the object provides visibility, lock, transforms, slots and
+  organisation.
+- **Material slots are list-based** - each Object owns an ordered slot list
+  shown in the Materials tab and collection roll-up, but reordering uses
+  Up/Down buttons (no drag), slots cannot be empty placeholders, and a
+  material still used by strokes cannot be removed from the object's list.
+  Materials remain one shared data-block project-wide; collections only derive
+  their Materials view and never own copies.
 
 ### Video 1 drawing/editing limits
 - **No Mirror modifier** - live mirrored strokes while sketching/drawing and
@@ -160,7 +157,7 @@ step table.
   limited to size/strength/roughness/bleed rather than a full soft brush setup.
 - **No one-tap isolate / hide others** - hiding is per layer or per group eye;
   Blender's `H` / `Alt+H` workflow is manual here.
-- **No name search or bulk rename** - layers, groups, collections and
+- **No name search or bulk rename** - layers, objects, collections and
   materials can be renamed one at a time (pencil button), but the auto names
   (`Layer N`, `Group N`, `Collection N`) remain the defaults and there is no
   Outliner search.

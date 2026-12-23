@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.DropdownMenu
@@ -51,7 +52,7 @@ import com.abhiproooo.cosmos.core.HandleType
 import com.abhiproooo.cosmos.core.Layer
 import com.abhiproooo.cosmos.core.LayerBlendMode
 import com.abhiproooo.cosmos.core.LayerCollection
-import com.abhiproooo.cosmos.core.LayerGroup
+import com.abhiproooo.cosmos.core.GpObject
 import com.abhiproooo.cosmos.core.LineType
 import com.abhiproooo.cosmos.core.Material
 import com.abhiproooo.cosmos.core.MaterialSlotObject
@@ -118,6 +119,7 @@ fun PropertiesPanel(state: EditorState, modifier: Modifier = Modifier) {
                     .padding(horizontal = 8.dp, vertical = 2.dp),
             ) {
                 when (state.propertiesTab) {
+                    PropertiesTab.OBJECT -> ObjectTab(state)
                     PropertiesTab.LAYER -> LayerTab(state)
                     PropertiesTab.MATERIAL -> MaterialTab(state)
                     PropertiesTab.BRUSH -> BrushTab(state)
@@ -135,6 +137,9 @@ fun PropertiesPanel(state: EditorState, modifier: Modifier = Modifier) {
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Spacer(modifier = Modifier.height(4.dp))
+            PropertyTabButton(Glyph.OBJECT, state.propertiesTab == PropertiesTab.OBJECT) {
+                state.propertiesTab = PropertiesTab.OBJECT
+            }
             PropertyTabButton(Glyph.LAYER, state.propertiesTab == PropertiesTab.LAYER) {
                 state.propertiesTab = PropertiesTab.LAYER
             }
@@ -170,30 +175,26 @@ private fun PropertyTabButton(glyph: Glyph, active: Boolean, onClick: () -> Unit
 }
 
 @Composable
-private fun LayerTab(state: EditorState) {
-    val layer = state.activeLayer() ?: return
-    val frame = state.currentFrame
+private fun ObjectTab(state: EditorState) {
+    var renameTarget by remember { mutableStateOf<RenameTarget?>(null) }
+    val activeObject = state.activeObject()
 
-    SectionHeader("Layers")
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        SmallAction("New") { state.addLayer() }
-        SmallAction("Delete") { state.removeActiveLayer() }
-        SmallAction("Up") { state.moveActiveLayer(1) }
-        SmallAction("Down") { state.moveActiveLayer(-1) }
+    SectionHeader("Objects")
+    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        SmallAction("New Object") { state.addObject() }
+        SmallAction("Delete") { state.removeActiveObject() }
+        SmallAction("Up") { state.moveActiveObject(1) }
+        SmallAction("Down") { state.moveActiveObject(-1) }
     }
     Spacer(modifier = Modifier.height(4.dp))
 
-    var renameTarget by remember { mutableStateOf<RenameTarget?>(null) }
-    for (row in buildOutlinerRows(state.document)) {
+    for (row in buildObjectOutlinerRows(state.document)) {
         when (row) {
             is OutlinerRow.Collection -> {
                 val collection = row.collection
                 CollectionRow(
                     name = collection.name,
-                    count = state.document.layerCountInCollection(collection.id),
+                    count = state.document.objectCountInCollection(collection.id),
                     collapsed = collection.collapsed,
                     visible = collection.visible,
                     locked = collection.locked,
@@ -210,25 +211,27 @@ private fun LayerTab(state: EditorState) {
                     onDelete = { state.removeCollection(collection.id) },
                 )
             }
-            is OutlinerRow.Group -> {
-                val group = row.group
-                LayerGroupRow(
-                    name = group.name,
-                    count = state.document.layers.count { it.groupId == group.id },
-                    collapsed = group.collapsed,
-                    visible = group.visible,
-                    locked = group.locked,
+            is OutlinerRow.ObjectItem -> {
+                val obj = row.obj
+                GpObjectRow(
+                    name = obj.name,
+                    count = obj.layers.size,
+                    collapsed = obj.collapsed,
+                    visible = obj.visible,
+                    locked = obj.locked,
+                    selected = obj.id == activeObject?.id,
                     depth = row.depth,
-                    onToggle = { state.toggleLayerGroupCollapsed(group.id) },
-                    onToggleVisible = { state.toggleLayerGroupVisible(group.id) },
-                    onToggleLocked = { state.toggleLayerGroupLocked(group.id) },
+                    onSelect = { state.selectObject(obj.id) },
+                    onToggle = { state.toggleObjectCollapsed(obj.id) },
+                    onToggleVisible = { state.toggleObjectVisible(obj.id) },
+                    onToggleLocked = { state.toggleObjectLocked(obj.id) },
                     onRename = {
                         renameTarget = RenameTarget(
-                            "Rename Group",
-                            group.name,
-                        ) { state.renameLayerGroup(group.id, it) }
+                            "Rename Object",
+                            obj.name,
+                        ) { state.renameObject(obj.id, it) }
                     },
-                    onDelete = { state.removeLayerGroup(group.id) },
+                    onDelete = { state.removeObject(obj.id) },
                 )
             }
             is OutlinerRow.LayerItem -> {
@@ -237,7 +240,7 @@ private fun LayerTab(state: EditorState) {
                     state = state,
                     l = l,
                     depth = row.depth,
-                    grouped = row.grouped,
+                    grouped = true,
                     onRename = {
                         renameTarget = RenameTarget("Rename Layer", l.name) {
                             state.renameLayer(l.id, it)
@@ -247,10 +250,7 @@ private fun LayerTab(state: EditorState) {
             }
         }
     }
-    Spacer(modifier = Modifier.height(4.dp))
-    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        SmallAction("New Group") { state.addLayerGroup() }
-    }
+
     Spacer(modifier = Modifier.height(4.dp))
     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         SmallAction("New Collection") { state.addCollection() }
@@ -260,147 +260,43 @@ private fun LayerTab(state: EditorState) {
         }
     }
     Text(
-        text = "Collections hold groups/layers (tap an item's pencil to rename). Child nests under the active collection.",
+        text = "Collections hold objects and child collections. Tap an object or layer to select; the pencil renames it.",
         fontSize = 10.sp,
         color = Blender.textFaint,
         modifier = Modifier.padding(top = 2.dp),
     )
 
-    if (layer.isReference) {
+    if (activeObject != null) {
         Spacer(modifier = Modifier.height(8.dp))
-        SectionHeader("Reference Image")
-        PropertyRow("Position") {
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                NumberField(
-                    value = layer.image?.x ?: 0f,
-                    onChange = { v -> state.updateReference { it.copy(x = v) } },
-                    modifier = Modifier.weight(1f),
-                    min = -100000f,
-                    max = 100000f,
-                    step = 4f,
-                    decimals = 0,
-                )
-                NumberField(
-                    value = layer.image?.y ?: 0f,
-                    onChange = { v -> state.updateReference { it.copy(y = v) } },
-                    modifier = Modifier.weight(1f),
-                    min = -100000f,
-                    max = 100000f,
-                    step = 4f,
-                    decimals = 0,
-                )
+        SectionHeader("Object · ${activeObject.name}")
+        CheckRow("Visible", checked = activeObject.visible) {
+            state.toggleObjectVisible(activeObject.id)
+        }
+        CheckRow("Locked", checked = activeObject.locked) {
+            state.toggleObjectLocked(activeObject.id)
+        }
+        PropertyRow("Collection") {
+            val collections = state.document.collections
+            val activeCollection = state.activeCollection()
+            val pathOf: (LayerCollection) -> String = { c ->
+                state.document.collectionChain(c.id)
+                    .joinToString(" / ") { it.name }
+                    .ifEmpty { c.name }
             }
+            ChoiceField(
+                value = activeCollection?.let(pathOf) ?: "None",
+                options = listOf("None") + collections.map(pathOf),
+                onPick = { index ->
+                    state.setActiveObjectCollection(
+                        if (index == 0) null else collections.getOrNull(index - 1)?.id,
+                    )
+                },
+            )
         }
-        PropertyRow("Size") {
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                NumberField(
-                    value = layer.image?.width ?: 1f,
-                    onChange = { v -> state.updateReference { it.copy(width = v.coerceAtLeast(1f)) } },
-                    modifier = Modifier.weight(1f),
-                    min = 1f,
-                    max = 100000f,
-                    step = 4f,
-                    decimals = 0,
-                )
-                NumberField(
-                    value = layer.image?.height ?: 1f,
-                    onChange = { v -> state.updateReference { it.copy(height = v.coerceAtLeast(1f)) } },
-                    modifier = Modifier.weight(1f),
-                    min = 1f,
-                    max = 100000f,
-                    step = 4f,
-                    decimals = 0,
-                )
-            }
-        }
-        Text(
-            text = "The reference is a locked tracing layer: it draws the image but never takes strokes.",
-            fontSize = 10.sp,
-            color = Blender.textFaint,
-            modifier = Modifier.padding(top = 3.dp),
-        )
-    }
-
-    Spacer(modifier = Modifier.height(8.dp))
-    SectionHeader("Layer")
-    PropertyRow("Opacity") {
-        NumberField(
-            value = layer.opacityAt(frame),
-            onChange = { state.setActiveLayerOpacity(it) },
-            modifier = Modifier.fillMaxWidth(),
-            min = 0f,
-            max = 1f,
-            step = 0.05f,
-            decimals = 3,
-        )
-    }
-    PropertyRow("Lines") {
-        NumberField(
-            value = layer.lineOpacity,
-            onChange = { state.setActiveLayerLineOpacity(it) },
-            modifier = Modifier.fillMaxWidth(),
-            min = 0f,
-            max = 1f,
-            step = 0.05f,
-            decimals = 2,
-        )
-    }
-    PropertyRow("Fills") {
-        NumberField(
-            value = layer.fillOpacity,
-            onChange = { state.setActiveLayerFillOpacity(it) },
-            modifier = Modifier.fillMaxWidth(),
-            min = 0f,
-            max = 1f,
-            step = 0.05f,
-            decimals = 2,
-        )
-    }
-    PropertyRow("Blend") {
-        ChoiceField(
-            value = layer.blendMode.label,
-            options = LayerBlendMode.values().map { it.label },
-            onPick = { state.setActiveLayerBlend(LayerBlendMode.values()[it]) },
-        )
-    }
-    PropertyRow("Group") {
-        val groups = state.document.layerGroups
-        ChoiceField(
-            value = layer.groupId?.let { state.document.layerGroup(it)?.name } ?: "None",
-            options = listOf("None") + groups.map { it.name },
-            onPick = { index ->
-                state.setActiveLayerGroup(if (index == 0) null else groups.getOrNull(index - 1)?.id)
-            },
-        )
-    }
-    PropertyRow("Collection") {
-        val collections = state.document.collections
-        val activeCollection = state.activeCollection()
-        ChoiceField(
-            value = activeCollection?.name ?: "None",
-            options = listOf("None") + collections.map { it.name },
-            onPick = { index ->
-                state.setActiveLayerCollection(
-                    if (index == 0) null else collections.getOrNull(index - 1)?.id,
-                )
-            },
-        )
-    }
-
-    val activeGroup = layer.groupId?.let { state.document.layerGroup(it) }
-    if (activeGroup != null) {
-        Spacer(modifier = Modifier.height(8.dp))
-        SectionHeader("Object / Group")
-        CheckRow("Visible", checked = activeGroup.visible) {
-            state.toggleLayerGroupVisible(activeGroup.id)
-        }
-        CheckRow("Locked", checked = activeGroup.locked) {
-            state.toggleLayerGroupLocked(activeGroup.id)
-        }
-        val bounds = state.groupBounds(activeGroup.id)
+        val bounds = state.objectBounds(activeObject.id)
         if (bounds == null) {
             Text(
-                text = "Draw inside this group to enable group transforms.",
+                text = "Draw inside this object to enable object transforms.",
                 fontSize = 10.sp,
                 color = Blender.textFaint,
                 modifier = Modifier.padding(top = 3.dp),
@@ -410,7 +306,7 @@ private fun LayerTab(state: EditorState) {
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     NumberField(
                         value = bounds.center.x,
-                        onChange = { state.moveActiveGroupTo(it, bounds.center.y) },
+                        onChange = { state.moveActiveObjectTo(it, bounds.center.y) },
                         modifier = Modifier.weight(1f),
                         min = -100000f,
                         max = 100000f,
@@ -419,7 +315,7 @@ private fun LayerTab(state: EditorState) {
                     )
                     NumberField(
                         value = bounds.center.y,
-                        onChange = { state.moveActiveGroupTo(bounds.center.x, it) },
+                        onChange = { state.moveActiveObjectTo(bounds.center.x, it) },
                         modifier = Modifier.weight(1f),
                         min = -100000f,
                         max = 100000f,
@@ -432,7 +328,7 @@ private fun LayerTab(state: EditorState) {
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     NumberField(
                         value = bounds.width,
-                        onChange = { state.resizeActiveGroup(it, bounds.height) },
+                        onChange = { state.resizeActiveObject(it, bounds.height) },
                         modifier = Modifier.weight(1f),
                         min = 0.1f,
                         max = 100000f,
@@ -441,7 +337,7 @@ private fun LayerTab(state: EditorState) {
                     )
                     NumberField(
                         value = bounds.height,
-                        onChange = { state.resizeActiveGroup(bounds.width, it) },
+                        onChange = { state.resizeActiveObject(bounds.width, it) },
                         modifier = Modifier.weight(1f),
                         min = 0.1f,
                         max = 100000f,
@@ -452,18 +348,26 @@ private fun LayerTab(state: EditorState) {
             }
             PropertyRow("Rotate") {
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    SmallAction("90° Left") { state.rotateActiveGroup(-90f) }
-                    SmallAction("90° Right") { state.rotateActiveGroup(90f) }
+                    SmallAction("90° Left") { state.rotateActiveObject(-90f) }
+                    SmallAction("90° Right") { state.rotateActiveObject(90f) }
                 }
             }
             PropertyRow("Flip") {
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    SmallAction("Horizontal") { state.flipActiveGroup(horizontal = true) }
-                    SmallAction("Vertical") { state.flipActiveGroup(horizontal = false) }
+                    SmallAction("Horizontal") { state.flipActiveObject(horizontal = true) }
+                    SmallAction("Vertical") { state.flipActiveObject(horizontal = false) }
                 }
             }
             Text(
-                text = "Position, size, rotate and flip act on every layer in this group together, like a Blender Grease Pencil object.",
+                text = "Position, size, rotate and flip act on every layer in this object together, like a Blender Grease Pencil object.",
+                fontSize = 10.sp,
+                color = Blender.textFaint,
+                modifier = Modifier.padding(top = 3.dp),
+            )
+        }
+        if (activeObject.layers.isEmpty()) {
+            Text(
+                text = "This object has no layers. Open the Layer tab and tap New.",
                 fontSize = 10.sp,
                 color = Blender.textFaint,
                 modifier = Modifier.padding(top = 3.dp),
@@ -471,144 +375,306 @@ private fun LayerTab(state: EditorState) {
         }
     }
 
-    val maskCandidates = state.document.layers.asReversed().filter {
-        !it.isReference && it.id != layer.id
+    renameTarget?.let { target ->
+        RenameDialog(
+            title = target.title,
+            initial = target.initial,
+            onDismiss = { renameTarget = null },
+            onConfirm = { name ->
+                target.apply(name)
+                renameTarget = null
+            },
+        )
     }
-    var addMaskOpen by remember { mutableStateOf(false) }
-    Spacer(modifier = Modifier.height(8.dp))
-    SectionHeader("Masks")
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = 26.dp, max = 110.dp)
-            .background(Blender.field, RoundedCornerShape(3.dp))
-            .border(1.dp, Blender.border, RoundedCornerShape(3.dp))
-            .padding(3.dp),
+}
+
+@Composable
+private fun LayerTab(state: EditorState) {
+    val obj = state.activeObject()
+    var renameTarget by remember { mutableStateOf<RenameTarget?>(null) }
+
+    SectionHeader(if (obj != null) "Layers · ${obj.name}" else "Layers")
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        if (layer.masks.isEmpty()) {
-            Text(
-                text = "No mask layers",
-                fontSize = 11.sp,
-                color = Blender.textFaint,
-                modifier = Modifier.padding(4.dp),
-            )
-        }
-        for (entry in layer.masks) {
-            val name = state.document.layer(entry.layerId)?.name ?: "Missing layer"
-            Row(
-                modifier = Modifier.fillMaxWidth().height(24.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(3.dp),
-            ) {
-                Text(
-                    text = name,
-                    fontSize = 11.sp,
-                    color = if (entry.enabled) Blender.text else Blender.textFaint,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
-                MiniToggle("Inv", entry.invert) { state.toggleLayerMaskInvert(entry.layerId) }
-                MiniToggle(if (entry.enabled) "On" else "Off", entry.enabled) {
-                    state.toggleLayerMaskEnabled(entry.layerId)
-                }
-                MiniToggle("×", active = false) { state.removeLayerMask(entry.layerId) }
-            }
-        }
+        SmallAction("New") { state.addLayer() }
+        SmallAction("Delete") { state.removeActiveLayer() }
+        SmallAction("Up") { state.moveActiveLayer(1) }
+        SmallAction("Down") { state.moveActiveLayer(-1) }
     }
     Spacer(modifier = Modifier.height(4.dp))
-    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        Box {
-            SmallAction("Add Mask") { addMaskOpen = true }
-            CosmosDropdown(addMaskOpen, { addMaskOpen = false }, width = 160) {
-                if (maskCandidates.isEmpty()) {
-                    MenuRow(label = "No layers available", enabled = false) {}
-                } else {
-                    for (candidate in maskCandidates) {
-                        MenuRow(
-                            label = candidate.name,
-                            checked = layer.masks.any { it.layerId == candidate.id },
-                            onClick = {
-                                addMaskOpen = false
-                                state.addLayerMask(candidate.id)
-                            },
-                        )
+
+    if (obj == null) {
+        Text(
+            text = "Create an object in the Object tab, then add layers here.",
+            fontSize = 10.sp,
+            color = Blender.textFaint,
+        )
+    } else {
+        for (l in obj.layers.asReversed()) {
+            LayerRow(
+                state = state,
+                l = l,
+                depth = 0,
+                grouped = false,
+                onRename = {
+                    renameTarget = RenameTarget("Rename Layer", l.name) {
+                        state.renameLayer(l.id, it)
+                    }
+                },
+            )
+        }
+        if (obj.layers.isEmpty()) {
+            Text(
+                text = "No layers in this object. Tap New to add one.",
+                fontSize = 10.sp,
+                color = Blender.textFaint,
+                modifier = Modifier.padding(vertical = 3.dp),
+            )
+        }
+    }
+
+    val layer = state.activeLayer()
+    val frame = state.currentFrame
+    if (layer != null) {
+        if (layer.isReference) {
+            Spacer(modifier = Modifier.height(8.dp))
+            SectionHeader("Reference Image")
+            PropertyRow("Position") {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    NumberField(
+                        value = layer.image?.x ?: 0f,
+                        onChange = { v -> state.updateReference { it.copy(x = v) } },
+                        modifier = Modifier.weight(1f),
+                        min = -100000f,
+                        max = 100000f,
+                        step = 4f,
+                        decimals = 0,
+                    )
+                    NumberField(
+                        value = layer.image?.y ?: 0f,
+                        onChange = { v -> state.updateReference { it.copy(y = v) } },
+                        modifier = Modifier.weight(1f),
+                        min = -100000f,
+                        max = 100000f,
+                        step = 4f,
+                        decimals = 0,
+                    )
+                }
+            }
+            PropertyRow("Size") {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    NumberField(
+                        value = layer.image?.width ?: 1f,
+                        onChange = { v -> state.updateReference { it.copy(width = v.coerceAtLeast(1f)) } },
+                        modifier = Modifier.weight(1f),
+                        min = 1f,
+                        max = 100000f,
+                        step = 4f,
+                        decimals = 0,
+                    )
+                    NumberField(
+                        value = layer.image?.height ?: 1f,
+                        onChange = { v -> state.updateReference { it.copy(height = v.coerceAtLeast(1f)) } },
+                        modifier = Modifier.weight(1f),
+                        min = 1f,
+                        max = 100000f,
+                        step = 4f,
+                        decimals = 0,
+                    )
+                }
+            }
+            Text(
+                text = "The reference is a locked tracing layer: it draws the image but never takes strokes.",
+                fontSize = 10.sp,
+                color = Blender.textFaint,
+                modifier = Modifier.padding(top = 3.dp),
+            )
+        }
+
+        Spacer(modifier = Modifier.height(8.dp))
+        SectionHeader("Layer")
+        PropertyRow("Opacity") {
+            NumberField(
+                value = layer.opacityAt(frame),
+                onChange = { state.setActiveLayerOpacity(it) },
+                modifier = Modifier.fillMaxWidth(),
+                min = 0f,
+                max = 1f,
+                step = 0.05f,
+                decimals = 3,
+            )
+        }
+        PropertyRow("Lines") {
+            NumberField(
+                value = layer.lineOpacity,
+                onChange = { state.setActiveLayerLineOpacity(it) },
+                modifier = Modifier.fillMaxWidth(),
+                min = 0f,
+                max = 1f,
+                step = 0.05f,
+                decimals = 2,
+            )
+        }
+        PropertyRow("Fills") {
+            NumberField(
+                value = layer.fillOpacity,
+                onChange = { state.setActiveLayerFillOpacity(it) },
+                modifier = Modifier.fillMaxWidth(),
+                min = 0f,
+                max = 1f,
+                step = 0.05f,
+                decimals = 2,
+            )
+        }
+        PropertyRow("Blend") {
+            ChoiceField(
+                value = layer.blendMode.label,
+                options = LayerBlendMode.values().map { it.label },
+                onPick = { state.setActiveLayerBlend(LayerBlendMode.values()[it]) },
+            )
+        }
+
+        val maskCandidates = state.document.layers.asReversed().filter {
+            !it.isReference && it.id != layer.id
+        }
+        var addMaskOpen by remember { mutableStateOf(false) }
+        Spacer(modifier = Modifier.height(8.dp))
+        SectionHeader("Masks")
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 26.dp, max = 110.dp)
+                .background(Blender.field, RoundedCornerShape(3.dp))
+                .border(1.dp, Blender.border, RoundedCornerShape(3.dp))
+                .padding(3.dp),
+        ) {
+            if (layer.masks.isEmpty()) {
+                Text(
+                    text = "No mask layers",
+                    fontSize = 11.sp,
+                    color = Blender.textFaint,
+                    modifier = Modifier.padding(4.dp),
+                )
+            }
+            for (entry in layer.masks) {
+                val name = state.document.layer(entry.layerId)?.name ?: "Missing layer"
+                Row(
+                    modifier = Modifier.fillMaxWidth().height(24.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                ) {
+                    Text(
+                        text = name,
+                        fontSize = 11.sp,
+                        color = if (entry.enabled) Blender.text else Blender.textFaint,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    MiniToggle("Inv", entry.invert) { state.toggleLayerMaskInvert(entry.layerId) }
+                    MiniToggle(if (entry.enabled) "On" else "Off", entry.enabled) {
+                        state.toggleLayerMaskEnabled(entry.layerId)
+                    }
+                    MiniToggle("×", active = false) { state.removeLayerMask(entry.layerId) }
+                }
+            }
+        }
+        Spacer(modifier = Modifier.height(4.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            Box {
+                SmallAction("Add Mask") { addMaskOpen = true }
+                CosmosDropdown(addMaskOpen, { addMaskOpen = false }, width = 160) {
+                    if (maskCandidates.isEmpty()) {
+                        MenuRow(label = "No layers available", enabled = false) {}
+                    } else {
+                        for (candidate in maskCandidates) {
+                            MenuRow(
+                                label = candidate.name,
+                                checked = layer.masks.any { it.layerId == candidate.id },
+                                onClick = {
+                                    addMaskOpen = false
+                                    state.addLayerMask(candidate.id)
+                                },
+                            )
+                        }
                     }
                 }
             }
+            SmallAction("Clear") { state.clearActiveLayerMasks() }
         }
-        SmallAction("Clear") { state.clearActiveLayerMasks() }
-    }
 
-    Spacer(modifier = Modifier.height(8.dp))
-    SectionHeader("Animation")
-    Text(
-        text = "${layer.drawings.size} drawing key(s) · frame $frame",
-        fontSize = 10.sp,
-        color = Blender.textDim,
-        modifier = Modifier.padding(vertical = 2.dp),
-    )
-    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        SmallAction("Key Drawing") { state.insertDrawingKey() }
-        SmallAction("Delete Key") { state.deleteDrawingKey() }
-    }
-    Spacer(modifier = Modifier.height(4.dp))
-    Text(
-        text = "${layer.opacityKeys.size} opacity key(s)",
-        fontSize = 10.sp,
-        color = Blender.textDim,
-    )
-    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        SmallAction("Opacity Key") { state.insertKeyframe() }
-        SmallAction("Del Opacity") { state.deleteKeyframe() }
-    }
+        Spacer(modifier = Modifier.height(8.dp))
+        SectionHeader("Animation")
+        Text(
+            text = "${layer.drawings.size} drawing key(s) · frame $frame",
+            fontSize = 10.sp,
+            color = Blender.textDim,
+            modifier = Modifier.padding(vertical = 2.dp),
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            SmallAction("Key Drawing") { state.insertDrawingKey() }
+            SmallAction("Delete Key") { state.deleteDrawingKey() }
+        }
+        Spacer(modifier = Modifier.height(4.dp))
+        Text(
+            text = "${layer.opacityKeys.size} opacity key(s)",
+            fontSize = 10.sp,
+            color = Blender.textDim,
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            SmallAction("Opacity Key") { state.insertKeyframe() }
+            SmallAction("Del Opacity") { state.deleteKeyframe() }
+        }
 
-    Spacer(modifier = Modifier.height(8.dp))
-    SectionHeader("Onion Skin")
-    CheckRow(
-        label = "Show Onion Skin",
-        checked = state.onionSkinEnabled,
-        onClick = { state.onionSkinEnabled = !state.onionSkinEnabled },
-    )
-    PropertyRow("Before") {
-        NumberField(
-            value = state.onionSkinBefore.toFloat(),
-            onChange = { state.onionSkinBefore = it.toInt().coerceIn(0, 8) },
-            modifier = Modifier.fillMaxWidth(),
-            min = 0f,
-            max = 8f,
-            step = 1f,
-            decimals = 0,
+        Spacer(modifier = Modifier.height(8.dp))
+        SectionHeader("Onion Skin")
+        CheckRow(
+            label = "Show Onion Skin",
+            checked = state.onionSkinEnabled,
+            onClick = { state.onionSkinEnabled = !state.onionSkinEnabled },
+        )
+        PropertyRow("Before") {
+            NumberField(
+                value = state.onionSkinBefore.toFloat(),
+                onChange = { state.onionSkinBefore = it.toInt().coerceIn(0, 8) },
+                modifier = Modifier.fillMaxWidth(),
+                min = 0f,
+                max = 8f,
+                step = 1f,
+                decimals = 0,
+            )
+        }
+        PropertyRow("After") {
+            NumberField(
+                value = state.onionSkinAfter.toFloat(),
+                onChange = { state.onionSkinAfter = it.toInt().coerceIn(0, 8) },
+                modifier = Modifier.fillMaxWidth(),
+                min = 0f,
+                max = 8f,
+                step = 1f,
+                decimals = 0,
+            )
+        }
+        PropertyRow("Opacity") {
+            NumberField(
+                value = state.onionSkinOpacity,
+                onChange = { state.onionSkinOpacity = it },
+                modifier = Modifier.fillMaxWidth(),
+                min = 0.05f,
+                max = 1f,
+                step = 0.05f,
+                decimals = 2,
+            )
+        }
+        Text(
+            text = "Ghosts of the previous and next drawing keys, red before and green after.",
+            fontSize = 10.sp,
+            color = Blender.textFaint,
+            modifier = Modifier.padding(top = 2.dp),
         )
     }
-    PropertyRow("After") {
-        NumberField(
-            value = state.onionSkinAfter.toFloat(),
-            onChange = { state.onionSkinAfter = it.toInt().coerceIn(0, 8) },
-            modifier = Modifier.fillMaxWidth(),
-            min = 0f,
-            max = 8f,
-            step = 1f,
-            decimals = 0,
-        )
-    }
-    PropertyRow("Opacity") {
-        NumberField(
-            value = state.onionSkinOpacity,
-            onChange = { state.onionSkinOpacity = it },
-            modifier = Modifier.fillMaxWidth(),
-            min = 0.05f,
-            max = 1f,
-            step = 0.05f,
-            decimals = 2,
-        )
-    }
-    Text(
-        text = "Ghosts of the previous and next drawing keys, red before and green after.",
-        fontSize = 10.sp,
-        color = Blender.textFaint,
-        modifier = Modifier.padding(top = 2.dp),
-    )
 
     renameTarget?.let { target ->
         RenameDialog(
@@ -932,7 +998,7 @@ private fun MaterialCollectionRollup(
     )
     if (objects.isEmpty()) {
         Text(
-            text = "No objects in this scope yet. Move layers or groups into it from the Layers tab.",
+            text = "No objects in this scope yet. Move objects into a collection from the Object tab.",
             fontSize = 10.sp,
             color = Blender.textFaint,
             modifier = Modifier.padding(horizontal = 2.dp, vertical = 4.dp),
@@ -956,11 +1022,7 @@ private fun MaterialObjectBlock(
     onRename: (Material) -> Unit,
 ) {
     val doc = state.document
-    val activeLayer = state.activeLayer()
-    val active = activeLayer != null && (
-        (obj.isGroup && doc.groupOf(activeLayer)?.id == obj.id) ||
-            (!obj.isGroup && activeLayer.id == obj.id)
-        )
+    val active = state.activeObject()?.id == obj.id
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -975,7 +1037,7 @@ private fun MaterialObjectBlock(
         horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         Text(
-            text = if (obj.isGroup) "GP" else "L",
+            text = "GP",
             fontSize = 8.sp,
             color = if (active) Blender.accentLight else Blender.textDim,
         )
@@ -1061,9 +1123,9 @@ private fun MaterialSlotRow(
                 .size(11.dp)
                 .background(
                     Color(if (material.strokeEnabled) material.strokeColorArgb else material.fillColorArgb),
-                    RoundedCornerShape(6.dp),
+                    CircleShape,
                 )
-                .border(1.dp, Blender.border, RoundedCornerShape(6.dp)),
+                .border(1.dp, Blender.border, CircleShape),
         )
         Text(
             text = material.name,
@@ -1602,70 +1664,53 @@ private sealed interface OutlinerRow {
     val depth: Int
 
     data class Collection(val collection: LayerCollection, override val depth: Int) : OutlinerRow
-    data class Group(val group: LayerGroup, override val depth: Int) : OutlinerRow
+    data class ObjectItem(val obj: GpObject, override val depth: Int) : OutlinerRow
     data class LayerItem(
         val layer: Layer,
         override val depth: Int,
-        val grouped: Boolean,
+        val grouped: Boolean = true,
     ) : OutlinerRow
 }
 
-private data class OutlinerBlock(
-    val group: LayerGroup?,
-    val layers: List<Layer>,
-    val collectionId: Long?,
-)
-
-/** Builds the Outliner tree: collections nest, then groups, then layers. */
-private fun buildOutlinerRows(doc: Document): List<OutlinerRow> {
-    val reversed = doc.layers.asReversed()
-    val blocks = ArrayList<OutlinerBlock>()
-    val seenGroups = HashSet<Long>()
-    for (layer in reversed) {
-        val group = layer.groupId?.let { doc.layerGroup(it) }
-        if (group != null) {
-            if (!seenGroups.add(group.id)) continue
-            blocks.add(
-                OutlinerBlock(
-                    group = group,
-                    layers = reversed.filter { it.groupId == group.id },
-                    collectionId = group.collectionId,
-                ),
-            )
-        } else {
-            blocks.add(OutlinerBlock(null, listOf(layer), layer.collectionId))
-        }
-    }
+/**
+ * Builds the Object tab tree: collections nest, then each collection's objects,
+ * then the layers inside each expanded object. Top-most objects and layers come
+ * first, matching the draw stack. Uncollected objects appear at the root.
+ */
+private fun buildObjectOutlinerRows(doc: Document): List<OutlinerRow> {
     val rows = ArrayList<OutlinerRow>()
-    val emitted = HashSet<Long>()
-    fun emitBlock(block: OutlinerBlock, depth: Int) {
-        val group = block.group
-        if (group != null) {
-            rows.add(OutlinerRow.Group(group, depth))
-            if (!group.collapsed) {
-                for (l in block.layers) rows.add(OutlinerRow.LayerItem(l, depth + 1, true))
+    val emittedCollections = HashSet<Long>()
+    val emittedObjects = HashSet<Long>()
+
+    fun emitObject(obj: GpObject, depth: Int) {
+        if (!emittedObjects.add(obj.id)) return
+        rows.add(OutlinerRow.ObjectItem(obj, depth))
+        if (!obj.collapsed) {
+            for (layer in obj.layers.asReversed()) {
+                rows.add(OutlinerRow.LayerItem(layer, depth + 1, grouped = true))
             }
-        } else {
-            for (l in block.layers) rows.add(OutlinerRow.LayerItem(l, depth, false))
         }
     }
+
     fun emitCollection(collection: LayerCollection, depth: Int) {
-        if (!emitted.add(collection.id)) return
+        if (!emittedCollections.add(collection.id)) return
         rows.add(OutlinerRow.Collection(collection, depth))
         if (collection.collapsed) return
         for (child in doc.collections.filter { it.parentId == collection.id }) {
             emitCollection(child, depth + 1)
         }
-        for (block in blocks) {
-            if (block.collectionId == collection.id) emitBlock(block, depth + 1)
+        for (obj in doc.objects.asReversed()) {
+            if (obj.collectionId == collection.id) emitObject(obj, depth + 1)
         }
     }
-    for (c in doc.collections.filter { it.parentId == null || doc.collection(it.parentId ?: -1L) == null }) {
-        emitCollection(c, 0)
+
+    for (root in doc.collections.filter { it.parentId == null || doc.collection(it.parentId ?: -1L) == null }) {
+        emitCollection(root, 0)
     }
-    for (block in blocks) {
-        val cid = block.collectionId
-        if (cid == null || doc.collection(cid) == null) emitBlock(block, 0)
+    for (obj in doc.objects.asReversed()) {
+        if (obj.collectionId == null || doc.collection(obj.collectionId) == null) {
+            emitObject(obj, 0)
+        }
     }
     return rows
 }
@@ -1745,39 +1790,47 @@ private fun CollectionRow(
 }
 
 @Composable
-private fun LayerGroupRow(
+private fun GpObjectRow(
     name: String,
     count: Int,
     collapsed: Boolean,
     visible: Boolean,
     locked: Boolean,
+    selected: Boolean,
     depth: Int,
+    onSelect: () -> Unit,
     onToggle: () -> Unit,
     onToggleVisible: () -> Unit,
     onToggleLocked: () -> Unit,
     onRename: () -> Unit,
     onDelete: () -> Unit,
 ) {
+    val fg = if (selected) Blender.accentText else Blender.text
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .height(24.dp)
-            .background(Blender.headerLight, RoundedCornerShape(3.dp))
-            .clickable(onClick = onToggle)
+            .background(if (selected) Blender.accent else Blender.headerLight, RoundedCornerShape(3.dp))
+            .clickable(onClick = onSelect)
             .padding(horizontal = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(3.dp),
     ) {
         if (depth > 0) Spacer(modifier = Modifier.width((depth * 12).dp))
-        CosmosIcon(
-            glyph = Glyph.CHEVRON_DOWN,
-            modifier = Modifier.size(11.dp).rotate(if (collapsed) -90f else 0f),
-            tint = Blender.textDim,
-        )
+        Box(
+            modifier = Modifier.size(18.dp).clickable(onClick = onToggle),
+            contentAlignment = Alignment.Center,
+        ) {
+            CosmosIcon(
+                glyph = Glyph.CHEVRON_DOWN,
+                modifier = Modifier.size(11.dp).rotate(if (collapsed) -90f else 0f),
+                tint = if (selected) Blender.accentText else Blender.textDim,
+            )
+        }
         Text(
             text = name,
             fontSize = 11.sp,
-            color = if (visible) Blender.text else Blender.textFaint,
+            color = if (visible) fg else fg.copy(alpha = 0.45f),
             modifier = Modifier.weight(1f),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -1789,7 +1842,11 @@ private fun LayerGroupRow(
             CosmosIcon(
                 glyph = if (visible) Glyph.EYE else Glyph.EYE_OFF,
                 modifier = Modifier.size(12.dp),
-                tint = if (visible) Blender.textDim else Blender.warning,
+                tint = when {
+                    !visible -> Blender.warning
+                    selected -> Blender.accentText
+                    else -> Blender.textDim
+                },
             )
         }
         Box(
@@ -1799,21 +1856,25 @@ private fun LayerGroupRow(
             CosmosIcon(
                 glyph = if (locked) Glyph.LOCK else Glyph.UNLOCK,
                 modifier = Modifier.size(11.dp),
-                tint = if (locked) Blender.warning else Blender.textDim,
+                tint = when {
+                    locked -> Blender.warning
+                    selected -> Blender.accentText
+                    else -> Blender.textDim
+                },
             )
         }
         Box(
             modifier = Modifier.size(18.dp).clickable(onClick = onRename),
             contentAlignment = Alignment.Center,
         ) {
-            CosmosIcon(Glyph.EDIT, modifier = Modifier.size(10.dp), tint = Blender.textDim)
+            CosmosIcon(Glyph.EDIT, modifier = Modifier.size(10.dp), tint = if (selected) Blender.accentText else Blender.textDim)
         }
-        Text(text = "$count", fontSize = 9.sp, color = Blender.textFaint)
+        Text(text = "$count", fontSize = 9.sp, color = if (selected) Blender.accentText else Blender.textFaint)
         Box(
             modifier = Modifier.size(16.dp).clickable(onClick = onDelete),
             contentAlignment = Alignment.Center,
         ) {
-            Text(text = "×", fontSize = 12.sp, color = Blender.textDim)
+            Text(text = "×", fontSize = 12.sp, color = if (selected) Blender.accentText else Blender.textDim)
         }
     }
 }

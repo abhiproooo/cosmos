@@ -22,7 +22,9 @@ data class ProjectFile(
  */
 object ProjectCodec {
     const val FORMAT = "cosmos-project"
-    const val VERSION = 1
+
+    /** Version 2 stores objects owning layers; version 1 files migrate on load. */
+    const val VERSION = 2
 
     fun encode(project: ProjectFile): String = Json.write(
         obj(
@@ -51,33 +53,82 @@ object ProjectCodec {
     // ------------------------------------------------------------- document
 
     private fun encodeDocument(document: Document): Json = obj(
-        "layers" to Json.Arr(document.layers.map(::encodeLayer)),
+        "objects" to Json.Arr(document.objects.map(::encodeObject)),
         "materials" to Json.Arr(document.materials.map(::encodeMaterial)),
-        "layerGroups" to Json.Arr(document.layerGroups.map(::encodeGroup)),
         "collections" to Json.Arr(document.collections.map(::encodeCollection)),
     )
 
     private fun decodeDocument(map: Map<String, Json>): Document {
         val defaults = Document()
-        val layers = map.arrOrNull("layers")?.map { decodeLayer(it.obj("layer")) }
         val materials = map.arrOrNull("materials")?.map { decodeMaterial(it.obj("material")) }
-        val groups = map.arrOrNull("layerGroups")?.map { decodeGroup(it.obj("layer group")) }
         val collections = map.arrOrNull("collections")?.map { decodeCollection(it.obj("collection")) }
+
+        // Version 2: objects own their layers.
+        val objectsJson = map.arrOrNull("objects")
+        val layersJson = map.arrOrNull("layers")
+        val groupsJson = map.arrOrNull("layerGroups")
+        val objects: List<GpObject> = when {
+            objectsJson != null -> objectsJson.map { decodeObject(it.obj("object")) }
+            layersJson == null && groupsJson == null -> defaults.objects
+            else -> {
+                // Version 1 migration: global layers plus optional layerGroups.
+                val legacyLayers = layersJson?.map { decodeLegacyLayer(it.obj("layer")) }
+                    ?: defaults.layers.map { layer ->
+                        LegacyLayer(
+                            layer = layer,
+                            groupId = null,
+                            collectionId = null,
+                            materialIds = emptyList(),
+                        )
+                    }
+                val legacyGroups = groupsJson?.map { decodeLegacyGroup(it.obj("layer group")) }
+                    ?: emptyList()
+                migrateLegacy(legacyLayers, legacyGroups)
+            }
+        }
+
         val document = Document(
-            layers = layers?.takeIf { it.isNotEmpty() } ?: defaults.layers,
+            objects = objects.takeIf { it.isNotEmpty() } ?: defaults.objects,
             materials = materials?.takeIf { it.isNotEmpty() } ?: defaults.materials,
-            layerGroups = groups ?: emptyList(),
             collections = collections ?: emptyList(),
         )
         // Missing/duplicate object slots are skipped on load (empty slots are
         // dropped) so a deleted material can never come back via a stale id.
         val validIds = document.materials.map { it.id }.toSet()
-        fun clean(ids: List<Long>): List<Long> = ids.filter { it in validIds }.distinct()
         return document.copy(
-            layers = document.layers.map { if (it.materialIds.isEmpty()) it else it.copy(materialIds = clean(it.materialIds)) },
-            layerGroups = document.layerGroups.map { if (it.materialIds.isEmpty()) it else it.copy(materialIds = clean(it.materialIds)) },
+            objects = document.objects.map { obj ->
+                if (obj.materialIds.isEmpty()) {
+                    obj
+                } else {
+                    obj.copy(materialIds = obj.materialIds.filter { it in validIds }.distinct())
+                }
+            },
         )
     }
+
+    // ---------------------------------------------------------------- objects
+
+    private fun encodeObject(gpo: GpObject): Json = obj(
+        "id" to num(gpo.id),
+        "name" to Json.Str(gpo.name),
+        "layers" to Json.Arr(gpo.layers.map(::encodeLayer)),
+        "collapsed" to Json.Bool(gpo.collapsed),
+        "visible" to Json.Bool(gpo.visible),
+        "locked" to Json.Bool(gpo.locked),
+        "collectionId" to gpo.collectionId?.let(::num),
+        "materialIds" to Json.Arr(gpo.materialIds.map(::num)),
+    )
+
+    private fun decodeObject(map: Map<String, Json>): GpObject = GpObject(
+        id = map.long("id"),
+        name = map.str("name", "Group"),
+        layers = map.arrOrNull("layers")?.map { decodeLayer(it.obj("layer")) } ?: emptyList(),
+        collapsed = map.bool("collapsed", false),
+        visible = map.bool("visible", true),
+        locked = map.bool("locked", false),
+        collectionId = map.longOrNull("collectionId"),
+        materialIds = map.idList("materialIds"),
+    )
 
     // ---------------------------------------------------------------- layers
 
@@ -94,10 +145,7 @@ object ProjectCodec {
         "masks" to Json.Arr(layer.masks.map(::encodeMask)),
         "opacityKeys" to Json.Arr(layer.opacityKeys.map(::encodeOpacityKey)),
         "drawings" to Json.Arr(layer.drawings.map(::encodeDrawingKey)),
-        "groupId" to layer.groupId?.let(::num),
-        "collectionId" to layer.collectionId?.let(::num),
         "image" to layer.image?.let(::encodeImage),
-        "materialIds" to Json.Arr(layer.materialIds.map(::num)),
     )
 
     private fun decodeLayer(map: Map<String, Json>): Layer = Layer(
@@ -109,7 +157,6 @@ object ProjectCodec {
         lineOpacity = map.float("lineOpacity", 1f),
         fillOpacity = map.float("fillOpacity", 1f),
         blendMode = enumValue(map.strOrNull("blendMode"), LayerBlendMode.NORMAL),
-        groupId = map.longOrNull("groupId"),
         masks = map.arrOrNull("masks")?.map { decodeMask(it.obj("mask")) } ?: emptyList(),
         locked = map.bool("locked", false),
         opacityKeys = map.arrOrNull("opacityKeys")?.map {
@@ -117,9 +164,103 @@ object ProjectCodec {
         } ?: emptyList(),
         drawings = map.arrOrNull("drawings")?.map(::decodeDrawingKey) ?: emptyList(),
         image = map.objOrNull("image")?.let(::decodeImage),
+    )
+
+    private data class LegacyLayer(
+        val layer: Layer,
+        val groupId: Long?,
+        val collectionId: Long?,
+        val materialIds: List<Long>,
+    )
+
+    private data class LegacyGroup(
+        val id: Long,
+        val name: String,
+        val collapsed: Boolean,
+        val visible: Boolean,
+        val locked: Boolean,
+        val collectionId: Long?,
+        val materialIds: List<Long>,
+    )
+
+    private fun decodeLegacyLayer(map: Map<String, Json>): LegacyLayer = LegacyLayer(
+        layer = decodeLayer(map),
+        groupId = map.longOrNull("groupId"),
         collectionId = map.longOrNull("collectionId"),
         materialIds = map.idList("materialIds"),
     )
+
+    private fun decodeLegacyGroup(map: Map<String, Json>): LegacyGroup = LegacyGroup(
+        id = map.long("id"),
+        name = map.str("name", "Group"),
+        collapsed = map.bool("collapsed", false),
+        visible = map.bool("visible", true),
+        locked = map.bool("locked", false),
+        collectionId = map.longOrNull("collectionId"),
+        materialIds = map.idList("materialIds"),
+    )
+
+    /**
+     * Version 1 -> version 2: each old layer group becomes one object owning
+     * its layers (keeping the group's slots and flags); each loose layer
+     * becomes its own object with the layer's flags/slots moved to the object.
+     * Object order follows first appearance of the old layers. Empty groups
+     * are kept at the end so nothing the user named disappears.
+     */
+    private fun migrateLegacy(layers: List<LegacyLayer>, groups: List<LegacyGroup>): List<GpObject> {
+        val groupById = groups.associateBy { it.id }
+        val emittedGroups = HashSet<Long>()
+        val out = ArrayList<GpObject>()
+        var nextObjectId = (groups.maxOfOrNull { it.id } ?: 0L) + 1L
+        for (legacy in layers) {
+            val group = legacy.groupId?.let(groupById::get)
+            if (group != null) {
+                if (!emittedGroups.add(group.id)) continue
+                out.add(
+                    GpObject(
+                        id = group.id,
+                        name = group.name,
+                        layers = layers.filter { it.groupId == group.id }.map { it.layer },
+                        collapsed = group.collapsed,
+                        visible = group.visible,
+                        locked = group.locked,
+                        collectionId = group.collectionId,
+                        materialIds = group.materialIds,
+                    ),
+                )
+            } else {
+                val layer = legacy.layer
+                out.add(
+                    GpObject(
+                        id = nextObjectId++,
+                        name = layer.name,
+                        layers = listOf(layer.copy(visible = true, locked = false)),
+                        collapsed = false,
+                        visible = layer.visible,
+                        locked = layer.locked,
+                        collectionId = legacy.collectionId,
+                        materialIds = legacy.materialIds,
+                    ),
+                )
+            }
+        }
+        for (group in groups) {
+            if (!emittedGroups.add(group.id)) continue
+            out.add(
+                GpObject(
+                    id = group.id,
+                    name = group.name,
+                    layers = emptyList(),
+                    collapsed = group.collapsed,
+                    visible = group.visible,
+                    locked = group.locked,
+                    collectionId = group.collectionId,
+                    materialIds = group.materialIds,
+                ),
+            )
+        }
+        return out
+    }
 
     private fun encodeMask(mask: LayerMask): Json = obj(
         "layerId" to num(mask.layerId),
@@ -325,27 +466,7 @@ object ProjectCodec {
         locked = map.bool("locked", false),
     )
 
-    // ------------------------------------------------- groups and collections
-
-    private fun encodeGroup(group: LayerGroup): Json = obj(
-        "id" to num(group.id),
-        "name" to Json.Str(group.name),
-        "collapsed" to Json.Bool(group.collapsed),
-        "visible" to Json.Bool(group.visible),
-        "locked" to Json.Bool(group.locked),
-        "collectionId" to group.collectionId?.let(::num),
-        "materialIds" to Json.Arr(group.materialIds.map(::num)),
-    )
-
-    private fun decodeGroup(map: Map<String, Json>): LayerGroup = LayerGroup(
-        id = map.long("id"),
-        name = map.str("name", "Group"),
-        collapsed = map.bool("collapsed", false),
-        visible = map.bool("visible", true),
-        locked = map.bool("locked", false),
-        collectionId = map.longOrNull("collectionId"),
-        materialIds = map.idList("materialIds"),
-    )
+    // ------------------------------------------------------------- collections
 
     private fun encodeCollection(collection: LayerCollection): Json = obj(
         "id" to num(collection.id),
