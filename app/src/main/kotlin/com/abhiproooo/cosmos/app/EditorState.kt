@@ -20,6 +20,7 @@ import com.abhiproooo.cosmos.core.FlipMode
 import com.abhiproooo.cosmos.core.InterpolationSettings
 import com.abhiproooo.cosmos.core.Layer
 import com.abhiproooo.cosmos.core.LayerBlendMode
+import com.abhiproooo.cosmos.core.LayerCollection
 import com.abhiproooo.cosmos.core.LayerGroup
 import com.abhiproooo.cosmos.core.LayerMask
 import com.abhiproooo.cosmos.core.MAX_LAYER_MASKS
@@ -1761,18 +1762,29 @@ class EditorState {
     fun addLayerGroup() {
         val layer = activeLayer() ?: return
         val id = (document.layerGroups.maxOfOrNull { it.id } ?: 0L) + 1L
+        val collectionId = document.collectionOf(layer)?.id
         mutate { doc ->
-            doc.copy(layerGroups = doc.layerGroups + LayerGroup(id, "Group $id"))
-                .updateLayer(layer.id) { it.copy(groupId = id) }
+            doc.copy(
+                layerGroups = doc.layerGroups +
+                    LayerGroup(id, "Group $id", collectionId = collectionId),
+            )
+                .updateLayer(layer.id) { it.copy(groupId = id, collectionId = null) }
         }
     }
 
     /** Deletes a folder; its layers stay and become ungrouped. */
     fun removeLayerGroup(id: Long) {
         mutate { doc ->
+            val old = doc.layerGroup(id)
             doc.copy(
                 layerGroups = doc.layerGroups.filterNot { it.id == id },
-                layers = doc.layers.map { if (it.groupId == id) it.copy(groupId = null) else it },
+                layers = doc.layers.map {
+                    if (it.groupId == id) {
+                        it.copy(groupId = null, collectionId = old?.collectionId)
+                    } else {
+                        it
+                    }
+                },
             )
         }
     }
@@ -1890,7 +1902,173 @@ class EditorState {
     /** Puts the active layer in [groupId], or removes it from its folder. */
     fun setActiveLayerGroup(groupId: Long?) {
         val layer = activeLayer() ?: return
-        mutate { it.updateLayer(layer.id) { l -> l.copy(groupId = groupId) } }
+        val oldGroup = document.groupOf(layer)
+        mutate { doc ->
+            doc.updateLayer(layer.id) { l ->
+                l.copy(
+                    groupId = groupId,
+                    collectionId = if (groupId == null) {
+                        l.collectionId ?: oldGroup?.collectionId
+                    } else {
+                        null
+                    },
+                )
+            }
+        }
+    }
+
+    // ------------------------------------------------------------- collections
+
+    /** The Outliner-style collection containing the active layer/group, if any. */
+    fun activeCollection(): LayerCollection? =
+        activeLayer()?.let { document.collectionOf(it) }
+
+    /**
+     * Creates a collection and moves the active layer (or its object group)
+     * into it. [parentId] nests the new collection under another collection.
+     */
+    fun addCollection(parentId: Long? = null) {
+        val layer = activeLayer() ?: return
+        val id = (document.collections.maxOfOrNull { it.id } ?: 0L) + 1L
+        val parent = parentId?.takeIf { document.collection(it) != null }
+        mutate { doc ->
+            val group = doc.groupOf(layer)
+            val added = doc.copy(
+                collections = doc.collections + LayerCollection(
+                    id = id,
+                    name = "Collection $id",
+                    parentId = parent,
+                ),
+            )
+            if (group != null) {
+                added.copy(
+                    layerGroups = added.layerGroups.map {
+                        if (it.id == group.id) it.copy(collectionId = id) else it
+                    },
+                )
+            } else {
+                added.updateLayer(layer.id) { it.copy(collectionId = id) }
+            }
+        }
+        notice = "Added Collection $id"
+    }
+
+    /**
+     * Deletes a collection: its objects move to its parent collection (or out
+     * of collections at root), and any child collections are reparented too.
+     */
+    fun removeCollection(id: Long) {
+        val target = document.collection(id) ?: return
+        mutate { doc ->
+            val parent = target.parentId
+            doc.copy(
+                collections = doc.collections
+                    .filterNot { it.id == id }
+                    .map { if (it.parentId == id) it.copy(parentId = parent) else it },
+                layerGroups = doc.layerGroups.map {
+                    if (it.collectionId == id) it.copy(collectionId = parent) else it
+                },
+                layers = doc.layers.map {
+                    if (it.collectionId == id) it.copy(collectionId = parent) else it
+                },
+            )
+        }
+    }
+
+    fun toggleCollectionCollapsed(id: Long) {
+        mutate { doc ->
+            doc.copy(
+                collections = doc.collections.map {
+                    if (it.id == id) it.copy(collapsed = !it.collapsed) else it
+                },
+            )
+        }
+    }
+
+    fun toggleCollectionVisible(id: Long) {
+        mutate { doc ->
+            doc.copy(
+                collections = doc.collections.map {
+                    if (it.id == id) it.copy(visible = !it.visible) else it
+                },
+            )
+        }
+    }
+
+    fun toggleCollectionLocked(id: Long) {
+        mutate { doc ->
+            doc.copy(
+                collections = doc.collections.map {
+                    if (it.id == id) it.copy(locked = !it.locked) else it
+                },
+            )
+        }
+    }
+
+    /** Assigns the active object group (or ungrouped layer) to a collection. */
+    fun setActiveLayerCollection(collectionId: Long?) {
+        val layer = activeLayer() ?: return
+        val validId = collectionId?.takeIf { document.collection(it) != null }
+        mutate { doc ->
+            val group = doc.groupOf(layer)
+            if (group != null) {
+                doc.copy(
+                    layerGroups = doc.layerGroups.map {
+                        if (it.id == group.id) it.copy(collectionId = validId) else it
+                    },
+                )
+            } else {
+                doc.updateLayer(layer.id) { it.copy(collectionId = validId) }
+            }
+        }
+    }
+
+    // --------------------------------------------------------------- rename
+
+    fun renameLayer(id: Long, name: String) {
+        val clean = name.trim().take(64)
+        if (clean.isEmpty() || document.layer(id) == null) return
+        if (document.layer(id)?.name == clean) return
+        mutate { it.updateLayer(id) { layer -> layer.copy(name = clean) } }
+        notice = "Renamed to $clean"
+    }
+
+    fun renameLayerGroup(id: Long, name: String) {
+        val clean = name.trim().take(64)
+        if (clean.isEmpty() || document.layerGroup(id) == null) return
+        if (document.layerGroup(id)?.name == clean) return
+        mutate { doc ->
+            doc.copy(
+                layerGroups = doc.layerGroups.map {
+                    if (it.id == id) it.copy(name = clean) else it
+                },
+            )
+        }
+        notice = "Renamed to $clean"
+    }
+
+    fun renameCollection(id: Long, name: String) {
+        val clean = name.trim().take(64)
+        if (clean.isEmpty() || document.collection(id) == null) return
+        if (document.collection(id)?.name == clean) return
+        mutate { doc ->
+            doc.copy(
+                collections = doc.collections.map {
+                    if (it.id == id) it.copy(name = clean) else it
+                },
+            )
+        }
+        notice = "Renamed to $clean"
+    }
+
+    fun renameMaterial(id: Long, name: String) {
+        val clean = name.trim().take(64)
+        if (clean.isEmpty() || document.material(id) == null) return
+        if (document.material(id)?.name == clean) return
+        mutate { doc ->
+            doc.updateMaterial(id) { it.copy(name = clean) }
+        }
+        notice = "Renamed to $clean"
     }
 
     fun setActiveLayerVisible(visible: Boolean) {

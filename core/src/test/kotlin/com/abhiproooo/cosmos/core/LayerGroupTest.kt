@@ -36,6 +36,58 @@ class LayerGroupTest {
     }
 
 
+    @Test
+    fun `collections nest and gate visibility and locking`() {
+        val doc = Document(
+            layers = listOf(
+                Layer(id = 1L, name = "Head", groupId = 7L),
+                Layer(id = 2L, name = "Loose", collectionId = 9L),
+                Layer(id = 3L, name = "Root"),
+            ),
+            layerGroups = listOf(LayerGroup(id = 7L, name = "Head base", collectionId = 8L)),
+            collections = listOf(
+                LayerCollection(id = 8L, name = "sketch", parentId = 9L),
+                LayerCollection(id = 9L, name = "Grease Pencil"),
+            ),
+        )
+        assertEquals(
+            listOf("Grease Pencil", "sketch"),
+            doc.collectionChainOf(doc.layer(1L)!!).map { it.name },
+        )
+        assertEquals(listOf(9L, 8L), doc.collectionChain(8L).map { it.id })
+        assertEquals(2, doc.layerCountInCollection(9L))
+        assertEquals(1, doc.layerCountInCollection(8L))
+        assertTrue(doc.collectionChainOf(doc.layer(3L)!!).isEmpty())
+
+        val hiddenParent = doc.copy(
+            collections = doc.collections.map {
+                if (it.id == 9L) it.copy(visible = false) else it
+            },
+        )
+        assertFalse(hiddenParent.isLayerVisible(hiddenParent.layer(1L)!!))
+        assertFalse(hiddenParent.isLayerVisible(hiddenParent.layer(2L)!!))
+        assertTrue(hiddenParent.isLayerVisible(hiddenParent.layer(3L)!!))
+
+        val lockedChild = doc.copy(
+            collections = doc.collections.map {
+                if (it.id == 8L) it.copy(locked = true) else it
+            },
+        )
+        assertTrue(lockedChild.isLayerLocked(lockedChild.layer(1L)!!))
+        assertFalse(lockedChild.isLayerLocked(lockedChild.layer(2L)!!))
+    }
+
+    @Test
+    fun `missing collection parents stay safe`() {
+        val doc = Document(
+            layers = listOf(Layer(id = 1L, name = "Loose", collectionId = 4L)),
+            collections = listOf(LayerCollection(id = 4L, name = "Orphan", parentId = 99L)),
+        )
+        assertEquals(listOf(4L), doc.collectionChainOf(doc.layer(1L)!!).map { it.id })
+        assertEquals(1, doc.layerCountInCollection(4L))
+        assertEquals(0, doc.layerCountInCollection(99L))
+    }
+
     private fun line(id: Long, x1: Float, y1: Float, x2: Float, y2: Float): Stroke =
         Stroke(
             id = id,

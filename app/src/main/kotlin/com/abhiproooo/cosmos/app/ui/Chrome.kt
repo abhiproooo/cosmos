@@ -660,6 +660,7 @@ fun MaterialRow(
     onSelect: () -> Unit,
     onToggleVisible: () -> Unit,
     onToggleLock: () -> Unit,
+    onRename: (() -> Unit)? = null,
 ) {
     Row(
         modifier = Modifier
@@ -685,6 +686,18 @@ fun MaterialRow(
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
         )
+        if (onRename != null) {
+            Box(
+                modifier = Modifier.size(20.dp).clickable(onClick = onRename),
+                contentAlignment = Alignment.Center,
+            ) {
+                CosmosIcon(
+                    glyph = Glyph.EDIT,
+                    modifier = Modifier.size(11.dp),
+                    tint = if (selected) Blender.accentText else Blender.textDim,
+                )
+            }
+        }
         Box(
             modifier = Modifier.size(22.dp).clickable(onClick = onToggleVisible),
             contentAlignment = Alignment.Center,

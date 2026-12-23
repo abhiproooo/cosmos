@@ -28,7 +28,7 @@ those start in Video 2.
 | 01:18 | Adds a **Mirror modifier** so each stroke is copied to the other side while sketching and drawing the final art | **remaining** - no mirror modifier or stroke mirror; Edit Mode Mirror is also missing |
 | 01:49 | Uses **proportional editing** (`O` in Edit Mode) to move the eyebrows down smoothly, giving a bigger forehead | **remaining** - proportional falloff exists only in the Bezier curve editor, not on strokes/points |
 | 02:07 | **Applies the Mirror modifier** to stop reflecting and add asymmetric parts | **remaining** |
-| 02:34 | Stays organised: names objects and uses **collections** in the Outliner (`sketch` collection, Grease Pencil collection) | **partial** - Cosmos has collapsible object-like layer groups; no nested outliner collections yet |
+| 02:34 | Stays organised: names objects and uses **collections** in the Outliner (`sketch` collection, Grease Pencil collection) | **done** - nested Outliner collections, object-like layer groups and pencil-button rename for layers/groups/collections |
 | 02:58 | Creates a Grease Pencil object `Head base` | **done** - a Cosmos layer group acts as the object container (own visibility, lock and transform) |
 | 03:09 | Creates material **Line**; picks brush **Ink Pen Rough** for irregular line width; sets muddy brown line colour | **partial** - materials, colour and 4 brush presets exist (Pencil, Ink, Bleeding Ink, Marker); no brush asset library/"Ink Pen Rough", though Bleeding Ink has roughness |
 | 03:26 | Scales the sketch/reference to take more screen space | **done** - reference image layer has X/Y/width/height controls |
@@ -57,7 +57,7 @@ those start in Video 2.
 #### Drawing setup and objects
 - [x] Grease Pencil object holds multiple layers - **done** (layer group acts as object: own visibility, lock, transform)
 - [x] Multiple objects per character arranged front/back - **done** (groups + layer order)
-- [x] Collections / outliner organisation - **partial** (object-like collapsible layer groups; no deeper outliner)
+- [x] Collections / outliner organisation - **done** (nested collections inside collapsible object-like layer groups)
 - [x] Reference sketch placed and scaled on screen - **done**
 - [x] Hide an object/layer to see behind it - **done** (group eye + layer eye; no isolate)
 - [ ] Mirror modifier (live mirrored strokes, then apply) - **remaining**
@@ -65,7 +65,7 @@ those start in Video 2.
 - [ ] Apply scale after flipping an object - **remaining**
 
 #### Layers
-- [x] Add, reorder, hide, lock layers - **done** (rename UI missing - see limitations)
+- [x] Add, reorder, hide, lock, rename layers - **done** (pencil button on each row)
 - [x] Layer groups collapse for space - **done** (behave as objects: visibility, lock, transform)
 - [x] Move a layer below/above another (Tint, Shade) - **done**
 - [x] Layer mask sourced from another layer - **done**
@@ -109,10 +109,10 @@ are collected here so they can be picked up later without hunting through the
 step table.
 
 ### Object / layer group limits
-- **One grouping level only** - a group behaves like a Grease Pencil object,
-  but there are no nested objects or Outliner collections yet. Blender's
-  `sketch` / `Grease Pencil` collections have no separate Cosmos equivalent
-  beyond layer groups.
+- **Collections are organisation-only** - nested Outliner collections hold
+  object groups/layers and carry visibility and lock, but have no own
+  transform, opacity, blend mode, masks or material slots. Collection order
+  is fixed by creation order.
 - **Global layer list** - layers of different groups still share one ordered
   list. Two layers of the same group can be separated by another group's layer,
   and a group cannot be reordered/moved as one block; Up/Down moves one layer
@@ -127,9 +127,9 @@ step table.
 - **Group transforms skip reference images** - bitmap reference layers are
   ignored by group bounds and transforms; they still use their own Position/
   Size fields (no rotation).
-- **No group rename or duplicate** - groups are auto-named `Group N`; there is
-  no rename/duplicate control. Deleting a group only ungroups its layers and
-  keeps the artwork.
+- **No group duplicate** - groups are auto-named `Group N` and can be renamed
+  from the row pencil, but there is no duplicate control. Deleting a group
+  only ungroups its layers and keeps the artwork.
 - **Group visibility is canvas-only** - the group eye hides all layers on the
   canvas, but the timeline's layer eye icons still show each layer's own flag
   (`Timeline.kt` was not modified).
@@ -155,8 +155,10 @@ step table.
   limited to size/strength/roughness/bleed rather than a full soft brush setup.
 - **No one-tap isolate / hide others** - hiding is per layer or per group eye;
   Blender's `H` / `Alt+H` workflow is manual here.
-- **Layer/group rename missing** - the tutorial names objects like `Head base`
-  and `Nose`; Cosmos currently uses generated names.
+- **No name search or bulk rename** - layers, groups, collections and
+  materials can be renamed one at a time (pencil button), but the auto names
+  (`Layer N`, `Group N`, `Collection N`) remain the defaults and there is no
+  Outliner search.
 
 ### Broader Blender panel gaps (also tracked in `draw.md`)
 - Layer transform (move/rotate/scale a whole layer) and layer tint colour/factor.

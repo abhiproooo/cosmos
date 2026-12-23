@@ -311,6 +311,58 @@ private fun NumberDialog(
     }
 }
 
+@Composable
+fun RenameDialog(
+    title: String,
+    initial: String,
+    onDismiss: () -> Unit,
+    onConfirm: (String) -> Unit,
+) {
+    var text by remember(initial) { mutableStateOf(initial) }
+    Dialog(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .width(260.dp)
+                .background(Blender.popup, RoundedCornerShape(6.dp))
+                .border(1.dp, Blender.border, RoundedCornerShape(6.dp))
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(text = title, fontSize = 13.sp, color = Blender.text)
+            Box(
+                modifier = Modifier
+                    .height(30.dp)
+                    .background(Blender.field, RoundedCornerShape(3.dp))
+                    .border(1.dp, Blender.border, RoundedCornerShape(3.dp))
+                    .padding(horizontal = 8.dp),
+                contentAlignment = Alignment.CenterStart,
+            ) {
+                BasicTextField(
+                    value = text,
+                    onValueChange = { text = it.take(64) },
+                    textStyle = TextStyle(color = Blender.text, fontSize = 13.sp),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                ChromeTextButton("Cancel", modifier = Modifier.weight(1f), onClick = onDismiss)
+                ChromeTextButton(
+                    "Rename",
+                    modifier = Modifier.weight(1f),
+                    active = true,
+                    onClick = {
+                        if (text.isNotBlank()) {
+                            onConfirm(text)
+                            onDismiss()
+                        }
+                    },
+                )
+            }
+        }
+    }
+}
+
 /** Small colour bar with an inline palette, used for stroke and fill colour. */
 @Composable
 fun ColorField(

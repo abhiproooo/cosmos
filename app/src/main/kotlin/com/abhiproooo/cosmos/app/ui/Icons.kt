@@ -52,6 +52,7 @@ enum class Glyph {
     SETTINGS,
     MONITOR,
     KEYFRAME,
+    EDIT,
     CHECK,
     SEARCH,
     DOTS,
@@ -368,6 +369,19 @@ private fun DrawScope.drawGlyph(glyph: Glyph, tint: Color, s: Float, w: Float) {
             line(0.38f, 0.22f, 0.62f, 0.22f)
             line(0.40f, 0.44f, 0.40f, 0.72f, w * 0.75f)
             line(0.60f, 0.44f, 0.60f, 0.72f, w * 0.75f)
+        }
+
+        Glyph.EDIT -> {
+            path({
+                moveTo(0.18f * s, 0.82f * s)
+                lineTo(0.24f * s, 0.64f * s)
+                lineTo(0.64f * s, 0.24f * s)
+                lineTo(0.76f * s, 0.36f * s)
+                lineTo(0.36f * s, 0.76f * s)
+                close()
+            })
+            line(0.64f, 0.24f, 0.76f, 0.36f)
+            line(0.24f, 0.64f, 0.36f, 0.76f)
         }
 
         Glyph.LAYER -> {

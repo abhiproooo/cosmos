@@ -80,6 +80,23 @@ data class LayerGroup(
     val collapsed: Boolean = false,
     val visible: Boolean = true,
     val locked: Boolean = false,
+    /** Optional Outliner collection this object-like group lives in. */
+    val collectionId: Long? = null,
+)
+
+/**
+ * An Outliner-style collection: a folder that holds object-like groups and/or
+ * ungrouped layers. Collections can nest through [parentId], forming a
+ * phone-friendly tree above the object groups. They are organizational only;
+ * their visibility and lock flags combine with the objects inside them.
+ */
+data class LayerCollection(
+    val id: Long,
+    val name: String,
+    val parentId: Long? = null,
+    val collapsed: Boolean = false,
+    val visible: Boolean = true,
+    val locked: Boolean = false,
 )
 
 /**
@@ -112,6 +129,8 @@ data class Layer(
     val opacityKeys: List<OpacityKey> = emptyList(),
     val drawings: List<DrawingKey> = emptyList(),
     val image: ImageRef? = null,
+    /** Collection for an ungrouped layer; grouped layers use their group's collection. */
+    val collectionId: Long? = null,
 ) {
     /** True for a tracing reference: it draws a bitmap and takes no strokes. */
     val isReference: Boolean get() = image != null
@@ -165,6 +184,7 @@ data class Document(
     val layers: List<Layer> = listOf(Layer(id = 1L, name = "Layer 1")),
     val materials: List<Material> = DefaultMaterials,
     val layerGroups: List<LayerGroup> = emptyList(),
+    val collections: List<LayerCollection> = emptyList(),
 ) {
 
     val activeLayer: Layer? get() = layers.lastOrNull()
@@ -173,16 +193,50 @@ data class Document(
 
     fun layerGroup(id: Long): LayerGroup? = layerGroups.firstOrNull { it.id == id }
 
+    fun collection(id: Long): LayerCollection? = collections.firstOrNull { it.id == id }
+
     /** The object-like container a layer belongs to, or null when ungrouped. */
     fun groupOf(layer: Layer): LayerGroup? = layer.groupId?.let { layerGroup(it) }
 
-    /** A layer draws only when both the layer and its group are visible. */
-    fun isLayerVisible(layer: Layer): Boolean =
-        layer.visible && (groupOf(layer)?.visible ?: true)
+    /** The collection an object/layer sits in, resolved through its group first. */
+    fun collectionOf(layer: Layer): LayerCollection? {
+        val group = groupOf(layer)
+        val id = if (group != null) group.collectionId else layer.collectionId
+        return id?.let { collection(it) }
+    }
 
-    /** A layer is editable only when neither it nor its group is locked. */
+    /** Ancestor chain root -> leaf for a collection id, guarded against cycles. */
+    fun collectionChain(collectionId: Long?): List<LayerCollection> {
+        if (collectionId == null) return emptyList()
+        val out = ArrayList<LayerCollection>()
+        val seen = HashSet<Long>()
+        var current = collection(collectionId)
+        while (current != null && seen.add(current.id) && out.size < 32) {
+            out.add(current)
+            current = current.parentId?.let { collection(it) }
+        }
+        out.reverse()
+        return out
+    }
+
+    fun collectionChainOf(layer: Layer): List<LayerCollection> =
+        collectionChain(collectionOf(layer)?.id)
+
+    /** Number of layers in a collection, including its nested collections. */
+    fun layerCountInCollection(collectionId: Long): Int =
+        layers.count { layer -> collectionChainOf(layer).any { it.id == collectionId } }
+
+    /** A layer draws only when the layer, its group and its collections show. */
+    fun isLayerVisible(layer: Layer): Boolean =
+        layer.visible &&
+            (groupOf(layer)?.visible ?: true) &&
+            collectionChainOf(layer).all { it.visible }
+
+    /** A layer is editable only when neither it, its group nor a collection locks it. */
     fun isLayerLocked(layer: Layer): Boolean =
-        layer.locked || (groupOf(layer)?.locked ?: false)
+        layer.locked ||
+            (groupOf(layer)?.locked ?: false) ||
+            collectionChainOf(layer).any { it.locked }
 
     /** Strokes in every drawing of [layer], used by object-level transforms. */
     fun allStrokesOf(layer: Layer): List<Stroke> =

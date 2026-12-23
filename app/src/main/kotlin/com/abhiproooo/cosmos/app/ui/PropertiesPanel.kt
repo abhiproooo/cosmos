@@ -44,10 +44,13 @@ import com.abhiproooo.cosmos.app.Tool
 import com.abhiproooo.cosmos.core.CurveFill
 import com.abhiproooo.cosmos.core.CurveKind
 import com.abhiproooo.cosmos.core.CurvePrimitive
+import com.abhiproooo.cosmos.core.Document
 import com.abhiproooo.cosmos.core.FlipMode
 import com.abhiproooo.cosmos.core.HandleType
 import com.abhiproooo.cosmos.core.Layer
 import com.abhiproooo.cosmos.core.LayerBlendMode
+import com.abhiproooo.cosmos.core.LayerCollection
+import com.abhiproooo.cosmos.core.LayerGroup
 import com.abhiproooo.cosmos.core.LineType
 import com.abhiproooo.cosmos.core.StrokeMode
 
@@ -180,31 +183,85 @@ private fun LayerTab(state: EditorState) {
     }
     Spacer(modifier = Modifier.height(4.dp))
 
-    val seenGroups = HashSet<Long>()
-    for (l in state.document.layers.asReversed()) {
-        val group = l.groupId?.let { state.document.layerGroup(it) }
-        if (group != null) {
-            if (seenGroups.add(group.id)) {
+    var renameTarget by remember { mutableStateOf<RenameTarget?>(null) }
+    for (row in buildOutlinerRows(state.document)) {
+        when (row) {
+            is OutlinerRow.Collection -> {
+                val collection = row.collection
+                CollectionRow(
+                    name = collection.name,
+                    count = state.document.layerCountInCollection(collection.id),
+                    collapsed = collection.collapsed,
+                    visible = collection.visible,
+                    locked = collection.locked,
+                    depth = row.depth,
+                    onToggle = { state.toggleCollectionCollapsed(collection.id) },
+                    onToggleVisible = { state.toggleCollectionVisible(collection.id) },
+                    onToggleLocked = { state.toggleCollectionLocked(collection.id) },
+                    onRename = {
+                        renameTarget = RenameTarget(
+                            "Rename Collection",
+                            collection.name,
+                        ) { state.renameCollection(collection.id, it) }
+                    },
+                    onDelete = { state.removeCollection(collection.id) },
+                )
+            }
+            is OutlinerRow.Group -> {
+                val group = row.group
                 LayerGroupRow(
                     name = group.name,
                     count = state.document.layers.count { it.groupId == group.id },
                     collapsed = group.collapsed,
                     visible = group.visible,
                     locked = group.locked,
+                    depth = row.depth,
                     onToggle = { state.toggleLayerGroupCollapsed(group.id) },
                     onToggleVisible = { state.toggleLayerGroupVisible(group.id) },
                     onToggleLocked = { state.toggleLayerGroupLocked(group.id) },
+                    onRename = {
+                        renameTarget = RenameTarget(
+                            "Rename Group",
+                            group.name,
+                        ) { state.renameLayerGroup(group.id, it) }
+                    },
                     onDelete = { state.removeLayerGroup(group.id) },
                 )
             }
-            if (group.collapsed) continue
+            is OutlinerRow.LayerItem -> {
+                val l = row.layer
+                LayerRow(
+                    state = state,
+                    l = l,
+                    depth = row.depth,
+                    grouped = row.grouped,
+                    onRename = {
+                        renameTarget = RenameTarget("Rename Layer", l.name) {
+                            state.renameLayer(l.id, it)
+                        }
+                    },
+                )
+            }
         }
-        LayerRow(state, l, grouped = group != null)
     }
     Spacer(modifier = Modifier.height(4.dp))
     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         SmallAction("New Group") { state.addLayerGroup() }
     }
+    Spacer(modifier = Modifier.height(4.dp))
+    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        SmallAction("New Collection") { state.addCollection() }
+        SmallAction("Child") { state.addCollection(state.activeCollection()?.id) }
+        SmallAction("Del Collection") {
+            state.activeCollection()?.let { state.removeCollection(it.id) }
+        }
+    }
+    Text(
+        text = "Collections hold groups/layers (tap an item's pencil to rename). Child nests under the active collection.",
+        fontSize = 10.sp,
+        color = Blender.textFaint,
+        modifier = Modifier.padding(top = 2.dp),
+    )
 
     if (layer.isReference) {
         Spacer(modifier = Modifier.height(8.dp))
@@ -310,6 +367,19 @@ private fun LayerTab(state: EditorState) {
             options = listOf("None") + groups.map { it.name },
             onPick = { index ->
                 state.setActiveLayerGroup(if (index == 0) null else groups.getOrNull(index - 1)?.id)
+            },
+        )
+    }
+    PropertyRow("Collection") {
+        val collections = state.document.collections
+        val activeCollection = state.activeCollection()
+        ChoiceField(
+            value = activeCollection?.name ?: "None",
+            options = listOf("None") + collections.map { it.name },
+            onPick = { index ->
+                state.setActiveLayerCollection(
+                    if (index == 0) null else collections.getOrNull(index - 1)?.id,
+                )
             },
         )
     }
@@ -536,12 +606,25 @@ private fun LayerTab(state: EditorState) {
         color = Blender.textFaint,
         modifier = Modifier.padding(top = 2.dp),
     )
+
+    renameTarget?.let { target ->
+        RenameDialog(
+            title = target.title,
+            initial = target.initial,
+            onDismiss = { renameTarget = null },
+            onConfirm = { name ->
+                target.apply(name)
+                renameTarget = null
+            },
+        )
+    }
 }
 
 @Composable
 private fun MaterialTab(state: EditorState) {
     val material = state.activeMaterial() ?: return
     var lineOpen by remember { mutableStateOf(false) }
+    var renameTarget by remember { mutableStateOf<RenameTarget?>(null) }
 
     SectionHeader("Materials")
     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -567,6 +650,11 @@ private fun MaterialTab(state: EditorState) {
             onToggleLock = {
                 state.setActiveMaterial(m.id)
                 state.updateActiveMaterial { it.copy(locked = !it.locked) }
+            },
+            onRename = {
+                renameTarget = RenameTarget("Rename Material", m.name) {
+                    state.renameMaterial(m.id, it)
+                }
             },
         )
     }
@@ -653,6 +741,18 @@ private fun MaterialTab(state: EditorState) {
         fontSize = 10.sp,
         color = Blender.textFaint,
     )
+
+    renameTarget?.let { target ->
+        RenameDialog(
+            title = target.title,
+            initial = target.initial,
+            onDismiss = { renameTarget = null },
+            onConfirm = { name ->
+                target.apply(name)
+                renameTarget = null
+            },
+        )
+    }
 }
 
 @Composable
@@ -1129,6 +1229,158 @@ private fun CheckRow(label: String, checked: Boolean, onClick: () -> Unit) {
     }
 }
 
+private data class RenameTarget(
+    val title: String,
+    val initial: String,
+    val apply: (String) -> Unit,
+)
+
+private sealed interface OutlinerRow {
+    val depth: Int
+
+    data class Collection(val collection: LayerCollection, override val depth: Int) : OutlinerRow
+    data class Group(val group: LayerGroup, override val depth: Int) : OutlinerRow
+    data class LayerItem(
+        val layer: Layer,
+        override val depth: Int,
+        val grouped: Boolean,
+    ) : OutlinerRow
+}
+
+private data class OutlinerBlock(
+    val group: LayerGroup?,
+    val layers: List<Layer>,
+    val collectionId: Long?,
+)
+
+/** Builds the Outliner tree: collections nest, then groups, then layers. */
+private fun buildOutlinerRows(doc: Document): List<OutlinerRow> {
+    val reversed = doc.layers.asReversed()
+    val blocks = ArrayList<OutlinerBlock>()
+    val seenGroups = HashSet<Long>()
+    for (layer in reversed) {
+        val group = layer.groupId?.let { doc.layerGroup(it) }
+        if (group != null) {
+            if (!seenGroups.add(group.id)) continue
+            blocks.add(
+                OutlinerBlock(
+                    group = group,
+                    layers = reversed.filter { it.groupId == group.id },
+                    collectionId = group.collectionId,
+                ),
+            )
+        } else {
+            blocks.add(OutlinerBlock(null, listOf(layer), layer.collectionId))
+        }
+    }
+    val rows = ArrayList<OutlinerRow>()
+    val emitted = HashSet<Long>()
+    fun emitBlock(block: OutlinerBlock, depth: Int) {
+        val group = block.group
+        if (group != null) {
+            rows.add(OutlinerRow.Group(group, depth))
+            if (!group.collapsed) {
+                for (l in block.layers) rows.add(OutlinerRow.LayerItem(l, depth + 1, true))
+            }
+        } else {
+            for (l in block.layers) rows.add(OutlinerRow.LayerItem(l, depth, false))
+        }
+    }
+    fun emitCollection(collection: LayerCollection, depth: Int) {
+        if (!emitted.add(collection.id)) return
+        rows.add(OutlinerRow.Collection(collection, depth))
+        if (collection.collapsed) return
+        for (child in doc.collections.filter { it.parentId == collection.id }) {
+            emitCollection(child, depth + 1)
+        }
+        for (block in blocks) {
+            if (block.collectionId == collection.id) emitBlock(block, depth + 1)
+        }
+    }
+    for (c in doc.collections.filter { it.parentId == null || doc.collection(it.parentId ?: -1L) == null }) {
+        emitCollection(c, 0)
+    }
+    for (block in blocks) {
+        val cid = block.collectionId
+        if (cid == null || doc.collection(cid) == null) emitBlock(block, 0)
+    }
+    return rows
+}
+
+@Composable
+private fun CollectionRow(
+    name: String,
+    count: Int,
+    collapsed: Boolean,
+    visible: Boolean,
+    locked: Boolean,
+    depth: Int,
+    onToggle: () -> Unit,
+    onToggleVisible: () -> Unit,
+    onToggleLocked: () -> Unit,
+    onRename: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(24.dp)
+            .background(Blender.window, RoundedCornerShape(3.dp))
+            .clickable(onClick = onToggle)
+            .padding(horizontal = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(3.dp),
+    ) {
+        if (depth > 0) Spacer(modifier = Modifier.width((depth * 12).dp))
+        CosmosIcon(
+            glyph = Glyph.CHEVRON_DOWN,
+            modifier = Modifier.size(10.dp).rotate(if (collapsed) -90f else 0f),
+            tint = Blender.textDim,
+        )
+        Text(
+            text = name,
+            fontSize = 11.sp,
+            color = if (visible) Blender.text else Blender.textFaint,
+            modifier = Modifier.weight(1f),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Box(
+            modifier = Modifier.size(18.dp).clickable(onClick = onToggleVisible),
+            contentAlignment = Alignment.Center,
+        ) {
+            CosmosIcon(
+                glyph = if (visible) Glyph.EYE else Glyph.EYE_OFF,
+                modifier = Modifier.size(12.dp),
+                tint = if (visible) Blender.textDim else Blender.warning,
+            )
+        }
+        Box(
+            modifier = Modifier.size(18.dp).clickable(onClick = onToggleLocked),
+            contentAlignment = Alignment.Center,
+        ) {
+            CosmosIcon(
+                glyph = if (locked) Glyph.LOCK else Glyph.UNLOCK,
+                modifier = Modifier.size(11.dp),
+                tint = if (locked) Blender.warning else Blender.textDim,
+            )
+        }
+        Box(
+            modifier = Modifier.size(18.dp).clickable(onClick = onRename),
+            contentAlignment = Alignment.Center,
+        ) {
+            CosmosIcon(Glyph.EDIT, modifier = Modifier.size(10.dp), tint = Blender.textDim)
+        }
+        Text(text = "$count", fontSize = 9.sp, color = Blender.textFaint)
+        Box(
+            modifier = Modifier.size(16.dp).clickable(onClick = onDelete),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(text = "×", fontSize = 12.sp, color = Blender.textDim)
+        }
+    }
+}
+
 @Composable
 private fun LayerGroupRow(
     name: String,
@@ -1136,9 +1388,11 @@ private fun LayerGroupRow(
     collapsed: Boolean,
     visible: Boolean,
     locked: Boolean,
+    depth: Int,
     onToggle: () -> Unit,
     onToggleVisible: () -> Unit,
     onToggleLocked: () -> Unit,
+    onRename: () -> Unit,
     onDelete: () -> Unit,
 ) {
     Row(
@@ -1149,8 +1403,9 @@ private fun LayerGroupRow(
             .clickable(onClick = onToggle)
             .padding(horizontal = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(3.dp),
     ) {
+        if (depth > 0) Spacer(modifier = Modifier.width((depth * 12).dp))
         CosmosIcon(
             glyph = Glyph.CHEVRON_DOWN,
             modifier = Modifier.size(11.dp).rotate(if (collapsed) -90f else 0f),
@@ -1165,7 +1420,7 @@ private fun LayerGroupRow(
             overflow = TextOverflow.Ellipsis,
         )
         Box(
-            modifier = Modifier.size(20.dp).clickable(onClick = onToggleVisible),
+            modifier = Modifier.size(19.dp).clickable(onClick = onToggleVisible),
             contentAlignment = Alignment.Center,
         ) {
             CosmosIcon(
@@ -1175,7 +1430,7 @@ private fun LayerGroupRow(
             )
         }
         Box(
-            modifier = Modifier.size(20.dp).clickable(onClick = onToggleLocked),
+            modifier = Modifier.size(19.dp).clickable(onClick = onToggleLocked),
             contentAlignment = Alignment.Center,
         ) {
             CosmosIcon(
@@ -1184,9 +1439,15 @@ private fun LayerGroupRow(
                 tint = if (locked) Blender.warning else Blender.textDim,
             )
         }
+        Box(
+            modifier = Modifier.size(18.dp).clickable(onClick = onRename),
+            contentAlignment = Alignment.Center,
+        ) {
+            CosmosIcon(Glyph.EDIT, modifier = Modifier.size(10.dp), tint = Blender.textDim)
+        }
         Text(text = "$count", fontSize = 9.sp, color = Blender.textFaint)
         Box(
-            modifier = Modifier.size(18.dp).clickable(onClick = onDelete),
+            modifier = Modifier.size(16.dp).clickable(onClick = onDelete),
             contentAlignment = Alignment.Center,
         ) {
             Text(text = "×", fontSize = 12.sp, color = Blender.textDim)
@@ -1195,7 +1456,13 @@ private fun LayerGroupRow(
 }
 
 @Composable
-private fun LayerRow(state: EditorState, l: Layer, grouped: Boolean) {
+private fun LayerRow(
+    state: EditorState,
+    l: Layer,
+    depth: Int,
+    grouped: Boolean,
+    onRename: () -> Unit,
+) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -1207,9 +1474,9 @@ private fun LayerRow(state: EditorState, l: Layer, grouped: Boolean) {
             .clickable { state.selectLayer(l.id) }
             .padding(horizontal = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(3.dp),
     ) {
-        if (grouped) Spacer(modifier = Modifier.width(12.dp))
+        if (depth > 0) Spacer(modifier = Modifier.width((depth * 12).dp))
         Box(
             modifier = Modifier.size(20.dp).clickable {
                 state.mutate { doc -> doc.updateLayer(l.id) { it.copy(visible = !it.visible) } }
@@ -1235,6 +1502,16 @@ private fun LayerRow(state: EditorState, l: Layer, grouped: Boolean) {
                 text = "IMG",
                 fontSize = 9.sp,
                 color = if (l.id == state.activeLayerId) Blender.accentText else Blender.textDim,
+            )
+        }
+        Box(
+            modifier = Modifier.size(18.dp).clickable(onClick = onRename),
+            contentAlignment = Alignment.Center,
+        ) {
+            CosmosIcon(
+                glyph = Glyph.EDIT,
+                modifier = Modifier.size(10.dp),
+                tint = if (l.id == state.activeLayerId) Blender.accentText else Blender.textDim,
             )
         }
         Box(
