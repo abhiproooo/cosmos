@@ -119,7 +119,7 @@ class CanvasRenderer {
         setInk(roughness = 0f, bleed = 0f, seed = 0f)
 
         for (layer in document.layers) {
-            if (!layer.visible) continue
+            if (!document.isLayerVisible(layer)) continue
             val layerAlpha = layer.opacityAt(frame).coerceIn(0f, 1f)
 
             // References and ghosts always composite normally.

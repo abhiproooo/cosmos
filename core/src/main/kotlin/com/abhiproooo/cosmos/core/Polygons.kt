@@ -121,6 +121,7 @@ object Polygons {
     data class Bounds(val minX: Float, val minY: Float, val maxX: Float, val maxY: Float) {
         val width: Float get() = maxX - minX
         val height: Float get() = maxY - minY
+        val center: Vec2 get() = Vec2((minX + maxX) * 0.5f, (minY + maxY) * 0.5f)
     }
 
     /** Ramer–Douglas–Peucker polyline simplification (closed ring aware). */

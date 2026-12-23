@@ -62,16 +62,24 @@ data class LayerMask(
 )
 
 /**
- * A collapsible folder in the Layers panel.
+ * A folder of layers in the Layers panel that behaves like a Grease Pencil
+ * object: it can hide, lock and transform every layer inside it as one unit.
  *
- * Purely organizational: draw order is still the order of [Document.layers],
- * so grouping never changes what is drawn on top. A collapsed group hides its
- * layers in the panel, which keeps a long layer list usable on a phone.
+ * Draw order is still the order of [Document.layers], so grouping never changes
+ * what is drawn on top. A collapsed group hides its layers in the panel, which
+ * keeps a long layer list usable on a phone.
+ *
+ * [visible] and [locked] are the container's own flags; a layer's effective
+ * state is its own flag combined with its group's (see [Document.isLayerVisible]
+ * and [Document.isLayerLocked]). Transforms are applied to the group's stored
+ * strokes in one undo step, so every layer moves/flips/rotates together.
  */
 data class LayerGroup(
     val id: Long,
     val name: String,
     val collapsed: Boolean = false,
+    val visible: Boolean = true,
+    val locked: Boolean = false,
 )
 
 /**
@@ -164,6 +172,89 @@ data class Document(
     fun layer(id: Long): Layer? = layers.firstOrNull { it.id == id }
 
     fun layerGroup(id: Long): LayerGroup? = layerGroups.firstOrNull { it.id == id }
+
+    /** The object-like container a layer belongs to, or null when ungrouped. */
+    fun groupOf(layer: Layer): LayerGroup? = layer.groupId?.let { layerGroup(it) }
+
+    /** A layer draws only when both the layer and its group are visible. */
+    fun isLayerVisible(layer: Layer): Boolean =
+        layer.visible && (groupOf(layer)?.visible ?: true)
+
+    /** A layer is editable only when neither it nor its group is locked. */
+    fun isLayerLocked(layer: Layer): Boolean =
+        layer.locked || (groupOf(layer)?.locked ?: false)
+
+    /** Strokes in every drawing of [layer], used by object-level transforms. */
+    fun allStrokesOf(layer: Layer): List<Stroke> =
+        if (layer.drawings.isEmpty()) layer.strokes else layer.drawings.flatMap { it.strokes }
+
+    /**
+     * Bounding box of every drawing in a group's layers. Reference layers are
+     * skipped because their bitmap placement is independent of strokes.
+     */
+    fun groupBounds(groupId: Long): Polygons.Bounds? {
+        var minX = Float.MAX_VALUE
+        var minY = Float.MAX_VALUE
+        var maxX = -Float.MAX_VALUE
+        var maxY = -Float.MAX_VALUE
+        var any = false
+        for (layer in layers) {
+            if (layer.groupId != groupId || layer.isReference) continue
+            for (stroke in allStrokesOf(layer)) {
+                for (point in stroke.expandedPoints()) {
+                    val x = point.position.x
+                    val y = point.position.y
+                    if (x < minX) minX = x
+                    if (y < minY) minY = y
+                    if (x > maxX) maxX = x
+                    if (y > maxY) maxY = y
+                    any = true
+                }
+            }
+        }
+        return if (any) Polygons.Bounds(minX, minY, maxX, maxY) else null
+    }
+
+    /**
+     * Applies one object-style transform to every stored stroke of every layer
+     * in [groupId]. Scale/rotation happen around [origin], then [dx]/[dy]
+     * translate the result. Drawing keys (all frames) move together.
+     */
+    fun transformGroup(
+        groupId: Long,
+        origin: Vec2,
+        scaleX: Float,
+        scaleY: Float,
+        rotationDegrees: Float,
+        dx: Float = 0f,
+        dy: Float = 0f,
+    ): Document {
+        if (scaleX == 1f && scaleY == 1f && rotationDegrees == 0f && dx == 0f && dy == 0f) {
+            return this
+        }
+        fun transform(stroke: Stroke): Stroke {
+            val turned = if (scaleX == 1f && scaleY == 1f && rotationDegrees == 0f) {
+                stroke
+            } else {
+                stroke.transformed(origin, scaleX, scaleY, rotationDegrees)
+            }
+            return if (dx == 0f && dy == 0f) turned else turned.translated(dx, dy)
+        }
+        return copy(
+            layers = layers.map { layer ->
+                if (layer.groupId != groupId || layer.isReference) return@map layer
+                if (layer.drawings.isEmpty()) {
+                    layer.copy(strokes = layer.strokes.map(::transform))
+                } else {
+                    layer.copy(
+                        drawings = layer.drawings.map { key ->
+                            key.copy(strokes = key.strokes.map(::transform))
+                        },
+                    )
+                }
+            },
+        )
+    }
 
     /**
      * Valid mask entries of [layer], in list order: self references and ids

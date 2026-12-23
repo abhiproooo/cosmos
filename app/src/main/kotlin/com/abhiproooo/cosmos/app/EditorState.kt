@@ -353,7 +353,7 @@ class EditorState {
      */
     fun beginStrokeEdit(strokeId: Long): Boolean {
         val layer = activeLayer() ?: return false
-        if (layer.locked) {
+        if (layerLocked(layer)) {
             notice = "Layer is locked"
             return false
         }
@@ -696,7 +696,7 @@ class EditorState {
 
         if (dragged && sourceStrokeId != null && sourcePoint != null) {
             val layer = activeLayer()
-            if (layer != null && !layer.locked && !layer.isReference) {
+            if (layer != null && !layerLocked(layer) && !layer.isReference) {
                 val locked: (Stroke) -> Boolean = { stroke ->
                     document.material(stroke.materialId)?.locked == true
                 }
@@ -770,7 +770,7 @@ class EditorState {
     /** True when Close would close an open plain stroke, curve stroke or edited curve. */
     fun canCloseOpenStroke(): Boolean {
         val layer = activeLayer() ?: return false
-        if (layer.locked || layer.isReference) return false
+        if (layerLocked(layer) || layer.isReference) return false
         if (curve.hasCurve) {
             return !curve.data.cyclic && curve.data.points.size >= 3
         }
@@ -782,7 +782,7 @@ class EditorState {
     /** True when Weld would merge picked points or join selected strokes. */
     fun canWeldSelection(): Boolean {
         val layer = activeLayer() ?: return false
-        if (layer.locked || layer.isReference) return false
+        if (layerLocked(layer) || layer.isReference) return false
         if (editStrokeId != null && editSelectedPoints.size >= 2) {
             val stroke = editStroke() ?: return false
             if (stroke.curve == null && editSelectedPoints.size < stroke.points.size) return true
@@ -805,7 +805,7 @@ class EditorState {
      */
     fun closeOpenStroke(): Boolean {
         val layer = activeLayer() ?: return false
-        if (layer.locked) {
+        if (layerLocked(layer)) {
             notice = "Layer is locked"
             return false
         }
@@ -906,7 +906,7 @@ class EditorState {
 
     private fun weldSelectedPoints(): Boolean {
         val layer = activeLayer() ?: return false
-        if (layer.locked) {
+        if (layerLocked(layer)) {
             notice = "Layer is locked"
             return false
         }
@@ -971,7 +971,7 @@ class EditorState {
     /** Inserts a new point at the tap, picking it for the next drag. */
     fun addPointOnSegment(world: Vec2, radius: Float): Boolean {
         val layer = activeLayer() ?: return false
-        if (layer.locked) {
+        if (layerLocked(layer)) {
             notice = "Layer is locked"
             return false
         }
@@ -1040,7 +1040,7 @@ class EditorState {
             return
         }
         val layer = activeLayer() ?: return
-        if (layer.locked) {
+        if (layerLocked(layer)) {
             notice = "Layer is locked"
             return
         }
@@ -1371,7 +1371,7 @@ class EditorState {
                 curve = curveData,
             )
             if (editingId != null && owner != null) {
-                if (owner.locked) {
+                if (document.isLayerLocked(owner)) {
                     notice = "Layer is locked"
                 } else {
                     mutate { doc ->
@@ -1403,7 +1403,7 @@ class EditorState {
      */
     fun openCurveStrokeAt(world: Vec2, radius: Float): Boolean {
         val layer = activeLayer() ?: return false
-        if (layer.locked) return false
+        if (layerLocked(layer)) return false
         val radiusSq = radius * radius
         val hit = strokesOf(layer).asReversed().firstOrNull { stroke ->
             stroke.curve != null && stroke.points.any { p ->
@@ -1450,6 +1450,9 @@ class EditorState {
     fun activeLayer(): Layer? =
         document.layer(activeLayerId) ?: document.activeLayer
 
+    /** True when the layer or its object-like group is locked. */
+    private fun layerLocked(layer: Layer): Boolean = document.isLayerLocked(layer)
+
     fun activeMaterial(): Material? =
         document.material(activeMaterialId) ?: document.materials.firstOrNull()
 
@@ -1464,7 +1467,7 @@ class EditorState {
     fun assignActiveMaterialToSelected(): Boolean {
         val material = activeMaterial() ?: return false
         val layer = activeLayer() ?: return false
-        if (layer.locked) {
+        if (layerLocked(layer)) {
             notice = "Layer is locked"
             return false
         }
@@ -1784,6 +1787,106 @@ class EditorState {
         }
     }
 
+    /** Hides/shows every layer in a group, like hiding a Grease Pencil object. */
+    fun toggleLayerGroupVisible(id: Long) {
+        mutate { doc ->
+            doc.copy(
+                layerGroups = doc.layerGroups.map {
+                    if (it.id == id) it.copy(visible = !it.visible) else it
+                },
+            )
+        }
+    }
+
+    /** Locks/unlocks every layer in a group for editing. */
+    fun toggleLayerGroupLocked(id: Long) {
+        mutate { doc ->
+            doc.copy(
+                layerGroups = doc.layerGroups.map {
+                    if (it.id == id) it.copy(locked = !it.locked) else it
+                },
+            )
+        }
+    }
+
+    /** The object-like group containing the active layer, if any. */
+    fun activeGroup(): LayerGroup? = activeLayer()?.let { document.groupOf(it) }
+
+    fun groupBounds(groupId: Long): Polygons.Bounds? = document.groupBounds(groupId)
+
+    /**
+     * One undo step that transforms every stroke of every layer in the active
+     * layer's group. The group's own lock blocks it just like a layer lock.
+     */
+    private fun transformActiveGroup(
+        origin: Vec2,
+        scaleX: Float = 1f,
+        scaleY: Float = 1f,
+        rotationDegrees: Float = 0f,
+        dx: Float = 0f,
+        dy: Float = 0f,
+        label: String,
+    ): Boolean {
+        val group = activeGroup() ?: return false
+        if (group.locked) {
+            notice = "Group is locked"
+            return false
+        }
+        val next = document.transformGroup(
+            groupId = group.id,
+            origin = origin,
+            scaleX = scaleX,
+            scaleY = scaleY,
+            rotationDegrees = rotationDegrees,
+            dx = dx,
+            dy = dy,
+        )
+        if (next === document) return false
+        mutate { next }
+        notice = "$label ${group.name}"
+        return true
+    }
+
+    fun rotateActiveGroup(degrees: Float): Boolean {
+        val bounds = activeGroup()?.let { groupBounds(it.id) } ?: return false
+        return transformActiveGroup(bounds.center, rotationDegrees = degrees, label = "Rotated")
+    }
+
+    fun flipActiveGroup(horizontal: Boolean): Boolean {
+        val bounds = activeGroup()?.let { groupBounds(it.id) } ?: return false
+        return transformActiveGroup(
+            bounds.center,
+            scaleX = if (horizontal) -1f else 1f,
+            scaleY = if (horizontal) 1f else -1f,
+            label = if (horizontal) "Flipped horizontally" else "Flipped vertically",
+        )
+    }
+
+    /** Moves the group so its content bounds centre lands on ([x], [y]). */
+    fun moveActiveGroupTo(x: Float, y: Float): Boolean {
+        val bounds = activeGroup()?.let { groupBounds(it.id) } ?: return false
+        val center = bounds.center
+        return transformActiveGroup(
+            origin = center,
+            dx = x - center.x,
+            dy = y - center.y,
+            label = "Moved",
+        )
+    }
+
+    /** Scales the group around its bounds centre to the requested size. */
+    fun resizeActiveGroup(width: Float, height: Float): Boolean {
+        val bounds = activeGroup()?.let { groupBounds(it.id) } ?: return false
+        val sx = if (bounds.width > 0.001f) (width / bounds.width).coerceIn(0.01f, 100f) else 1f
+        val sy = if (bounds.height > 0.001f) (height / bounds.height).coerceIn(0.01f, 100f) else 1f
+        return transformActiveGroup(
+            origin = bounds.center,
+            scaleX = sx,
+            scaleY = sy,
+            label = "Resized",
+        )
+    }
+
     /** Puts the active layer in [groupId], or removes it from its folder. */
     fun setActiveLayerGroup(groupId: Long?) {
         val layer = activeLayer() ?: return
@@ -1903,7 +2006,7 @@ class EditorState {
 
     fun addStroke(stroke: Stroke) {
         val layer = activeLayer() ?: return
-        if (layer.locked) {
+        if (layerLocked(layer)) {
             notice = "Layer is locked"
             return
         }
@@ -1924,7 +2027,7 @@ class EditorState {
     /** Manual Merge by Distance over curve anchors on the active drawing. */
     fun mergeByDistance(): Boolean {
         val layer = activeLayer() ?: return false
-        if (layer.locked) {
+        if (layerLocked(layer)) {
             notice = "Layer is locked"
             return false
         }
@@ -1948,7 +2051,7 @@ class EditorState {
 
     fun clearActiveLayer() {
         val layer = activeLayer() ?: return
-        if (layer.locked) {
+        if (layerLocked(layer)) {
             notice = "Layer is locked"
             return
         }
@@ -1963,7 +2066,7 @@ class EditorState {
     fun deleteSelected() {
         val layer = activeLayer() ?: return
         if (selectedStrokeIds.isEmpty()) return
-        if (layer.locked) {
+        if (layerLocked(layer)) {
             notice = "Layer is locked"
             return
         }
@@ -1994,7 +2097,7 @@ class EditorState {
      */
     fun weldSelectedStrokes(tolerance: Float): Boolean {
         val layer = activeLayer() ?: return false
-        if (layer.locked) {
+        if (layerLocked(layer)) {
             notice = "Layer is locked"
             return false
         }
@@ -2077,7 +2180,7 @@ class EditorState {
     /** Point-level erase: removes samples under the eraser and splits the rest. */
     fun eraseAt(world: Vec2, radius: Float) {
         val layer = activeLayer() ?: return
-        if (layer.locked) {
+        if (layerLocked(layer)) {
             notice = "Layer is locked"
             return
         }
@@ -2202,7 +2305,7 @@ class EditorState {
      */
     fun fillAt(world: Vec2): Boolean {
         val layer = activeLayer() ?: return false
-        if (layer.locked) {
+        if (layerLocked(layer)) {
             notice = "Layer is locked"
             return false
         }
@@ -2487,7 +2590,7 @@ class EditorState {
     fun beginTweakDrag(world: Vec2): Boolean {
         if (selectedStrokeIds.isEmpty()) return false
         val layer = activeLayer() ?: return false
-        if (layer.locked) {
+        if (layerLocked(layer)) {
             notice = "Layer is locked"
             return false
         }
@@ -2525,7 +2628,7 @@ class EditorState {
         if (document === base) return
         var next = document
         val layer = activeLayer()
-        if (layer != null && !layer.locked && !layer.isReference) {
+        if (layer != null && !layerLocked(layer) && !layer.isReference) {
             // Whole-stroke drags keep welded anchors together: move peer
             // anchors sharing a weld id with any moved curve, then resolve new
             // crossings/ends in one undo step.
@@ -2632,7 +2735,7 @@ class EditorState {
     fun beginTransform(handle: TransformHandle, world: Vec2): Boolean {
         val box = selectionBounds() ?: return false
         val layer = activeLayer() ?: return false
-        if (layer.locked || selectedStrokeIds.isEmpty()) return false
+        if (layerLocked(layer) || selectedStrokeIds.isEmpty()) return false
         val anchor = when (handle) {
             TransformHandle.TOP_LEFT -> Vec2(box.maxX, box.maxY)
             TransformHandle.TOP_RIGHT -> Vec2(box.minX, box.maxY)
@@ -2711,7 +2814,7 @@ class EditorState {
     /** Trim: deletes points inside the lasso, snapping both cuts to crossings. */
     fun trimAt(lasso: List<Vec2>) {
         val layer = activeLayer() ?: return
-        if (layer.locked) {
+        if (layerLocked(layer)) {
             notice = "Layer is locked"
             return
         }
@@ -2752,7 +2855,7 @@ class EditorState {
         val candidates = if (carverActiveLayerOnly) {
             listOfNotNull(activeLayer())
         } else {
-            document.layers.filter { it.visible && !it.locked }
+            document.layers.filter { document.isLayerVisible(it) && !document.isLayerLocked(it) }
         }
         if (candidates.isEmpty()) {
             notice = "No editable layer to carve"
@@ -2806,14 +2909,14 @@ class EditorState {
         cancelInterpolation()
         val frame = currentFrame
         val candidates = if (interpolateAllLayers) {
-            document.layers.filter { it.visible }
+            document.layers.filter { document.isLayerVisible(it) }
         } else {
             listOfNotNull(activeLayer())
         }
 
         val plans = ArrayList<InterpolationPlan>()
         for (layer in candidates) {
-            if (layer.locked) continue
+            if (document.isLayerLocked(layer)) continue
             if (layer.drawings.isEmpty()) continue
             if (layer.drawingKeyAt(frame) != null) continue
             val (previous, next) = layer.neighbors(frame, interpolateExcludeBreakdowns)
@@ -2935,7 +3038,7 @@ class EditorState {
 
     fun insertDrawingKey() {
         val layer = activeLayer() ?: return
-        if (layer.locked) {
+        if (layerLocked(layer)) {
             notice = "Layer is locked"
             return
         }
@@ -2945,7 +3048,7 @@ class EditorState {
 
     fun deleteDrawingKey() {
         val layer = activeLayer() ?: return
-        if (layer.locked) {
+        if (layerLocked(layer)) {
             notice = "Layer is locked"
             return
         }

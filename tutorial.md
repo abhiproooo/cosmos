@@ -28,8 +28,8 @@ those start in Video 2.
 | 01:18 | Adds a **Mirror modifier** so each stroke is copied to the other side while sketching and drawing the final art | **remaining** - no mirror modifier or stroke mirror; Edit Mode Mirror is also missing |
 | 01:49 | Uses **proportional editing** (`O` in Edit Mode) to move the eyebrows down smoothly, giving a bigger forehead | **remaining** - proportional falloff exists only in the Bezier curve editor, not on strokes/points |
 | 02:07 | **Applies the Mirror modifier** to stop reflecting and add asymmetric parts | **remaining** |
-| 02:34 | Stays organised: names objects and uses **collections** in the Outliner (`sketch` collection, Grease Pencil collection) | **partial** - Cosmos has collapsible layer groups but no separate Grease Pencil objects or outliner collections |
-| 02:58 | Creates a Grease Pencil object `Head base` | **partial** - a Cosmos layer/layer group is the closest equivalent, not a separate object |
+| 02:34 | Stays organised: names objects and uses **collections** in the Outliner (`sketch` collection, Grease Pencil collection) | **partial** - Cosmos has collapsible object-like layer groups; no nested outliner collections yet |
+| 02:58 | Creates a Grease Pencil object `Head base` | **done** - a Cosmos layer group acts as the object container (own visibility, lock and transform) |
 | 03:09 | Creates material **Line**; picks brush **Ink Pen Rough** for irregular line width; sets muddy brown line colour | **partial** - materials, colour and 4 brush presets exist (Pencil, Ink, Bleeding Ink, Marker); no brush asset library/"Ink Pen Rough", though Bleeding Ink has roughness |
 | 03:26 | Scales the sketch/reference to take more screen space | **done** - reference image layer has X/Y/width/height controls |
 | 03:37 | Adds separate **Line** and **colour** layers; traces sketch to make the face base | **done** - layers + freehand brush; line/fill materials per stroke |
@@ -38,7 +38,7 @@ those start in Video 2.
 | 04:30 | Adds a **Mouth** layer; draws smile lines extending past the nose/face edges | **done** |
 | 04:52 | Turns on the layer's **Mask** option and picks the Base colour layer, clipping the mouth to the face | **done** - per-layer mask list, soft alpha masks, hide/invert per mask |
 | 05:01 | Keeps drawing multiple things on the same layer with different materials (mouth line + mouth fill) | **done** - each stroke stores its own material reference |
-| 05:09 | Adds a new **object** (Nose), assigns existing materials, moves it in front of the head along Y, adds Line + colour layers | **partial** - layer order + Assign to Selection cover materials and front/back; no separate objects or object transform |
+| 05:09 | Adds a new **object** (Nose), assigns existing materials, moves it in front of the head along Y, adds Line + colour layers | **done** - object-like groups, group Position, layer order and Assign to Selection cover this |
 | 05:46 | Hides the main face object (`H`, `Alt+H` to unhide) to see what is behind while colouring | **done** - per-layer eye visibility toggle; no isolate/hide-others shortcut |
 | 06:05 | Creates a new **Hair** material for the eyebrows | **done** |
 | 06:18 | Duplicates an eyebrow, flips it, applies scale (`Ctrl+A`), flips vertically in Edit Mode and reshapes with proportional editing | **remaining** - stroke duplicate, flip, apply-scale and proportional editing missing |
@@ -46,22 +46,22 @@ those start in Video 2.
 | 07:05 | Adds eye bags on a new layer of the head base | **done** |
 | 07:22 | Creates a **Tint** blush-pink material, uses a softer thicker brush on cheeks/nose/ears, moves the layer below the line layers | **partial** - material, size/strength and layer reorder work; softer/rounder brush presets and custom brush settings are limited |
 | 07:57 | Adds a **Shade** layer above the colour layer, draws dark transparent blue under the eyes and past the face edge, masks it to the Base colour layer | **done** - layer order, materials with alpha, Fill and masks |
-| 08:31 | Repeats for each part: new object, place in front or behind, add materials/layers, draw | **partial** - layers/groups replace objects; layer reorder handles front/back |
+| 08:31 | Repeats for each part: new object, place in front or behind, add materials/layers, draw | **done** - object-like groups, group transforms and layer order |
 | 08:56 | Hides the base head to see the covered part of the ear; flips the ear; deletes the tint in Edit Mode and redraws it | **partial** - hide layer, Edit Mode delete and redraw work; flip/duplicate/object transform missing |
-| 09:59 | Draws hair behind the head, then the right side and another object on top | **partial** - layer reorder draws behind/above; no separate objects |
+| 09:59 | Draws hair behind the head, then the right side and another object on top | **done** - separate object-like groups ordered above/below |
 | 10:41 | Finishes with ear revision and **glabellar/forehead lines** on the head base | **done** - freehand drawing and layer editing |
 | 11:01 | Teaser: next video uses an armature, lattices and basic constraints to build the rig | **not tracked / out of scope** - do not jump to rigging |
 
 ### Feature checklist for Video 1
 
 #### Drawing setup and objects
-- [x] Grease Pencil object holds multiple layers - **partial** (layers + groups; no separate objects)
-- [x] Multiple objects per character arranged front/back - **partial** (layers and layer reorder)
-- [x] Collections / outliner organisation - **partial** (collapsible layer groups)
+- [x] Grease Pencil object holds multiple layers - **done** (layer group acts as object: own visibility, lock, transform)
+- [x] Multiple objects per character arranged front/back - **done** (groups + layer order)
+- [x] Collections / outliner organisation - **partial** (object-like collapsible layer groups; no deeper outliner)
 - [x] Reference sketch placed and scaled on screen - **done**
-- [x] Hide an object/layer to see behind it - **done** (per-layer visibility; no isolate)
+- [x] Hide an object/layer to see behind it - **done** (group eye + layer eye; no isolate)
 - [ ] Mirror modifier (live mirrored strokes, then apply) - **remaining**
-- [ ] Move/place a whole object in front/behind - **partial** (layer order only)
+- [x] Move/place a whole object in front/behind - **done** (group Position + layer order)
 - [ ] Apply scale after flipping an object - **remaining**
 
 #### Layers

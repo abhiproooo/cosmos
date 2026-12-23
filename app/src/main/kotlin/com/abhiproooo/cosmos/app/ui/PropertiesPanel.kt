@@ -189,7 +189,11 @@ private fun LayerTab(state: EditorState) {
                     name = group.name,
                     count = state.document.layers.count { it.groupId == group.id },
                     collapsed = group.collapsed,
+                    visible = group.visible,
+                    locked = group.locked,
                     onToggle = { state.toggleLayerGroupCollapsed(group.id) },
+                    onToggleVisible = { state.toggleLayerGroupVisible(group.id) },
+                    onToggleLocked = { state.toggleLayerGroupLocked(group.id) },
                     onDelete = { state.removeLayerGroup(group.id) },
                 )
             }
@@ -309,6 +313,91 @@ private fun LayerTab(state: EditorState) {
             },
         )
     }
+
+    val activeGroup = layer.groupId?.let { state.document.layerGroup(it) }
+    if (activeGroup != null) {
+        Spacer(modifier = Modifier.height(8.dp))
+        SectionHeader("Object / Group")
+        CheckRow("Visible", checked = activeGroup.visible) {
+            state.toggleLayerGroupVisible(activeGroup.id)
+        }
+        CheckRow("Locked", checked = activeGroup.locked) {
+            state.toggleLayerGroupLocked(activeGroup.id)
+        }
+        val bounds = state.groupBounds(activeGroup.id)
+        if (bounds == null) {
+            Text(
+                text = "Draw inside this group to enable group transforms.",
+                fontSize = 10.sp,
+                color = Blender.textFaint,
+                modifier = Modifier.padding(top = 3.dp),
+            )
+        } else {
+            PropertyRow("Position") {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    NumberField(
+                        value = bounds.center.x,
+                        onChange = { state.moveActiveGroupTo(it, bounds.center.y) },
+                        modifier = Modifier.weight(1f),
+                        min = -100000f,
+                        max = 100000f,
+                        step = 4f,
+                        decimals = 0,
+                    )
+                    NumberField(
+                        value = bounds.center.y,
+                        onChange = { state.moveActiveGroupTo(bounds.center.x, it) },
+                        modifier = Modifier.weight(1f),
+                        min = -100000f,
+                        max = 100000f,
+                        step = 4f,
+                        decimals = 0,
+                    )
+                }
+            }
+            PropertyRow("Size") {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    NumberField(
+                        value = bounds.width,
+                        onChange = { state.resizeActiveGroup(it, bounds.height) },
+                        modifier = Modifier.weight(1f),
+                        min = 0.1f,
+                        max = 100000f,
+                        step = 4f,
+                        decimals = 1,
+                    )
+                    NumberField(
+                        value = bounds.height,
+                        onChange = { state.resizeActiveGroup(bounds.width, it) },
+                        modifier = Modifier.weight(1f),
+                        min = 0.1f,
+                        max = 100000f,
+                        step = 4f,
+                        decimals = 1,
+                    )
+                }
+            }
+            PropertyRow("Rotate") {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    SmallAction("90° Left") { state.rotateActiveGroup(-90f) }
+                    SmallAction("90° Right") { state.rotateActiveGroup(90f) }
+                }
+            }
+            PropertyRow("Flip") {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    SmallAction("Horizontal") { state.flipActiveGroup(horizontal = true) }
+                    SmallAction("Vertical") { state.flipActiveGroup(horizontal = false) }
+                }
+            }
+            Text(
+                text = "Position, size, rotate and flip act on every layer in this group together, like a Blender Grease Pencil object.",
+                fontSize = 10.sp,
+                color = Blender.textFaint,
+                modifier = Modifier.padding(top = 3.dp),
+            )
+        }
+    }
+
     val maskCandidates = state.document.layers.asReversed().filter {
         !it.isReference && it.id != layer.id
     }
@@ -1045,7 +1134,11 @@ private fun LayerGroupRow(
     name: String,
     count: Int,
     collapsed: Boolean,
+    visible: Boolean,
+    locked: Boolean,
     onToggle: () -> Unit,
+    onToggleVisible: () -> Unit,
+    onToggleLocked: () -> Unit,
     onDelete: () -> Unit,
 ) {
     Row(
@@ -1066,11 +1159,31 @@ private fun LayerGroupRow(
         Text(
             text = name,
             fontSize = 11.sp,
-            color = Blender.text,
+            color = if (visible) Blender.text else Blender.textFaint,
             modifier = Modifier.weight(1f),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
+        Box(
+            modifier = Modifier.size(20.dp).clickable(onClick = onToggleVisible),
+            contentAlignment = Alignment.Center,
+        ) {
+            CosmosIcon(
+                glyph = if (visible) Glyph.EYE else Glyph.EYE_OFF,
+                modifier = Modifier.size(12.dp),
+                tint = if (visible) Blender.textDim else Blender.warning,
+            )
+        }
+        Box(
+            modifier = Modifier.size(20.dp).clickable(onClick = onToggleLocked),
+            contentAlignment = Alignment.Center,
+        ) {
+            CosmosIcon(
+                glyph = if (locked) Glyph.LOCK else Glyph.UNLOCK,
+                modifier = Modifier.size(11.dp),
+                tint = if (locked) Blender.warning else Blender.textDim,
+            )
+        }
         Text(text = "$count", fontSize = 9.sp, color = Blender.textFaint)
         Box(
             modifier = Modifier.size(18.dp).clickable(onClick = onDelete),
