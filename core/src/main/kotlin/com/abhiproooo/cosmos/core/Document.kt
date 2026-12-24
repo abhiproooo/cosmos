@@ -829,6 +829,19 @@ data class Document(
             editDrawing(layerId, frame) { emptyList() }
         }
 
+    /** Inserts or replaces the opacity key at [frame]. */
+    fun insertOpacityKey(layerId: Long, frame: Int): Document =
+        updateLayer(layerId) { layer ->
+            val keys = layer.opacityKeys.filterNot { it.frame == frame } +
+                OpacityKey(frame, layer.opacityAt(frame))
+            layer.copy(opacityKeys = keys.sortedBy { it.frame })
+        }
+
+    fun deleteOpacityKey(layerId: Long, frame: Int): Document =
+        updateLayer(layerId) { layer ->
+            layer.copy(opacityKeys = layer.opacityKeys.filterNot { it.frame == frame })
+        }
+
     fun removeStrokes(
         ids: Set<Long>,
         layerId: Long = activeLayer?.id ?: -1L,
