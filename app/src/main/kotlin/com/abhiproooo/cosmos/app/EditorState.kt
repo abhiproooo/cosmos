@@ -1316,7 +1316,7 @@ class EditorState {
 
     /** Inserts a curve primitive in the middle of the viewport. */
     fun addCurvePrimitive(primitive: CurvePrimitive) {
-        curve.addPrimitive(primitive, viewCenterWorld, PRIMITIVE_RADIUS)
+        curve.addPrimitive(primitive, viewCenterWorld, 120f)
         refreshCurveWeldTargets()
     }
 
@@ -2031,25 +2031,23 @@ class EditorState {
 
     fun renameMaterial(id: Long, name: String) {
         val result = document.renameMaterial(id, name)
-        when (result) {
-            is RenameResult.Renamed => {
-                mutate { doc ->
-                    // Rename was already validated; apply the copy.
-                    val idx = doc.materials.indexOfFirst { it.id == id }
-                    if (idx >= 0) {
-                        val next = doc.materials.toMutableList()
-                        next[idx] = doc.materials[idx].copy(name = result.newName)
-                        doc.copy(materials = next)
-                    } else {
-                        doc
-                    }
-                }
-                notice = "Renamed to ${result.newName}"
+        if (result !is RenameResult.Renamed) {
+            when (result) {
+                is RenameResult.NoChange => {}
+                is RenameResult.Empty => notice = result.reason
+                is RenameResult.Duplicate => notice = "A material named ${result.existingName} already exists"
             }
-            is RenameResult.NoChange => {}
-            is RenameResult.Empty => notice = result.reason
-            is RenameResult.Duplicate => notice = "A material named ${result.existingName} already exists"
+            return
         }
+        mutate { doc ->
+            val idx = doc.materials.indexOfFirst { it.id == id }
+            if (idx >= 0) {
+                val next = doc.materials.toMutableList()
+                next[idx] = doc.materials[idx].copy(name = result.newName)
+                doc.copy(materials = next)
+            }
+        }
+        notice = "Renamed to ${result.newName}"
     }
 
     // ---------------------------------------------------- object material slots
