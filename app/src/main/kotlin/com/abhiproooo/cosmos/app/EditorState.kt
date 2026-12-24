@@ -218,6 +218,10 @@ class EditorState {
     var fillLoop by mutableStateOf<List<Vec2>>(emptyList())
         private set
 
+    fun setFillLoop(loop: List<Vec2>) {
+        fillLoop = loop
+    }
+
     var interpolateAllLayers by mutableStateOf(false)
     var interpolateOnlySelected by mutableStateOf(false)
     var interpolateExcludeBreakdowns by mutableStateOf(true)
