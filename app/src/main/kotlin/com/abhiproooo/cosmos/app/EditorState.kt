@@ -214,6 +214,10 @@ class EditorState {
     var fillPreview by mutableStateOf<List<Vec2>?>(null)
         private set
 
+    /** Free loop being drawn with the Fill tool (world points), for the live overlay. */
+    var fillLoop by mutableStateOf<List<Vec2>>(emptyList())
+        private set
+
     var interpolateAllLayers by mutableStateOf(false)
     var interpolateOnlySelected by mutableStateOf(false)
     var interpolateExcludeBreakdowns by mutableStateOf(true)
@@ -1777,7 +1781,14 @@ class EditorState {
     // ------------------------------------------------------------ materials
 
     fun setActiveMaterial(id: Long) {
-        if (document.material(id) != null) activeMaterialId = id
+        val material = document.material(id) ?: return
+        activeMaterialId = id
+        // Ensure the material lives in the active object's slots so new
+        // strokes resolve to it through the slot index.
+        val obj = activeObject()
+        if (obj != null && id !in obj.materialIds) {
+            rewriteActiveObjectSlots { ids, _ -> ids + id }
+        }
     }
 
     fun cycleMaterial(delta: Int) {
@@ -1818,6 +1829,11 @@ class EditorState {
         val id = nextMaterialId++
         val copy = base.copy(id = id, name = "Material $id")
         mutate { it.addMaterial(copy) }
+        // New material must live in the active object's slots, otherwise new
+        // strokes fall back to slot 0 and never use it.
+        if (activeObject() != null && id !in activeObject()!!.materialIds) {
+            rewriteActiveObjectSlots { ids, _ -> ids + id }
+        }
         activeMaterialId = id
         notice = "Created ${copy.name}"
     }
@@ -2759,6 +2775,71 @@ class EditorState {
         return true
     }
 
+    /**
+     * Blender-style free loop fill: the user draws a closed loop with the
+     * cursor/finger and Blender fills the enclosed area with the active
+     * material's fill color. No existing stroke boundary is needed — the
+     * drawn loop becomes the fill outline itself.
+     *
+     * [loop] is the world-space points the user drew. It is closed (first
+     * point repeated at the end) if the start and end are close enough.
+     */
+    fun createFillLoop(loop: List<Vec2>): Boolean {
+        val layer = activeLayer() ?: return false
+        if (layerLocked(layer)) {
+            notice = "Layer is locked"
+            return false
+        }
+        if (layer.isReference) {
+            notice = "Reference layer — draw on a drawing layer"
+            return false
+        }
+        val material = activeMaterial() ?: return false
+        if (material.locked) {
+            notice = "Material is locked"
+            return false
+        }
+        if (loop.size < 3) {
+            notice = "Draw a loop with at least 3 points"
+            return false
+        }
+        val pts = loop.toMutableList()
+        // Close the loop if start and end are close enough.
+        val first = pts.first()
+        val last = pts.last()
+        val dx = first.x - last.x
+        val dy = first.y - last.y
+        if (dx * dx + dy * dy > 16f) {
+            pts.add(first)
+        }
+        if (pts.size < 4) {
+            notice = "Loop too small to fill"
+            return false
+        }
+        val points = pts.map { StrokePoint(Vec3(it.x, it.y, 0f), 1f) }
+        val fill = Stroke(
+            id = newStrokeId(),
+            points = points,
+            settings = com.abhiproooo.cosmos.core.StrokeSettings(
+                width = 0f,
+                colorArgb = material.fillColorArgb,
+            ),
+            materialSlot = activeMaterialSlot(),
+            closed = true,
+            fillOnly = true,
+        )
+        mutate { doc ->
+            doc.editDrawing(layer.id, currentFrame) { strokes ->
+                val list = strokes.toMutableList()
+                list.add(fill)
+                list
+            }
+        }
+        fillLoop = emptyList()
+        notice = "Filled loop with ${material.name}"
+        return true
+    }
+
     /** Eyedropper: adopts the material of the topmost stroke near [world]. */
     fun pickMaterialAt(world: Vec2, radius: Float): Boolean {
         val layer = activeLayer() ?: return false
@@ -3235,14 +3316,19 @@ class EditorState {
         }
         val lassoX = FloatArray(ring.size) { ring[it].x }
         val lassoY = FloatArray(ring.size) { ring[it].y }
-        val result = NativeLib.trimStrokes(
-            strokes = before,
-            lassoX = lassoX,
-            lassoY = lassoY,
-            threshold = trimThreshold.coerceAtLeast(0f),
-            flatCaps = trimFlatCaps,
-            locked = { it -> materialForStroke(layer, it)?.locked == true },
-        ).map { s -> s.copy(id = newStrokeId(), curve = null, smooth = false) }
+        val result = try {
+            NativeLib.trimStrokes(
+                strokes = before,
+                lassoX = lassoX,
+                lassoY = lassoY,
+                threshold = trimThreshold.coerceAtLeast(0f),
+                flatCaps = trimFlatCaps,
+                locked = { it -> materialForStroke(layer, it)?.locked == true },
+            )
+        } catch (e: Exception) {
+            notice = "Trim failed: ${e.message}"
+            return
+        }.map { s -> s.copy(id = newStrokeId(), curve = null, smooth = false) }
         // Fills are separate objects in Cosmos. Drop a fill once its outline
         // has been trimmed, instead of leaving a stale filled shape behind.
         val outlinePoints = result.filterNot { it.fillOnly }.map { it.points }.toSet()
@@ -3276,18 +3362,23 @@ class EditorState {
             if (before.isEmpty()) continue
             val lassoX = FloatArray(ring.size) { ring[it].x }
             val lassoY = FloatArray(ring.size) { ring[it].y }
-            val result = NativeLib.carveStrokes(
-                strokes = before,
-                lassoX = lassoX,
-                lassoY = lassoY,
-                fills = { stroke ->
-                    stroke.fillOnly || materialForStroke(layer, stroke)?.fillEnabled == true
-                },
-                outlines = { stroke ->
-                    materialForStroke(layer, stroke)?.strokeEnabled == true
-                },
-                locked = { it -> materialForStroke(layer, it)?.locked == true },
-            ).map { s -> s.copy(id = newStrokeId(), curve = null, smooth = false) }
+            val result = try {
+                NativeLib.carveStrokes(
+                    strokes = before,
+                    lassoX = lassoX,
+                    lassoY = lassoY,
+                    fills = { stroke ->
+                        stroke.fillOnly || materialForStroke(layer, stroke)?.fillEnabled == true
+                    },
+                    outlines = { stroke ->
+                        materialForStroke(layer, stroke)?.strokeEnabled == true
+                    },
+                    locked = { it -> materialForStroke(layer, it)?.locked == true },
+                )
+            } catch (e: Exception) {
+                notice = "Carve failed: ${e.message}"
+                return
+            }.map { s -> s.copy(id = newStrokeId(), curve = null, smooth = false) }
             if (result != before) edited.add(layer.id to result)
         }
 

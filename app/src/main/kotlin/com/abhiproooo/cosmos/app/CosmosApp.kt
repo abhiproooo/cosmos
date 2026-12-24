@@ -311,7 +311,8 @@ fun CosmosApp(state: EditorState) {
 private fun SelectionOverlay(state: EditorState, worldToScreen: (Vec2) -> Vec2) {
     val polygon = state.marquee
     val fillPreview = state.fillPreview
-    if (polygon == null && fillPreview == null) return
+    val fillLoop = state.fillLoop
+    if (polygon == null && fillPreview == null && fillLoop.isEmpty()) return
     val cutting = state.activeTool == Tool.TRIM || state.activeTool == Tool.CARVER
     Canvas(modifier = Modifier.fillMaxSize()) {
         if (fillPreview != null && fillPreview.size >= 2) {
@@ -329,6 +330,24 @@ private fun SelectionOverlay(state: EditorState, worldToScreen: (Vec2) -> Vec2) 
                 style = Stroke(
                     width = 1.4.dp.toPx(),
                     pathEffect = PathEffect.dashPathEffect(floatArrayOf(5f, 4f)),
+                ),
+            )
+        }
+        // Free loop fill preview: the loop the user is drawing with Fill.
+        if (fillLoop.size >= 2) {
+            val path = Path()
+            val first = worldToScreen(fillLoop[0])
+            path.moveTo(first.x, first.y)
+            for (i in 1 until fillLoop.size) {
+                val p = worldToScreen(fillLoop[i])
+                path.lineTo(p.x, p.y)
+            }
+            drawPath(
+                path = path,
+                color = Blender.accent.copy(alpha = 0.6f),
+                style = Stroke(
+                    width = 1.4.dp.toPx(),
+                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 4f)),
                 ),
             )
         }

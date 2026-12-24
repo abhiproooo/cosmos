@@ -82,6 +82,9 @@ class CanvasView(
     private var lastSpan = 0f
     private var lastFillPreview: Vec2? = null
 
+    /** Free loop fill: points captured while dragging with the Fill tool. */
+    private var fillLoopPoints = ArrayList<Vec2>()
+
     init {
         setEGLContextClientVersion(3)
         // RGBA8888 instead of the default RGB565, so layer blending and the
@@ -242,8 +245,12 @@ class CanvasView(
             Tool.SHAPE_CURVE -> beginCurveInput(event, world)
             Tool.ERASE -> state.eraseAt(world, eraseRadius())
             Tool.FILL -> {
+                // Free loop fill: start capturing the loop the user draws.
+                fillLoopPoints.clear()
+                fillLoopPoints.add(world)
+                state.fillLoop = listOf(world)
+                state.clearFillPreview()
                 lastFillPreview = null
-                previewFill(world)
             }
             Tool.EYEDROPPER -> state.pickMaterialAt(world, 14f / camera.zoom)
             Tool.CURSOR -> state.cursorWorld = world
@@ -308,7 +315,21 @@ class CanvasView(
             Tool.BRUSH -> appendFreehand(event)
             Tool.SHAPE_CURVE -> updateCurveInput(event, world)
             Tool.ERASE -> state.eraseAt(world, eraseRadius())
-            Tool.FILL -> previewFill(world)
+            Tool.FILL -> {
+                // Record the loop the user is drawing; only add a point if
+                // the finger moved far enough to avoid jitter.
+                val last = fillLoopPoints.lastOrNull()
+                if (last == null) {
+                    fillLoopPoints.add(world)
+                } else {
+                    val dx = world.x - last.x
+                    val dy = world.y - last.y
+                    if (dx * dx + dy * dy > 4f) {
+                        fillLoopPoints.add(world)
+                    }
+                }
+                state.fillLoop = fillLoopPoints
+            }
             Tool.CURSOR -> state.cursorWorld = world
             Tool.SELECT_TWEAK -> {
                 if (!state.editMode) {
@@ -366,7 +387,22 @@ class CanvasView(
             Tool.CARVER -> commitCutLasso(trim = false)
             Tool.INTERPOLATE -> state.commitInterpolation()
             Tool.FILL -> {
-                state.fillAt(world)
+                // If the user dragged a loop, fill it directly; otherwise do
+                // the classic tap-to-fill region under the cursor.
+                if (fillLoopPoints.size >= 3) {
+                    val dx = fillLoopPoints.first().x - fillLoopPoints.last().x
+                    val dy = fillLoopPoints.first().y - fillLoopPoints.last().y
+                    val dragged = dx * dx + dy * dy > 64f || fillLoopPoints.size > 3
+                    if (dragged) {
+                        state.createFillLoop(fillLoopPoints)
+                    } else {
+                        state.fillAt(world)
+                    }
+                } else {
+                    state.fillAt(world)
+                }
+                state.fillLoop = emptyList()
+                fillLoopPoints.clear()
                 state.clearFillPreview()
                 lastFillPreview = null
             }

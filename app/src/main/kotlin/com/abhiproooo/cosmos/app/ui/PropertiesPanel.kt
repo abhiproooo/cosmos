@@ -754,6 +754,7 @@ private fun MaterialTab(state: EditorState) {
                 val present = m.id in slots
                 MenuRow(
                     label = m.name,
+                    preview = m.strokeColorArgb,
                     checked = present,
                     enabled = !present,
                     onClick = {

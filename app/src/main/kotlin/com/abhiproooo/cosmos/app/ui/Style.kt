@@ -134,6 +134,7 @@ fun MenuRow(
     shortcut: String? = null,
     checked: Boolean = false,
     enabled: Boolean = true,
+    preview: Int? = null,
     onClick: () -> Unit,
 ) {
     Row(
@@ -143,6 +144,14 @@ fun MenuRow(
             .padding(horizontal = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        preview?.let { color ->
+            Box(
+                modifier = Modifier
+                    .size(14.dp)
+                    .background(Color(color), CircleShape)
+                    .border(1.dp, Blender.border, CircleShape),
+            )
+        }
         Box(modifier = Modifier.size(16.dp)) {
             if (checked) {
                 CosmosIcon(Glyph.CHECK, modifier = Modifier.size(13.dp), tint = Blender.accentText)
