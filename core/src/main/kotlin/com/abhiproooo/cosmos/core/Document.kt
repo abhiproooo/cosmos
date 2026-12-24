@@ -246,6 +246,9 @@ data class Document(
     fun collectionsOf(obj: GpObject): List<LayerCollection> =
         obj.collectionIds.mapNotNull(::collection)
 
+    /** The first collection [obj] belongs to, or null if it belongs to none. */
+    fun collectionOf(obj: GpObject): LayerCollection? = collectionsOf(obj).firstOrNull()
+
     /** Whether [obj] is a member of [collectionId], directly or via nesting. */
     fun isObjectInCollection(obj: GpObject, collectionId: Long): Boolean =
         collectionChainsOf(obj).any { chain -> chain.any { it.id == collectionId } }

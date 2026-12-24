@@ -110,7 +110,7 @@ fun CosmosApp(state: EditorState) {
     }
 
     /** Shares [file] through the system share sheet. Must be called on the main thread. */
-    private fun shareFile(file: File, mimeType: String, title: String) {
+    fun shareFile(file: File, mimeType: String, title: String) {
         val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
         val intent = Intent(Intent.ACTION_SEND).apply {
             type = mimeType

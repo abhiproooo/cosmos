@@ -891,7 +891,6 @@ private fun MaterialTab(state: EditorState) {
 }
 
 @Composable
-@Composable
 private fun MaterialSlotRow(
     material: Material,
     selected: Boolean,

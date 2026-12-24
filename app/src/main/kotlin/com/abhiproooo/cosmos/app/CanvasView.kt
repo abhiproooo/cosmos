@@ -1062,9 +1062,10 @@ class CanvasView(
         val bytes = ByteArray(w * h * 4)
         val mainHandler = Handler(Looper.getMainLooper())
         queueEvent {
+            val buffer = java.nio.ByteBuffer.wrap(bytes)
             GLES30.glReadPixels(
                 0, 0, w, h,
-                GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, bytes,
+                GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, buffer,
             )
             // Convert RGBA bytes to ARGB ints, flipping vertically because GL's
             // origin is bottom-left while a bitmap's is top-left.
@@ -1074,10 +1075,10 @@ class CanvasView(
                 val srcRow = (h - 1 - y) * w * 4
                 for (x in 0 until w) {
                     val base = srcRow + x * 4
-                    val r = bytes[base] and 0xFF
-                    val g = bytes[base + 1] and 0xFF
-                    val b = bytes[base + 2] and 0xFF
-                    val a = bytes[base + 3] and 0xFF
+                    val r = bytes[base].toInt() and 0xFF
+                    val g = bytes[base + 1].toInt() and 0xFF
+                    val b = bytes[base + 2].toInt() and 0xFF
+                    val a = bytes[base + 3].toInt() and 0xFF
                     ints[idx] = (a shl 24) or (r shl 16) or (g shl 8) or b
                     idx++
                 }
