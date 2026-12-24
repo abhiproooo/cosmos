@@ -7,6 +7,7 @@ import com.abhiproooo.cosmos.core.Layer
 import com.abhiproooo.cosmos.core.LayerBlendMode
 import com.abhiproooo.cosmos.core.LayerMask
 import com.abhiproooo.cosmos.core.LineType
+import com.abhiproooo.cosmos.core.Mat4
 import com.abhiproooo.cosmos.core.MAX_LAYER_MASKS
 import com.abhiproooo.cosmos.core.Material
 import com.abhiproooo.cosmos.core.OnionSkinSettings
