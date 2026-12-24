@@ -2186,40 +2186,34 @@ class EditorState {
             return false
         }
         val id = (document.materialGroups.maxOfOrNull { it.id } ?: 99L) + 1L
-        mutate { doc ->
-            doc.copy(materialGroups = doc.materialGroups + MaterialGroup(id, clean))
-        }
+        val doc = document.copy(
+            materialGroups = document.materialGroups + MaterialGroup(id, clean),
+        )
+        mutate { doc }
         notice = "Group $clean created"
         return true
     }
 
     fun renameMaterialGroup(groupId: Long, name: String): Boolean {
         val clean = name.trim().take(64).ifEmpty { "Group" }
-        mutate { doc ->
-            val idx = doc.materialGroups.indexOfFirst { it.id == groupId }
-            if (idx < 0) return doc
-            if (doc.materialGroups[idx].name.equals(clean, ignoreCase = true)) return doc
-            val groups = doc.materialGroups.toMutableList()
-            groups[idx] = MaterialGroup(groupId, clean)
-            doc.copy(materialGroups = groups)
-        }
+        val doc = document.copy(
+            materialGroups = document.materialGroups.mapIndexed { i, g ->
+                if (g.id == groupId) MaterialGroup(g.id, clean) else g
+            },
+        )
+        mutate { doc }
         notice = "Group renamed to $clean"
         return true
     }
 
     fun deleteMaterialGroup(groupId: Long): Boolean {
-        mutate { doc ->
-            val idx = doc.materialGroups.indexOfFirst { it.id == groupId }
-            if (idx < 0) return doc
-            // Ungroup materials referencing this group.
-            val next = doc.copy(
-                materials = doc.materials.map {
-                    if (it.groupId == groupId) it.copy(groupId = null) else it
-                },
-                materialGroups = doc.materialGroups.filter { it.id != groupId },
-            )
-            next
-        }
+        val doc = document.copy(
+            materials = document.materials.map {
+                if (it.groupId == groupId) it.copy(groupId = null) else it
+            },
+            materialGroups = document.materialGroups.filter { it.id != groupId },
+        )
+        mutate { doc }
         notice = "Group deleted — materials ungrouped"
         return true
     }
@@ -2227,13 +2221,12 @@ class EditorState {
     fun setMaterialGroup(materialId: Long, groupId: Long?): Boolean {
         if (document.material(materialId) == null) return false
         if (groupId != null && document.materialGroups.none { it.id == groupId }) return false
-        mutate { doc ->
-            val idx = doc.materials.indexOfFirst { it.id == materialId }
-            if (idx < 0) return doc
-            val mats = doc.materials.toMutableList()
-            mats[idx] = doc.materials[idx].copy(groupId = groupId)
-            doc.copy(materials = mats)
-        }
+        val doc = document.copy(
+            materials = document.materials.mapIndexed { i, m ->
+                if (m.id == materialId) m.copy(groupId = groupId) else m
+            },
+        )
+        mutate { doc }
         return true
     }
 
@@ -2241,13 +2234,12 @@ class EditorState {
         val material = document.material(materialId) ?: return false
         val normalized = tags.map { it.trim().lowercase().take(16) }.filter { it.isNotEmpty() }.take(8).toSet()
         if (normalized == material.tags) return false
-        mutate { doc ->
-            val idx = doc.materials.indexOfFirst { it.id == materialId }
-            if (idx < 0) return doc
-            val mats2 = doc.materials.toMutableList()
-            mats2[idx] = doc.materials[idx].copy(tags = normalized)
-            doc.copy(materials = mats2)
-        }
+        val doc = document.copy(
+            materials = document.materials.mapIndexed { i, m ->
+                if (m.id == materialId) m.copy(tags = normalized) else m
+            },
+        )
+        mutate { doc }
         return true
     }
 
