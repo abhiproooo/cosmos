@@ -1515,16 +1515,6 @@ class EditorState {
         document.material(activeMaterialId) ?: document.materials.firstOrNull()
 
     /**
-     * Slot index of the active material in the active object's ordered slots,
-     * or 0 when the material is not one of the object's slots (falls back to
-     * the first slot, which the default object guarantees is valid).
-     */
-    fun activeMaterialSlot(): Int {
-        val obj = activeObject() ?: return 0
-        return obj.materialIds.indexOfFirst { it == activeMaterialId }.coerceAtLeast(0)
-    }
-
-    /**
      * The material [stroke] resolves to through its owning object's ordered
      * slots, within [layer]'s object context.
      */
@@ -1632,8 +1622,6 @@ class EditorState {
         notice = "Assigned ${material.name} to $pending stroke(s)"
         return true
     }
-
-    fun newStrokeId(): Long = nextStrokeId++
 
     fun newStrokeId(): Long = nextStrokeId++
 
