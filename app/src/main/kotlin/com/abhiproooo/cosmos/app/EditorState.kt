@@ -3309,7 +3309,7 @@ class EditorState {
                 val (a, b) = segmentEndpoints(stroke, seg)
                 val pa = pts.getOrNull(a)?.position ?: continue
                 val pb = pts.getOrNull(b)?.position ?: continue
-                val mid = Vec3((pa.x + pb.x) * 0.5f, (pa.y + pb.y) * 0.5f, (pa.z + pb.z) * 0.5f)
+                val mid = (pa + pb) * 0.5f
                 if ((inside(pa) && inside(pb)) || inside(mid)) {
                     segments.add(seg)
                     endpoints.add(a)
