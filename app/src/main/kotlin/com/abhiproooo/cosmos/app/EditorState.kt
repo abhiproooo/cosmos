@@ -2082,14 +2082,19 @@ class EditorState {
             .distinct()
         if (next == current) return false to null
         val removedIndex = current.indexOfFirst { it !in next }
-        val (doc, notice) = if (removedIndex >= 0) {
-            document.removeMaterialSlot(obj.id, removedIndex)
+        val doc: Document
+        val notice: String?
+        if (removedIndex >= 0) {
+            val removed = document.removeMaterialSlot(obj.id, removedIndex)
+            doc = removed
+            notice = null
         } else {
-            document.copy(
+            doc = document.copy(
                 objects = document.objects.map {
                     if (it.id == obj.id) it.copy(materialIds = next) else it
                 },
-            } to null
+            )
+            notice = null
         }
         mutate { doc }
         return true to notice
