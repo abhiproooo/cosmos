@@ -1,10 +1,12 @@
 package com.abhiproooo.cosmos.app
 
 import android.content.Context
+import android.content.Intent
 import android.graphics.BitmapFactory
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.FileProvider
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -107,6 +109,46 @@ fun CosmosApp(state: EditorState) {
         }
     }
 
+    /** Shares [file] through the system share sheet. Must be called on the main thread. */
+    private fun shareFile(file: File, mimeType: String, title: String) {
+        val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = mimeType
+            putExtra(Intent.EXTRA_STREAM, uri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        context.startActivity(Intent.createChooser(intent, title))
+    }
+
+    /** Shares the current saved .cosmos project file through the system share sheet. */
+    fun shareProject() {
+        state.commitPendingEdits()
+        val id = state.projectId ?: return
+        scope.launch {
+            val file = withContext(Dispatchers.IO) { store.projectFile(id) }
+            if (file != null) {
+                // Share must run on the main thread.
+                withContext(Dispatchers.Main) {
+                    shareFile(file, "application/json", "Share Cosmos project")
+                }
+            } else {
+                state.notice = "Nothing to share yet — save the project first"
+            }
+        }
+    }
+
+    /** Exports the current frame as a PNG and shares it through the system share sheet. */
+    fun exportPng() {
+        state.commitPendingEdits()
+        canvasView.capturePng { file ->
+            if (file != null) {
+                shareFile(file, "image/png", "Share Cosmos image")
+            } else {
+                state.notice = "Could not export image"
+            }
+        }
+    }
+
     LaunchedEffect(Unit) {
         val restored = withContext(Dispatchers.IO) { store.loadSession() }
         if (restored != null) {
@@ -172,6 +214,8 @@ fun CosmosApp(state: EditorState) {
                 if (state.projectId == null) showSaveAs = true else saveProject(state.projectName, asNew = false)
             },
             onSaveAs = { showSaveAs = true },
+            onShareProject = { shareProject() },
+            onExportImage = { exportPng() },
             onOpenGallery = { showGallery = true },
         )
         ViewportHeader(state = state, canvas = { canvasView })

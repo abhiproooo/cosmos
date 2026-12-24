@@ -60,6 +60,8 @@ enum class Glyph {
     ARROW_UP,
     ARROW_DOWN,
     COSMOS_LOGO,
+    SHARE,
+    EXPORT,
 }
 
 @Composable
@@ -464,6 +466,26 @@ private fun DrawScope.drawGlyph(glyph: Glyph, tint: Color, s: Float, w: Float) {
             circle(0.26f, 0.5f, 0.05f, filled = true)
             circle(0.5f, 0.5f, 0.05f, filled = true)
             circle(0.74f, 0.5f, 0.05f, filled = true)
+        }
+
+        Glyph.SHARE -> {
+            // Three nodes connected like a share graph.
+            circle(0.26f, 0.28f, 0.055f, filled = true)
+            circle(0.74f, 0.28f, 0.055f, filled = true)
+            circle(0.50f, 0.72f, 0.055f, filled = true)
+            line(0.32f, 0.34f, 0.68f, 0.34f, w * 0.9f)
+            line(0.38f, 0.44f, 0.50f, 0.66f, w * 0.9f)
+            line(0.62f, 0.44f, 0.50f, 0.66f, w * 0.9f)
+            line(0.50f, 0.66f, 0.78f, 0.90f, w * 1.1f)
+            line(0.50f, 0.66f, 0.22f, 0.90f, w * 1.1f)
+        }
+
+        Glyph.EXPORT -> {
+            // A frame with an arrow leaving it toward the top right.
+            rect(0.16f, 0.16f, 0.68f, 0.68f)
+            line(0.52f, 0.52f, 0.72f, 0.32f, w * 1.1f)
+            line(0.72f, 0.32f, 0.82f, 0.22f, w * 1.1f)
+            line(0.72f, 0.32f, 0.82f, 0.42f, w * 1.1f)
         }
 
         Glyph.COSMOS_LOGO -> {

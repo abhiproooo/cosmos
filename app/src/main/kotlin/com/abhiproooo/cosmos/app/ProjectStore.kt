@@ -51,6 +51,13 @@ class ProjectStore(context: Context) {
         return runCatching { StoredProject(id, ProjectCodec.decode(file.readText())) }.getOrNull()
     }
 
+    /** The saved project file for [id], or null when it does not exist. */
+    fun projectFile(id: String): File? {
+        if (!safeId(id)) return null
+        val file = fileFor(id)
+        return if (file.isFile) file else null
+    }
+
     /** All saved projects, newest first. Corrupt files are skipped. */
     fun list(): List<StoredProject> {
         val files = dir.listFiles { file -> file.isFile && file.name.endsWith(EXT) }

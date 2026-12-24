@@ -49,6 +49,8 @@ fun TopBar(
     onImportImage: () -> Unit,
     onSave: () -> Unit,
     onSaveAs: () -> Unit,
+    onShareProject: () -> Unit,
+    onExportImage: () -> Unit,
     onOpenGallery: () -> Unit,
 ) {
     Row(
@@ -72,6 +74,9 @@ fun TopBar(
             MenuRow("Open Gallery…", onClick = { close(); onOpenGallery() })
             MenuRow("Save Project", shortcut = state.projectName, onClick = { close(); onSave() })
             MenuRow("Save As…", onClick = { close(); onSaveAs() })
+            MenuSeparator()
+            MenuRow("Share Project…", onClick = { close(); onShareProject() })
+            MenuRow("Export Image…", enabled = state.document.layers.any { it.strokes.isNotEmpty() || it.drawings.isNotEmpty() }, onClick = { close(); onExportImage() })
             MenuSeparator()
             MenuRow("New Layer", onClick = { close(); state.addLayer() })
             MenuRow("New Material", onClick = { close(); state.addMaterial() })

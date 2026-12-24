@@ -2,8 +2,11 @@ package com.abhiproooo.cosmos.app
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.graphics.Bitmap
 import android.opengl.GLES30
 import android.opengl.GLSurfaceView
+import android.os.Handler
+import android.os.Looper
 import android.view.MotionEvent
 import com.abhiproooo.cosmos.core.Mat4
 import com.abhiproooo.cosmos.core.CurveStroke
@@ -16,6 +19,7 @@ import com.abhiproooo.cosmos.core.Vec2
 import com.abhiproooo.cosmos.core.Vec3
 import com.abhiproooo.cosmos.core.expandedPoints
 import com.abhiproooo.cosmos.render.gl.CanvasRenderer
+import java.io.File
 import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.opengles.GL10
 import kotlin.math.abs
@@ -1040,6 +1044,52 @@ class CanvasView(
                 cy - surfaceHeight * 0.5f / zoom,
             )
             syncViewCenter()
+        }
+    }
+
+    /**
+     * Reads the current GL frame and writes it as a PNG to the cache dir, then
+     * calls [callback] with the resulting file (or null on failure). The pixel
+     * read happens on the render thread; the callback runs on the main thread.
+     */
+    fun capturePng(callback: (File?) -> Unit) {
+        val w = surfaceWidth
+        val h = surfaceHeight
+        if (w <= 0 || h <= 0) {
+            callback(null)
+            return
+        }
+        val bytes = ByteArray(w * h * 4)
+        val mainHandler = Handler(Looper.getMainLooper())
+        queueEvent {
+            GLES30.glReadPixels(
+                0, 0, w, h,
+                GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, bytes,
+            )
+            // Convert RGBA bytes to ARGB ints, flipping vertically because GL's
+            // origin is bottom-left while a bitmap's is top-left.
+            val ints = IntArray(w * h)
+            var idx = 0
+            for (y in 0 until h) {
+                val srcRow = (h - 1 - y) * w * 4
+                for (x in 0 until w) {
+                    val base = srcRow + x * 4
+                    val r = bytes[base] and 0xFF
+                    val g = bytes[base + 1] and 0xFF
+                    val b = bytes[base + 2] and 0xFF
+                    val a = bytes[base + 3] and 0xFF
+                    ints[idx] = (a shl 24) or (r shl 16) or (g shl 8) or b
+                    idx++
+                }
+            }
+            val bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+            bitmap.setPixels(ints, 0, w, 0, 0, w, h)
+            val file = File(context.cacheDir, "cosmos-export-${System.currentTimeMillis()}.png")
+            file.outputStream().use { out ->
+                bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
+            }
+            bitmap.recycle()
+            mainHandler.post { callback(file) }
         }
     }
 
