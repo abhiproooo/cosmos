@@ -2045,6 +2045,8 @@ class EditorState {
                 val next = doc.materials.toMutableList()
                 next[idx] = doc.materials[idx].copy(name = result.newName)
                 doc.copy(materials = next)
+            } else {
+                doc
             }
         }
         notice = "Renamed to ${result.newName}"
