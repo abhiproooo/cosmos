@@ -2036,6 +2036,7 @@ class EditorState {
                 is RenameResult.NoChange => {}
                 is RenameResult.Empty => notice = result.reason
                 is RenameResult.Duplicate => notice = "A material named ${result.existingName} already exists"
+                else => {}
             }
             return
         }
