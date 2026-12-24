@@ -660,46 +660,6 @@ data class Document(
 
     // --- Material groups ---
 
-    fun addMaterialGroup(name: String): MaterialGroup {
-        val clean = name.trim().take(64).ifEmpty { "Group" }
-        val id = (materialGroups.maxOfOrNull { it.id } ?: 99L) + 1L
-        val group = MaterialGroup(id, clean)
-        // The actual copy is done by EditorState.
-        return group
-    }
-
-    fun renameMaterialGroup(groupId: Long, name: String): Boolean {
-        val index = materialGroups.indexOfFirst { it.id == groupId }
-        if (index < 0) return false
-        val clean = name.trim().take(64).ifEmpty { "Group" }
-        if (clean.equals(materialGroups[index].name, ignoreCase = true)) return false
-        // Actual copy done by EditorState.
-        return true
-    }
-
-    fun deleteMaterialGroup(groupId: Long): Boolean {
-        val index = materialGroups.indexOfFirst { it.id == groupId }
-        if (index < 0) return false
-        // Ungroup materials referencing this group (actual copy done by EditorState).
-        val hasMaterials = materials.any { it.groupId == groupId }
-        return true
-    }
-
-    fun setMaterialGroup(materialId: Long, groupId: Long?): Boolean {
-        if (material(materialId) == null) return false
-        if (groupId != null && materialGroups.none { it.id == groupId }) return false
-        // Actual copy done by EditorState.
-        return true
-    }
-
-    fun setMaterialTags(materialId: Long, tags: Set<String>): Boolean {
-        val material = material(materialId) ?: return false
-        val normalized = tags.map { it.trim().lowercase().take(16) }.filter { it.isNotEmpty() }.take(8).toSet()
-        if (normalized == material.tags) return false
-        // Actual copy done by EditorState.
-        return true
-    }
-
     /**
      * Returns the set of geometry keys (stroke ids) whose mesh cache should be
      * invalidated when [materialId] changes. Covers committed strokes across

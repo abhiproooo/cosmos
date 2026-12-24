@@ -2225,7 +2225,7 @@ class EditorState {
     }
 
     fun setMaterialGroup(materialId: Long, groupId: Long?): Boolean {
-        if (document.material(id: materialId) == null) return false
+        if (document.material(materialId) == null) return false
         if (groupId != null && document.materialGroups.none { it.id == groupId }) return false
         mutate { doc ->
             val idx = doc.materials.indexOfFirst { it.id == materialId }
@@ -2238,7 +2238,7 @@ class EditorState {
     }
 
     fun setMaterialTags(materialId: Long, tags: Set<String>): Boolean {
-        val material = document.material(id: materialId) ?: return false
+        val material = document.material(materialId) ?: return false
         val normalized = tags.map { it.trim().lowercase().take(16) }.filter { it.isNotEmpty() }.take(8).toSet()
         if (normalized == material.tags) return false
         mutate { doc ->
@@ -2698,16 +2698,6 @@ class EditorState {
                     if (it.id == id) it.copy(name = clean) else it
                 },
             )
-        }
-        notice = "Renamed to $clean"
-    }
-
-    fun renameMaterial(id: Long, name: String) {
-        val clean = name.trim().take(64)
-        if (clean.isEmpty() || document.material(id) == null) return
-        if (document.material(id)?.name == clean) return
-        mutate { doc ->
-            doc.updateMaterial(id) { it.copy(name = clean) }
         }
         notice = "Renamed to $clean"
     }
