@@ -2031,26 +2031,24 @@ class EditorState {
 
     fun renameMaterial(id: Long, name: String) {
         val result = document.renameMaterial(id, name)
-        if (result !is RenameResult.Renamed) {
-            when (result) {
-                is RenameResult.NoChange => {}
-                is RenameResult.Empty => notice = result.reason
-                is RenameResult.Duplicate => notice = "A material named ${result.existingName} already exists"
-                else => {}
+        when (result) {
+            is RenameResult.Renamed -> {
+                mutate { doc ->
+                    val idx = doc.materials.indexOfFirst { it.id == id }
+                    if (idx >= 0) {
+                        val next = doc.materials.toMutableList()
+                        next[idx] = doc.materials[idx].copy(name = result.newName)
+                        doc.copy(materials = next)
+                    } else {
+                        doc
+                    }
+                }
+                notice = "Renamed to ${result.newName}"
             }
-            return
+            is RenameResult.NoChange -> {}
+            is RenameResult.Empty -> notice = result.reason
+            is RenameResult.Duplicate -> notice = "A material named ${result.existingName} already exists"
         }
-        mutate { doc ->
-            val idx = doc.materials.indexOfFirst { it.id == id }
-            if (idx >= 0) {
-                val next = doc.materials.toMutableList()
-                next[idx] = doc.materials[idx].copy(name = result.newName)
-                doc.copy(materials = next)
-            } else {
-                doc
-            }
-        }
-        notice = "Renamed to ${result.newName}"
     }
 
     // ---------------------------------------------------- object material slots
