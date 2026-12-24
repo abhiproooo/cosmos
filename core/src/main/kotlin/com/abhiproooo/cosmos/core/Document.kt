@@ -596,15 +596,16 @@ data class Document(
         return copy(objects = objects.map { if (it.id == objectId) finalObj else obj })
     }
 
-    /** Adds a material to the document and returns the stored copy with a valid unique id. */
-    fun addMaterial(material: Material): Material {
+    /** Adds a material to the document, returning the new Document and the stored copy. */
+    fun addMaterial(material: Material): Pair<Document, Material> {
         var nextId = if (material.id < 1L) (materials.maxOfOrNull { it.id } ?: 0L) + 1L else material.id
         var base = material
         while (materials.any { it.id == nextId }) {
             nextId++
         }
         if (nextId != base.id) base = base.copy(id = nextId)
-        return copy(materials = materials + base).materials.last()
+        val nextDoc = copy(materials = materials + base)
+        return nextDoc to base
     }
 
     /**

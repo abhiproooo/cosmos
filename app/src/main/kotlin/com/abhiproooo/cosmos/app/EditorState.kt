@@ -1962,13 +1962,11 @@ class EditorState {
         val id = nextMaterialId++
         val copy = base.copy(id = id, name = "Material $id")
         mutate { doc ->
-            val stored = doc.addMaterial(copy)
-            var next = doc.copy(
-                materials = doc.materials.map { m -> if (m.id == stored.id) stored else m },
-            )
+            val (nextDoc, stored) = doc.addMaterial(copy)
             // The new material must live in the active object's slots so new
             // strokes resolve to it; write both changes as one undo step.
-            val owner = targetObject?.let { next.gpObject(it.id) }
+            val owner = targetObject?.let { nextDoc.gpObject(it.id) }
+            var next = nextDoc
             if (owner != null && stored.id !in owner.materialIds) {
                 next = next.copy(
                     objects = next.objects.map {
@@ -1986,11 +1984,9 @@ class EditorState {
     fun addMaterialFromPreset(preset: Material) {
         val targetObject = activeObject()
         mutate { doc ->
-            val stored = doc.addMaterial(preset)
-            var next = doc.copy(
-                materials = doc.materials.map { m -> if (m.id == stored.id) stored else m },
-            )
-            val owner = targetObject?.let { next.gpObject(it.id) }
+            val (nextDoc, stored) = doc.addMaterial(preset)
+            val owner = targetObject?.let { nextDoc.gpObject(it.id) }
+            var next = nextDoc
             if (owner != null && stored.id !in owner.materialIds) {
                 next = next.copy(
                     objects = next.objects.map {
@@ -2199,7 +2195,9 @@ class EditorState {
             val idx = doc.materialGroups.indexOfFirst { it.id == groupId }
             if (idx < 0) return doc
             if (doc.materialGroups[idx].name.equals(clean, ignoreCase = true)) return doc
-            doc.copy(materialGroups = doc.materialGroups.updated(idx, MaterialGroup(groupId, clean)))
+            val groups = doc.materialGroups.toMutableList()
+            groups[idx] = MaterialGroup(groupId, clean)
+            doc.copy(materialGroups = groups)
         }
         notice = "Group renamed to $clean"
         return true
@@ -2228,7 +2226,9 @@ class EditorState {
         mutate { doc ->
             val idx = doc.materials.indexOfFirst { it.id == materialId }
             if (idx < 0) return doc
-            doc.copy(materials = doc.materials.updated(idx, doc.materials[idx].copy(groupId = groupId)))
+            val mats = doc.materials.toMutableList()
+            mats[idx] = doc.materials[idx].copy(groupId = groupId)
+            doc.copy(materials = mats)
         }
         return true
     }
@@ -2240,7 +2240,9 @@ class EditorState {
         mutate { doc ->
             val idx = doc.materials.indexOfFirst { it.id == materialId }
             if (idx < 0) return doc
-            doc.copy(materials = doc.materials.updated(idx, doc.materials[idx].copy(tags = normalized)))
+            val mats2 = doc.materials.toMutableList()
+            mats2[idx] = doc.materials[idx].copy(tags = normalized)
+            doc.copy(materials = mats2)
         }
         return true
     }
