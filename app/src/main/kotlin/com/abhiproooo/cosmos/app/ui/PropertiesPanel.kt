@@ -39,7 +39,6 @@ import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.abhiproooo.cosmos.app.EditorState
-import com.abhiproooo.cosmos.app.MaterialScope
 import com.abhiproooo.cosmos.app.PropertiesTab
 import com.abhiproooo.cosmos.app.ShapeSnap
 import com.abhiproooo.cosmos.app.Tool
@@ -55,7 +54,6 @@ import com.abhiproooo.cosmos.core.LayerCollection
 import com.abhiproooo.cosmos.core.GpObject
 import com.abhiproooo.cosmos.core.LineType
 import com.abhiproooo.cosmos.core.Material
-import com.abhiproooo.cosmos.core.MaterialSlotObject
 import com.abhiproooo.cosmos.core.StrokeMode
 
 @Composable
@@ -188,14 +186,14 @@ private fun ObjectTab(state: EditorState) {
     }
     Spacer(modifier = Modifier.height(4.dp))
 
-    for (row in buildObjectOutlinerRows(state.document)) {
+    for (row in buildObjectOutlinerRows(state)) {
         when (row) {
             is OutlinerRow.Collection -> {
                 val collection = row.collection
                 CollectionRow(
                     name = collection.name,
                     count = state.document.objectCountInCollection(collection.id),
-                    collapsed = collection.collapsed,
+                    collapsed = state.isCollapsed(collection.id),
                     visible = collection.visible,
                     locked = collection.locked,
                     depth = row.depth,
@@ -216,7 +214,7 @@ private fun ObjectTab(state: EditorState) {
                 GpObjectRow(
                     name = obj.name,
                     count = obj.layers.size,
-                    collapsed = obj.collapsed,
+                    collapsed = state.isCollapsed(obj.id),
                     visible = obj.visible,
                     locked = obj.locked,
                     selected = obj.id == activeObject?.id,
@@ -305,8 +303,8 @@ private fun ObjectTab(state: EditorState) {
             PropertyRow("Position") {
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     NumberField(
-                        value = bounds.center.x,
-                        onChange = { state.moveActiveObjectTo(it, bounds.center.y) },
+                        value = activeObject.location.x,
+                        onChange = { state.moveActiveObjectTo(it, activeObject.location.y) },
                         modifier = Modifier.weight(1f),
                         min = -100000f,
                         max = 100000f,
@@ -314,8 +312,8 @@ private fun ObjectTab(state: EditorState) {
                         decimals = 0,
                     )
                     NumberField(
-                        value = bounds.center.y,
-                        onChange = { state.moveActiveObjectTo(bounds.center.x, it) },
+                        value = activeObject.location.y,
+                        onChange = { state.moveActiveObjectTo(activeObject.location.x, it) },
                         modifier = Modifier.weight(1f),
                         min = -100000f,
                         max = 100000f,
@@ -324,30 +322,39 @@ private fun ObjectTab(state: EditorState) {
                     )
                 }
             }
-            PropertyRow("Size") {
+            PropertyRow("Scale") {
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     NumberField(
-                        value = bounds.width,
-                        onChange = { state.resizeActiveObject(it, bounds.height) },
+                        value = activeObject.scale.x,
+                        onChange = { state.setObjectScale(it, activeObject.scale.y) },
                         modifier = Modifier.weight(1f),
-                        min = 0.1f,
-                        max = 100000f,
-                        step = 4f,
-                        decimals = 1,
+                        min = 0.01f,
+                        max = 100f,
+                        step = 0.1f,
+                        decimals = 2,
                     )
                     NumberField(
-                        value = bounds.height,
-                        onChange = { state.resizeActiveObject(bounds.width, it) },
+                        value = activeObject.scale.y,
+                        onChange = { state.setObjectScale(activeObject.scale.x, it) },
                         modifier = Modifier.weight(1f),
-                        min = 0.1f,
-                        max = 100000f,
-                        step = 4f,
-                        decimals = 1,
+                        min = 0.01f,
+                        max = 100f,
+                        step = 0.1f,
+                        decimals = 2,
                     )
                 }
             }
             PropertyRow("Rotate") {
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    NumberField(
+                        value = activeObject.rotation,
+                        onChange = { state.setObjectRotation(it) },
+                        modifier = Modifier.weight(1f),
+                        min = -3600f,
+                        max = 3600f,
+                        step = 15f,
+                        decimals = 0,
+                    )
                     SmallAction("90° Left") { state.rotateActiveObject(-90f) }
                     SmallAction("90° Right") { state.rotateActiveObject(90f) }
                 }
@@ -536,7 +543,7 @@ private fun LayerTab(state: EditorState) {
             )
         }
 
-        val maskCandidates = state.document.layers.asReversed().filter {
+        val maskCandidates = state.document.objectLayersOf(layer).asReversed().filter {
             !it.isReference && it.id != layer.id
         }
         var addMaskOpen by remember { mutableStateOf(false) }
@@ -705,63 +712,37 @@ private fun MaterialTab(state: EditorState) {
     }
     Spacer(modifier = Modifier.height(4.dp))
 
-    MaterialScopePicker(state)
     Spacer(modifier = Modifier.height(4.dp))
 
-    val scope: MaterialScope = when (val chosen = state.materialScope) {
-        is MaterialScope.Collection ->
-            if (state.document.collection(chosen.id) != null) chosen else MaterialScope.All
-        else -> chosen
+    for (m in state.document.materials) {
+        MaterialRow(
+            name = m.name,
+            preview = if (m.strokeEnabled) m.strokeColorArgb else m.fillColorArgb,
+            selected = m.id == state.activeMaterialId,
+            visible = m.visible,
+            locked = m.locked,
+            onSelect = { state.setActiveMaterial(m.id) },
+            onToggleVisible = {
+                state.setActiveMaterial(m.id)
+                state.updateActiveMaterial { it.copy(visible = !it.visible) }
+            },
+            onToggleLock = {
+                state.setActiveMaterial(m.id)
+                state.updateActiveMaterial { it.copy(locked = !it.locked) }
+            },
+            onRename = {
+                renameTarget = RenameTarget("Rename Material", m.name) {
+                    state.renameMaterial(m.id, it)
+                }
+            },
+        )
     }
-    when (scope) {
-        MaterialScope.All -> {
-            for (m in state.document.materials) {
-                MaterialRow(
-                    name = m.name,
-                    preview = if (m.strokeEnabled) m.strokeColorArgb else m.fillColorArgb,
-                    selected = m.id == state.activeMaterialId,
-                    visible = m.visible,
-                    locked = m.locked,
-                    onSelect = { state.setActiveMaterial(m.id) },
-                    onToggleVisible = {
-                        state.setActiveMaterial(m.id)
-                        state.updateActiveMaterial { it.copy(visible = !it.visible) }
-                    },
-                    onToggleLock = {
-                        state.setActiveMaterial(m.id)
-                        state.updateActiveMaterial { it.copy(locked = !it.locked) }
-                    },
-                    onRename = {
-                        renameTarget = RenameTarget("Rename Material", m.name) {
-                            state.renameMaterial(m.id, it)
-                        }
-                    },
-                )
-            }
-            Text(
-                text = "One shared material data-block per row. Edit it once and every stroke using it updates.",
-                fontSize = 9.sp,
-                color = Blender.textFaint,
-                modifier = Modifier.padding(horizontal = 2.dp, vertical = 2.dp),
-            )
-        }
-        MaterialScope.Uncollected, is MaterialScope.Collection -> {
-            val objects = when (scope) {
-                MaterialScope.Uncollected -> state.document.materialScope(null)
-                is MaterialScope.Collection -> state.document.materialScope(scope.id)
-                else -> emptyList()
-            }
-            MaterialCollectionRollup(
-                state = state,
-                objects = objects,
-                onRename = { m ->
-                    renameTarget = RenameTarget("Rename Material", m.name) {
-                        state.renameMaterial(m.id, it)
-                    }
-                },
-            )
-        }
-    }
+    Text(
+        text = "One shared material data-block per row. Edit it once and every stroke using it updates.",
+        fontSize = 9.sp,
+        color = Blender.textFaint,
+        modifier = Modifier.padding(horizontal = 2.dp, vertical = 2.dp),
+    )
 
     Spacer(modifier = Modifier.height(8.dp))
     SectionHeader("Slots · ${state.activeMaterialObjectName()}")
@@ -910,192 +891,6 @@ private fun MaterialTab(state: EditorState) {
 }
 
 @Composable
-private fun MaterialScopePicker(state: EditorState) {
-    var open by remember { mutableStateOf(false) }
-    val doc = state.document
-    val activeScope: MaterialScope = when (val scope = state.materialScope) {
-        is MaterialScope.Collection ->
-            if (doc.collection(scope.id) != null) scope else MaterialScope.All
-        else -> scope
-    }
-    val label = when (activeScope) {
-        MaterialScope.All -> "All Materials"
-        MaterialScope.Uncollected -> "Uncollected Objects"
-        is MaterialScope.Collection ->
-            doc.collectionChain(activeScope.id)
-                .joinToString(" / ") { it.name }
-                .ifEmpty { "Collection" }
-    }
-    Box(modifier = Modifier.fillMaxWidth()) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(25.dp)
-                .background(Blender.field, RoundedCornerShape(3.dp))
-                .clickable { open = true }
-                .padding(horizontal = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp),
-        ) {
-            Text(text = "View", fontSize = 9.sp, color = Blender.textDim)
-            Text(
-                text = label,
-                fontSize = 11.sp,
-                color = Blender.text,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
-            CosmosIcon(Glyph.CHEVRON_DOWN, modifier = Modifier.size(10.dp), tint = Blender.textDim)
-        }
-        CosmosDropdown(expanded = open, onDismissRequest = { open = false }, width = 220) {
-            MenuRow(
-                label = "All Materials",
-                checked = activeScope == MaterialScope.All,
-                onClick = {
-                    open = false
-                    state.chooseMaterialScope(MaterialScope.All)
-                },
-            )
-            MenuRow(
-                label = "Uncollected Objects",
-                checked = activeScope == MaterialScope.Uncollected,
-                onClick = {
-                    open = false
-                    state.chooseMaterialScope(MaterialScope.Uncollected)
-                },
-            )
-            if (doc.collections.isNotEmpty()) {
-                MenuSeparator()
-                for (collection in doc.collections) {
-                    val depth = (doc.collectionChain(collection.id).size - 1).coerceAtLeast(0)
-                    MenuRow(
-                        label = "  ".repeat(depth) + collection.name,
-                        checked = activeScope == MaterialScope.Collection(collection.id),
-                        onClick = {
-                            open = false
-                            state.chooseMaterialScope(MaterialScope.Collection(collection.id))
-                        },
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun MaterialCollectionRollup(
-    state: EditorState,
-    objects: List<MaterialSlotObject>,
-    onRename: (Material) -> Unit,
-) {
-    val distinct = objects.flatMap { it.materialIds }.distinct().size
-    Text(
-        text = "${objects.size} objects · $distinct shared materials · tap an object to edit its slots",
-        fontSize = 9.sp,
-        color = Blender.textFaint,
-        modifier = Modifier.padding(horizontal = 2.dp, vertical = 1.dp),
-    )
-    if (objects.isEmpty()) {
-        Text(
-            text = "No objects in this scope yet. Move objects into a collection from the Object tab.",
-            fontSize = 10.sp,
-            color = Blender.textFaint,
-            modifier = Modifier.padding(horizontal = 2.dp, vertical = 4.dp),
-        )
-    }
-    for (obj in objects) {
-        MaterialObjectBlock(state = state, obj = obj, onRename = onRename)
-    }
-    Text(
-        text = "Collections list their objects and slots; they do not own copies of materials. Editing a shared material updates every object that uses it.",
-        fontSize = 9.sp,
-        color = Blender.textFaint,
-        modifier = Modifier.padding(horizontal = 2.dp, vertical = 2.dp),
-    )
-}
-
-@Composable
-private fun MaterialObjectBlock(
-    state: EditorState,
-    obj: MaterialSlotObject,
-    onRename: (Material) -> Unit,
-) {
-    val doc = state.document
-    val active = state.activeObject()?.id == obj.id
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(25.dp)
-            .background(
-                if (active) Blender.headerLight else Color.Transparent,
-                RoundedCornerShape(3.dp),
-            )
-            .clickable { state.selectMaterialObject(obj) }
-            .padding(horizontal = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        Text(
-            text = "GP",
-            fontSize = 8.sp,
-            color = if (active) Blender.accentLight else Blender.textDim,
-        )
-        Text(
-            text = obj.name,
-            fontSize = 11.sp,
-            color = if (active) Blender.accentLight else Blender.text,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f),
-        )
-        obj.collectionName?.let { collectionName ->
-            Text(
-                text = collectionName,
-                fontSize = 8.sp,
-                color = Blender.textFaint,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-        Text(text = "${obj.materialIds.size}", fontSize = 9.sp, color = Blender.textFaint)
-    }
-    if (obj.materialIds.isEmpty()) {
-        Text(
-            text = "No material slots",
-            fontSize = 9.sp,
-            color = Blender.textFaint,
-            modifier = Modifier.padding(start = 12.dp, top = 2.dp, bottom = 2.dp),
-        )
-    } else {
-        for (materialId in obj.materialIds) {
-            val m = doc.material(materialId) ?: continue
-            MaterialRow(
-                name = m.name,
-                preview = if (m.strokeEnabled) m.strokeColorArgb else m.fillColorArgb,
-                selected = m.id == state.activeMaterialId,
-                visible = m.visible,
-                locked = m.locked,
-                indentDp = 10,
-                onSelect = {
-                    state.selectMaterialObject(obj)
-                    state.setActiveMaterial(m.id)
-                },
-                onToggleVisible = {
-                    state.setActiveMaterial(m.id)
-                    state.updateActiveMaterial { it.copy(visible = !it.visible) }
-                },
-                onToggleLock = {
-                    state.setActiveMaterial(m.id)
-                    state.updateActiveMaterial { it.copy(locked = !it.locked) }
-                },
-                onRename = { onRename(m) },
-            )
-        }
-    }
-    Spacer(modifier = Modifier.height(3.dp))
-}
-
 @Composable
 private fun MaterialSlotRow(
     material: Material,
@@ -1675,9 +1470,11 @@ private sealed interface OutlinerRow {
 /**
  * Builds the Object tab tree: collections nest, then each collection's objects,
  * then the layers inside each expanded object. Top-most objects and layers come
- * first, matching the draw stack. Uncollected objects appear at the root.
+ * first, matching the draw stack. Objects not in any existing collection appear
+ * at the root. Collapse is UI-only state kept in [EditorState.collapsedIds].
  */
-private fun buildObjectOutlinerRows(doc: Document): List<OutlinerRow> {
+private fun buildObjectOutlinerRows(state: EditorState): List<OutlinerRow> {
+    val doc = state.document
     val rows = ArrayList<OutlinerRow>()
     val emittedCollections = HashSet<Long>()
     val emittedObjects = HashSet<Long>()
@@ -1685,7 +1482,7 @@ private fun buildObjectOutlinerRows(doc: Document): List<OutlinerRow> {
     fun emitObject(obj: GpObject, depth: Int) {
         if (!emittedObjects.add(obj.id)) return
         rows.add(OutlinerRow.ObjectItem(obj, depth))
-        if (!obj.collapsed) {
+        if (!state.isCollapsed(obj.id)) {
             for (layer in obj.layers.asReversed()) {
                 rows.add(OutlinerRow.LayerItem(layer, depth + 1, grouped = true))
             }
@@ -1695,12 +1492,12 @@ private fun buildObjectOutlinerRows(doc: Document): List<OutlinerRow> {
     fun emitCollection(collection: LayerCollection, depth: Int) {
         if (!emittedCollections.add(collection.id)) return
         rows.add(OutlinerRow.Collection(collection, depth))
-        if (collection.collapsed) return
+        if (state.isCollapsed(collection.id)) return
         for (child in doc.collections.filter { it.parentId == collection.id }) {
             emitCollection(child, depth + 1)
         }
         for (obj in doc.objects.asReversed()) {
-            if (obj.collectionId == collection.id) emitObject(obj, depth + 1)
+            if (obj.collectionIds.contains(collection.id)) emitObject(obj, depth + 1)
         }
     }
 
@@ -1708,8 +1505,8 @@ private fun buildObjectOutlinerRows(doc: Document): List<OutlinerRow> {
         emitCollection(root, 0)
     }
     for (obj in doc.objects.asReversed()) {
-        val cid = obj.collectionId
-        if (cid == null || doc.collection(cid) == null) {
+        val inExistingCollection = obj.collectionIds.any { doc.collection(it) != null }
+        if (!inExistingCollection) {
             emitObject(obj, 0)
         }
     }

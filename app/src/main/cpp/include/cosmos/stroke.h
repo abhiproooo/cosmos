@@ -30,7 +30,7 @@ struct Stroke {
     int64_t id = 0;
     std::vector<StrokePoint> points;
     StrokeSettings settings;
-    int64_t materialId = 1;
+    int32_t materialSlot = 0;   // index into the owning object's ordered material slots
     bool closed = false;
     bool fillOnly = false;
     bool outlineOnly = false;

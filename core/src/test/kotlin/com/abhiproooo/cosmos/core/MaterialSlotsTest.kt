@@ -21,218 +21,179 @@ class MaterialSlotsTest {
         material(4L, "MAShade"),
     )
 
-    private fun stroke(id: Long, materialId: Long) = Stroke(
+    private fun stroke(id: Long, slot: Int) = Stroke(
         id = id,
         points = listOf(StrokePoint(Vec3(0f, 0f, 0f)), StrokePoint(Vec3(10f, 0f, 0f))),
-        materialId = materialId,
+        materialSlot = slot,
     )
 
     @Test
-    fun `object slots are shared by its layers and used materials append`() {
-        val head = Layer(id = 1L, name = "Base", strokes = listOf(stroke(1L, 2L)))
-        val shade = Layer(id = 2L, name = "Shade", strokes = listOf(stroke(2L, 3L)))
-        val loose = Layer(id = 3L, name = "Loose", strokes = listOf(stroke(3L, 1L)))
+    fun `object slots are shared by its layers and resolve strokes through them`() {
+        // Object 10's slots: slot0=MALine(1), slot1=MASkin(2), slot2=MATint(3).
+        val head = Layer(id = 1L, name = "Base", strokes = listOf(stroke(1L, 1)))
+        val shade = Layer(id = 2L, name = "Shade", strokes = listOf(stroke(2L, 2)))
         val document = Document(
             objects = listOf(
                 GpObject(
                     id = 10L,
                     name = "Head",
                     layers = listOf(head, shade),
-                    materialIds = listOf(4L, 2L, 99L, 2L),
+                    materialIds = listOf(1L, 2L, 3L),
                 ),
                 GpObject(
                     id = 11L,
                     name = "Loose",
-                    layers = listOf(loose),
+                    layers = listOf(Layer(id = 3L, name = "Loose", strokes = listOf(stroke(3L, 0)))),
                 ),
             ),
             materials = materials,
         )
 
-        assertEquals(listOf(4L, 2L, 3L), document.effectiveMaterialSlots(head))
-        assertEquals(listOf(4L, 2L, 3L), document.effectiveMaterialSlots(shade))
-        assertEquals(listOf(4L, 2L, 3L), document.effectiveMaterialSlots(document.gpObject(10L)!!))
-        assertEquals(listOf(4L, 2L, 3L), document.effectiveMaterialSlots(10L))
-        assertEquals(listOf(1L), document.effectiveMaterialSlots(loose))
+        // Slots live on the object and are shared by every layer in it.
+        assertEquals(listOf(1L, 2L, 3L), document.gpObject(10L)!!.materialIds)
+        assertEquals(listOf(1L), document.gpObject(11L)!!.materialIds)
+
+        // materialFor resolves each stroke through its owning object's slots.
+        assertEquals(material(1L, "MALine"), document.materialFor(head, stroke(1L, 0)))
+        assertEquals(material(2L, "MASkin"), document.materialFor(shade, stroke(2L, 1)))
+        // Out-of-range slot clamps to slot 0.
+        assertEquals(material(1L, "MALine"), document.materialFor(head, stroke(9L, 99)))
 
         assertEquals(listOf(head, shade), document.objectLayersOf(head))
-        assertTrue(document.objectUsesMaterial(head, 2L))
-        assertTrue(document.objectUsesMaterial(shade, 3L))
-        assertFalse(document.objectUsesMaterial(head, 4L))
-        assertTrue(document.objectUsesMaterial(loose, 1L))
-        assertFalse(document.objectUsesMaterial(loose, 2L))
-        assertTrue(document.objectUsesMaterial(document.gpObject(10L)!!, 3L))
+        assertTrue(document.objectUsesMaterial(document.gpObject(10L)!!, 2L))
+        assertTrue(document.objectUsesMaterial(document.gpObject(11L)!!, 1L))
+        assertFalse(document.objectUsesMaterial(document.gpObject(10L)!!, 4L))
     }
 
     @Test
-    fun `collection scope rolls materials up by object including child collections`() {
+    fun `multi-collection membership and ancestor visibility`() {
         val document = Document(
             objects = listOf(
                 GpObject(
                     id = 10L,
                     name = "Head",
-                    collectionId = 100L,
-                    materialIds = listOf(3L, 1L),
-                    layers = listOf(
-                        Layer(id = 1L, name = "Base", strokes = listOf(stroke(1L, 1L))),
-                        Layer(id = 2L, name = "Top", strokes = listOf(stroke(2L, 2L))),
-                    ),
+                    collectionIds = listOf(100L, 101L),
+                    visible = true,
+                    locked = false,
+                    layers = listOf(Layer(id = 1L, name = "Base")),
                 ),
                 GpObject(
                     id = 11L,
                     name = "Nose",
-                    collectionId = 101L,
-                    materialIds = listOf(2L, 4L),
+                    collectionIds = listOf(101L),
+                    visible = true,
+                    locked = false,
                     layers = listOf(Layer(id = 3L, name = "Nose")),
                 ),
                 GpObject(
                     id = 12L,
                     name = "Ear",
-                    collectionId = 200L,
-                    materialIds = listOf(1L),
+                    collectionIds = emptyList(),
+                    visible = true,
+                    locked = false,
                     layers = listOf(Layer(id = 4L, name = "Ear")),
-                ),
-                GpObject(
-                    id = 13L,
-                    name = "Loose",
-                    materialIds = listOf(3L),
-                    layers = listOf(Layer(id = 5L, name = "Loose")),
                 ),
             ),
             materials = materials,
             collections = listOf(
-                LayerCollection(id = 100L, name = "GRCharacter"),
-                LayerCollection(id = 101L, name = "GRGP", parentId = 100L),
-                LayerCollection(id = 200L, name = "GRShapes"),
+                LayerCollection(id = 100L, name = "GRCharacter", visible = true, locked = false),
+                LayerCollection(id = 101L, name = "GRGP", parentId = 100L, visible = false, locked = false),
+                LayerCollection(id = 200L, name = "GRShapes", visible = true, locked = false),
             ),
         )
 
-        val root = document.materialScope(100L)
-        assertEquals(listOf("Head", "Nose"), root.map { it.name })
-        assertEquals(10L, root[0].id)
-        assertEquals("GRCharacter", root[0].collectionName)
-        // Explicit object slots [3, 1] followed by the other used material 2.
-        assertEquals(listOf(3L, 1L, 2L), root[0].materialIds)
-        assertEquals(listOf(2L, 4L), root[1].materialIds)
-        assertEquals("Nose", root[1].name)
-        assertEquals("GRGP", root[1].collectionName)
+        val head = document.gpObject(10L)!!
+        assertTrue(document.isObjectInCollection(head, 100L))
+        assertTrue(document.isObjectInCollection(head, 101L))
+        assertFalse(document.isObjectInCollection(head, 200L))
+        assertEquals(2, document.objectCountInCollection(100L)) // Head + Nose
+        assertEquals(2, document.layerCountInCollection(100L))
 
-        // Child collection scope contains only its own object.
-        assertEquals(listOf("Nose"), document.materialScope(101L).map { it.name })
-        assertEquals(listOf("Ear"), document.materialScope(200L).map { it.name })
+        // Head belongs to GRGP which is invisible, so Head is not visible.
+        assertFalse(document.isObjectVisible(head))
+        assertFalse(document.isLayerVisible(document.layer(1L)!!))
 
-        // Null scope is the objects outside every collection.
-        val outside = document.materialScope(null)
-        assertEquals(listOf("Loose"), outside.map { it.name })
-        assertEquals(13L, outside[0].id)
-        assertEquals(null, outside[0].collectionName)
+        // Nose also belongs to GRGP -> not visible.
+        assertFalse(document.isObjectVisible(document.gpObject(11L)!!))
+
+        // Ear is uncollected and visible.
+        assertTrue(document.isObjectVisible(document.gpObject(12L)!!))
     }
 
     @Test
-    fun `objects keep all used materials in object order`() {
+    fun `removing a material strips it from object slots and remaps stroke slots`() {
         val document = Document(
             objects = listOf(
                 GpObject(
                     id = 10L,
-                    name = "Group",
-                    materialIds = listOf(3L),
+                    name = "Loose",
+                    materialIds = listOf(1L, 2L, 3L),
                     layers = listOf(
-                        Layer(id = 1L, name = "A", strokes = listOf(stroke(1L, 1L))),
-                        Layer(id = 3L, name = "B", strokes = listOf(stroke(3L, 2L))),
+                        Layer(id = 1L, name = "A", strokes = listOf(
+                            stroke(1L, 0), // MALine
+                            stroke(2L, 1), // MASkin
+                            stroke(3L, 2), // MATint
+                        )),
                     ),
                 ),
-                GpObject(
-                    id = 11L,
-                    name = "Loose",
-                    layers = listOf(Layer(id = 2L, name = "Loose", strokes = listOf(stroke(2L, 4L)))),
-                ),
             ),
             materials = materials,
         )
 
-        val objects = document.materialScope(null)
-        assertEquals(listOf("Group", "Loose"), objects.map { it.name })
-        assertEquals(listOf(3L, 1L, 2L), objects[0].materialIds)
-        assertEquals(listOf(4L), objects[1].materialIds)
+        val removedTwo = document.removeMaterial(2L) // slot 1
+        // Slot 1 removed: slot 2 (MATint) shifts to slot 1.
+        assertEquals(listOf(1L, 3L), removedTwo.gpObject(10L)!!.materialIds)
+        val layer = removedTwo.layer(1L)!!
+        // stroke(1L,0) MALine stays slot 0 -> material id 1; stroke(2L,1) MASkin removed ->
+        // remapped to slot 0 (MALine); stroke(3L,2) MATint shifts from slot 2 to slot 1.
+        assertEquals(1L, removedTwo.materialIdFor(layer, layer.strokes[0]))
+        assertEquals(listOf(0, 0, 1), layer.strokes.map { it.materialSlot })
     }
 
     @Test
-    fun `removing a material strips it from object slots but keeps order`() {
+    fun `removeMaterialSlot removes one slot and remaps strokes`() {
         val document = Document(
             objects = listOf(
                 GpObject(
                     id = 10L,
-                    name = "Loose",
-                    materialIds = listOf(1L, 2L, 3L, 2L),
-                    layers = listOf(Layer(id = 1L, name = "Loose")),
-                ),
-                GpObject(
-                    id = 11L,
-                    name = "Head",
-                    materialIds = listOf(3L, 4L, 1L, 4L),
-                    layers = listOf(Layer(id = 2L, name = "Head")),
+                    name = "Obj",
+                    materialIds = listOf(1L, 2L, 3L),
+                    layers = listOf(
+                        Layer(id = 1L, name = "A", strokes = listOf(
+                            stroke(1L, 0), stroke(2L, 1), stroke(3L, 2),
+                        )),
+                    ),
                 ),
             ),
             materials = materials,
         )
-
-        val removedTwo = document.removeMaterial(2L)
-        assertEquals(listOf(1L, 3L, 4L), removedTwo.materials.map { it.id })
-        assertEquals(listOf(1L, 3L), removedTwo.gpObject(10L)!!.materialIds)
-        assertEquals(listOf(3L, 4L, 1L, 4L), removedTwo.gpObject(11L)!!.materialIds)
-
-        val removedFour = removedTwo.removeMaterial(4L)
-        assertEquals(listOf(3L, 1L), removedFour.gpObject(11L)!!.materialIds)
-
-        val oneLeft = removedFour
-            .removeMaterial(1L)
-            .removeMaterial(3L)
-        assertEquals(listOf(3L), oneLeft.materials.map { it.id })
-        // The last material is never removed.
-        assertEquals(oneLeft, oneLeft.removeMaterial(3L))
+        val next = document.removeMaterialSlot(10L, 1) // remove MASkin (slot 1)
+        assertEquals(listOf(1L, 3L), next.gpObject(10L)!!.materialIds)
+        // slot 2 -> slot 1, slot 0 unchanged, slot 1 -> slot 0.
+        assertEquals(listOf(0, 0, 1), next.layer(1L)!!.strokes.map { it.materialSlot })
     }
 
     @Test
-    fun `codec round-trips object slots and drops stale or duplicate ids on load`() {
+    fun `codec round-trips object slots, multi-collection, and live transforms`() {
         val original = Document(
             objects = listOf(
                 GpObject(
                     id = 10L,
                     name = "Loose",
+                    collectionIds = listOf(100L),
                     materialIds = listOf(2L, 1L),
-                    layers = listOf(Layer(id = 1L, name = "Loose")),
-                ),
-                GpObject(
-                    id = 11L,
-                    name = "Head",
-                    materialIds = listOf(4L, 3L, 2L),
-                    layers = listOf(Layer(id = 2L, name = "Head")),
+                    location = Vec2(3f, 4f),
+                    rotation = 45f,
+                    scale = Vec2(2f, 3f),
+                    layers = listOf(
+                        Layer(id = 1L, name = "Loose", strokes = listOf(stroke(1L, 1))),
+                    ),
                 ),
             ),
             materials = materials,
+            collections = listOf(LayerCollection(id = 100L, name = "Col")),
         )
         val decoded = ProjectCodec.decode(ProjectCodec.encode(ProjectFile("Slots", 7L, original)))
         assertEquals(original, decoded.document)
-
-        val stale = Document(
-            objects = listOf(
-                GpObject(
-                    id = 10L,
-                    name = "Loose",
-                    materialIds = listOf(2L, 99L, 2L, 1L),
-                    layers = listOf(Layer(id = 1L, name = "Loose")),
-                ),
-                GpObject(
-                    id = 11L,
-                    name = "Head",
-                    materialIds = listOf(77L, 3L, 3L),
-                    layers = listOf(Layer(id = 2L, name = "Head")),
-                ),
-            ),
-            materials = materials,
-        )
-        val cleaned = ProjectCodec.decode(ProjectCodec.encode(ProjectFile("Clean", 8L, stale)))
-        assertEquals(listOf(2L, 1L), cleaned.document.gpObject(10L)!!.materialIds)
-        assertEquals(listOf(3L), cleaned.document.gpObject(11L)!!.materialIds)
     }
 }

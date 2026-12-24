@@ -38,6 +38,7 @@ class CanvasRenderer {
     private var uMask = -1
     private var uUseMask = -1
     private var uViewport = -1
+    private var uModel = -1
 
     private data class StrokeKey(val hash: Int)
 
@@ -81,12 +82,14 @@ class CanvasRenderer {
         uMask = GLES30.glGetUniformLocation(program, "uMask")
         uUseMask = GLES30.glGetUniformLocation(program, "uUseMask")
         uViewport = GLES30.glGetUniformLocation(program, "uViewport")
+        uModel = GLES30.glGetUniformLocation(program, "uModel")
         imageRenderer.onSurfaceCreated()
     }
 
     fun draw(
         document: Document,
         activeStroke: Stroke?,
+        activeLayer: Layer? = null,
         viewProj: FloatArray,
         frame: Int,
         selected: Set<Long>,
@@ -122,6 +125,15 @@ class CanvasRenderer {
             if (!document.isLayerVisible(layer)) continue
             val layerAlpha = layer.opacityAt(frame).coerceIn(0f, 1f)
 
+            // Apply the owning object's live transform as a model matrix, so
+            // object location/rotation/scale are never baked into stroke points.
+            val obj = document.gpObjectOf(layer)
+            if (obj != null) {
+                GLES30.glUniformMatrix4fv(uModel, 1, false, document.objectModelMatrix(obj).toFloatArray(), 0)
+            } else {
+                GLES30.glUniformMatrix4fv(uModel, 1, false, Mat4.identity().toFloatArray(), 0)
+            }
+
             // References and ghosts always composite normally.
             applyBlend(LayerBlendMode.NORMAL)
 
@@ -156,7 +168,7 @@ class CanvasRenderer {
                 GLES30.glUniform1i(uUseMask, 1)
             }
             for (stroke in layer.drawingAt(frame)) {
-                val material = document.material(stroke.materialId) ?: document.materials.firstOrNull()
+                val material = document.materialFor(layer, stroke) ?: document.materials.firstOrNull()
                 if (material == null || !material.visible) continue
 
                 if (stroke.closed && (material.fillEnabled || stroke.fillOnly)) {
@@ -191,7 +203,8 @@ class CanvasRenderer {
 
         // The in-progress stroke is the only geometry rebuilt per frame.
         if (activeStroke != null && activeStroke.points.isNotEmpty()) {
-            val material = document.material(activeStroke.materialId)
+            val material = activeLayer?.let { document.materialFor(it, activeStroke) }
+                ?: document.materials.firstOrNull()
             if (material != null) {
                 val mesh = activeMesh ?: StrokeMesh().also { activeMesh = it }
                 val width = max(activeStroke.settings.width, minWorldWidth)
@@ -266,7 +279,7 @@ class CanvasRenderer {
             if (alpha <= 0.001f) continue
             val tint = if (ghost.offset < 0) onion.beforeColorArgb else onion.afterColorArgb
             for (source in ghost.key.strokes) {
-                val material = document.material(source.materialId)
+                val material = document.materialFor(layer, source)
                     ?: document.materials.firstOrNull() ?: continue
                 if (!material.visible) continue
                 val stroke = source.copy(id = onionGhostId(source.id, ghost.offset < 0))
@@ -397,7 +410,7 @@ class CanvasRenderer {
         minWorldWidth: Float,
     ) {
         for (stroke in maskLayer.drawingAt(frame)) {
-            val material = document.material(stroke.materialId)
+            val material = document.materialFor(maskLayer, stroke)
                 ?: document.materials.firstOrNull() ?: continue
             if (stroke.closed || stroke.fillOnly) {
                 drawFill(stroke, material.fillColorArgb, 1f)
@@ -715,6 +728,7 @@ layout(location = 5) in vec4 aBoneW;
 
 uniform mat4 uViewProj;
 uniform mat4 uBones[32];
+uniform mat4 uModel;
 
 out vec4 vColor;
 out float vU;
@@ -728,7 +742,7 @@ void main() {
         aBoneW.w * uBones[int(aBoneIdx.w)];
 
     vec4 posed = skin * vec4(aPos, 1.0);
-    gl_Position = uViewProj * posed;
+    gl_Position = uViewProj * uModel * posed;
     vColor = aColor;
     vU = aU;
     vSide = aSide;

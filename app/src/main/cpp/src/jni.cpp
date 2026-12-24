@@ -120,9 +120,9 @@ jobject createNativeStroke(JNIEnv* env, const cosmos::Stroke& s) {
         pr[i] = s.points[i].pressure;
     }
 
-    // Signature: (JI[F[F[F[FZJFIFFFFZZI[I[F[F)V
+    // Signature: (JI[F[F[F[FZIFIFFFFZZI[I[F[F)V
     jmethodID init = env->GetMethodID(cls, "<init>",
-        "(JI[F[F[F[FZJFIFFFFZZI[I[F[F)V");
+        "(JI[F[F[F[FZIFIFFFFZZI[I[F[F)V");
     if (!init) return nullptr;
 
     jfloatArray pxArr = toFloatArray(env, px);
@@ -138,7 +138,7 @@ jobject createNativeStroke(JNIEnv* env, const cosmos::Stroke& s) {
         static_cast<jint>(s.points.size()),
         pxArr, pyArr, pzArr, prArr,
         s.closed ? JNI_TRUE : JNI_FALSE,
-        static_cast<jlong>(s.materialId),
+        static_cast<jint>(s.materialSlot),
         s.settings.width,
         static_cast<jint>(s.settings.colorArgb),
         s.settings.minPressureScale,
@@ -174,7 +174,7 @@ cosmos::Stroke readNativeStroke(JNIEnv* env, jobject obj) {
     jfieldID fidPointsZ = env->GetFieldID(cls, "pointsZ", "[F");
     jfieldID fidPressures = env->GetFieldID(cls, "pressures", "[F");
     jfieldID fidClosed = env->GetFieldID(cls, "closed", "Z");
-    jfieldID fidMaterialId = env->GetFieldID(cls, "materialId", "J");
+    jfieldID fidMaterialSlot = env->GetFieldID(cls, "materialSlot", "I");
     jfieldID fidWidth = env->GetFieldID(cls, "width", "F");
     jfieldID fidColor = env->GetFieldID(cls, "colorArgb", "I");
     jfieldID fidMinPressure = env->GetFieldID(cls, "minPressureScale", "F");
@@ -216,7 +216,7 @@ cosmos::Stroke readNativeStroke(JNIEnv* env, jobject obj) {
     env->DeleteLocalRef(prArr);
 
     s.closed = env->GetBooleanField(obj, fidClosed);
-    s.materialId = env->GetLongField(obj, fidMaterialId);
+    s.materialSlot = env->GetIntField(obj, fidMaterialSlot);
     s.settings.width = env->GetFloatField(obj, fidWidth);
     s.settings.colorArgb = static_cast<uint32_t>(env->GetIntField(obj, fidColor));
     s.settings.minPressureScale = env->GetFloatField(obj, fidMinPressure);
@@ -380,7 +380,7 @@ Java_com_abhiproooo_cosmos_app_NativeLib_trim(JNIEnv* env, jobject /*thiz*/,
                                                jlongArray ids, jintArray pointCounts,
                                                jfloatArray px, jfloatArray py, jfloatArray pz,
                                                jfloatArray pressures,
-                                               jbooleanArray closed, jlongArray materialIds,
+                                               jbooleanArray closed, jintArray materialIds,
                                                jfloatArray widths, jintArray colors,
                                                jfloatArray minPressureScales, jfloatArray opacities,
                                                jfloatArray roughnesses, jfloatArray bleeds,
@@ -395,7 +395,7 @@ Java_com_abhiproooo_cosmos_app_NativeLib_trim(JNIEnv* env, jobject /*thiz*/,
     auto pzVec = fromFloatArray(env, pz);
     auto prVec = fromFloatArray(env, pressures);
     auto closedVec = fromBooleanArray(env, closed);
-    auto matVec = fromLongArray(env, materialIds);
+    auto matVec = fromIntArray(env, materialIds);
     auto wVec = fromFloatArray(env, widths);
     auto cVec = fromIntArray(env, colors);
     auto mpVec = fromFloatArray(env, minPressureScales);
@@ -423,7 +423,7 @@ Java_com_abhiproooo_cosmos_app_NativeLib_trim(JNIEnv* env, jobject /*thiz*/,
         }
         offset += cnt;
         s.closed = closedVec[i];
-        s.materialId = matVec[i];
+        s.materialSlot = matVec[i];
         s.settings.width = wVec[i];
         s.settings.colorArgb = static_cast<uint32_t>(cVec[i]);
         s.settings.minPressureScale = mpVec[i];
@@ -450,7 +450,7 @@ Java_com_abhiproooo_cosmos_app_NativeLib_carve(JNIEnv* env, jobject /*thiz*/,
                                                jlongArray ids, jintArray pointCounts,
                                                jfloatArray px, jfloatArray py, jfloatArray pz,
                                                jfloatArray pressures,
-                                               jbooleanArray closed, jlongArray materialIds,
+                                               jbooleanArray closed, jintArray materialIds,
                                                jfloatArray widths, jintArray colors,
                                                jfloatArray minPressureScales, jfloatArray opacities,
                                                jfloatArray roughnesses, jfloatArray bleeds,
@@ -467,7 +467,7 @@ Java_com_abhiproooo_cosmos_app_NativeLib_carve(JNIEnv* env, jobject /*thiz*/,
     auto pzVec = fromFloatArray(env, pz);
     auto prVec = fromFloatArray(env, pressures);
     auto closedVec = fromBooleanArray(env, closed);
-    auto matVec = fromLongArray(env, materialIds);
+    auto matVec = fromIntArray(env, materialIds);
     auto wVec = fromFloatArray(env, widths);
     auto cVec = fromIntArray(env, colors);
     auto mpVec = fromFloatArray(env, minPressureScales);
@@ -498,7 +498,7 @@ Java_com_abhiproooo_cosmos_app_NativeLib_carve(JNIEnv* env, jobject /*thiz*/,
         }
         offset += cnt;
         s.closed = closedVec[i];
-        s.materialId = matVec[i];
+        s.materialSlot = matVec[i];
         s.settings.width = wVec[i];
         s.settings.colorArgb = static_cast<uint32_t>(cVec[i]);
         s.settings.minPressureScale = mpVec[i];

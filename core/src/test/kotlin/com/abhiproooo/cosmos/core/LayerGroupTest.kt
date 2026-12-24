@@ -37,13 +37,11 @@ class LayerGroupTest {
                 GpObject(
                     id = 7L,
                     name = "Head",
-                    collapsed = true,
                     layers = listOf(Layer(id = 1L, name = "a")),
                 ),
             ),
         )
         val edited = doc.editDrawing(1L, 1) { it }
-        assertTrue(edited.gpObject(7L)!!.collapsed)
         assertEquals(7L, edited.gpObjectOf(edited.layer(1L)!!)?.id)
     }
 
@@ -82,13 +80,13 @@ class LayerGroupTest {
                 GpObject(
                     id = 7L,
                     name = "Head base",
-                    collectionId = 8L,
+                    collectionIds = listOf(8L),
                     layers = listOf(Layer(id = 1L, name = "Head")),
                 ),
                 GpObject(
                     id = 8L,
                     name = "Loose",
-                    collectionId = 9L,
+                    collectionIds = listOf(9L),
                     layers = listOf(Layer(id = 2L, name = "Loose")),
                 ),
                 GpObject(
@@ -104,14 +102,14 @@ class LayerGroupTest {
         )
         assertEquals(
             listOf("Grease Pencil", "sketch"),
-            doc.collectionChainOf(doc.layer(1L)!!).map { it.name },
+            doc.collectionChainsOf(doc.gpObjectOf(doc.layer(1L)!!)!!).firstOrNull()?.map { it.name },
         )
         assertEquals(listOf(9L, 8L), doc.collectionChain(8L).map { it.id })
         assertEquals(2, doc.objectCountInCollection(9L))
         assertEquals(1, doc.objectCountInCollection(8L))
         assertEquals(2, doc.layerCountInCollection(9L))
         assertEquals(1, doc.layerCountInCollection(8L))
-        assertTrue(doc.collectionChainOf(doc.layer(3L)!!).isEmpty())
+        assertTrue(doc.collectionChainsOf(doc.gpObjectOf(doc.layer(3L)!!)!!).isEmpty())
 
         val hiddenParent = doc.copy(
             collections = doc.collections.map {
@@ -134,19 +132,42 @@ class LayerGroupTest {
     }
 
     @Test
+    fun `an object can belong to multiple collections`() {
+        val doc = Document(
+            objects = listOf(
+                GpObject(
+                    id = 7L,
+                    name = "Head",
+                    collectionIds = listOf(8L, 9L),
+                    layers = listOf(Layer(id = 1L, name = "Head")),
+                ),
+            ),
+            collections = listOf(
+                LayerCollection(id = 8L, name = "sketch", parentId = 9L),
+                LayerCollection(id = 9L, name = "Grease Pencil"),
+            ),
+        )
+        assertTrue(doc.isObjectInCollection(doc.gpObject(7L)!!, 8L))
+        assertTrue(doc.isObjectInCollection(doc.gpObject(7L)!!, 9L))
+        assertFalse(doc.isObjectInCollection(doc.gpObject(7L)!!, 99L))
+        // Both ancestor chains count for visibility/locking.
+        assertEquals(2, doc.collectionChainsOf(doc.gpObject(7L)!!).size)
+    }
+
+    @Test
     fun `missing collection parents stay safe`() {
         val doc = Document(
             objects = listOf(
                 GpObject(
                     id = 5L,
                     name = "Group 5",
-                    collectionId = 4L,
+                    collectionIds = listOf(4L),
                     layers = listOf(Layer(id = 1L, name = "Loose")),
                 ),
             ),
             collections = listOf(LayerCollection(id = 4L, name = "Orphan", parentId = 99L)),
         )
-        assertEquals(listOf(4L), doc.collectionChainOf(doc.layer(1L)!!).map { it.id })
+        assertEquals(listOf(4L), doc.collectionChainsOf(doc.gpObjectOf(doc.layer(1L)!!)!!).firstOrNull()?.map { it.id })
         assertEquals(1, doc.objectCountInCollection(4L))
         assertEquals(1, doc.layerCountInCollection(4L))
         assertEquals(0, doc.layerCountInCollection(99L))
@@ -236,84 +257,40 @@ class LayerGroupTest {
     }
 
     @Test
-    fun `transformObject moves every layer and key together`() {
+    fun `live object transform maps local points to world`() {
         val doc = Document(
             objects = listOf(
                 GpObject(
                     id = 7L,
                     name = "Head",
+                    location = Vec2(5f, -3f),
+                    rotation = 0f,
+                    scale = Vec2(1f, 1f),
                     layers = listOf(
-                        Layer(
-                            id = 1L, name = "a",
-                            strokes = listOf(line(1L, 0f, 0f, 10f, 0f)),
-                            locked = true,
-                        ),
-                        Layer(
-                            id = 2L, name = "b",
-                            drawings = listOf(DrawingKey(1, listOf(line(2L, 0f, 10f, 10f, 10f)))),
-                        ),
-                    ),
-                ),
-                GpObject(
-                    id = 8L,
-                    name = "Other",
-                    layers = listOf(
-                        Layer(id = 3L, name = "other", strokes = listOf(line(3L, 1f, 1f, 2f, 2f))),
+                        Layer(id = 1L, name = "a", strokes = listOf(line(1L, 10f, 0f, 20f, 0f))),
                     ),
                 ),
             ),
         )
-        val moved = doc.transformObject(7L, Vec2.ZERO, 1f, 1f, 0f, dx = 5f, dy = -3f)
-        val a = moved.layer(1L)!!.strokes.first()
-        assertEquals(5f, a.points[0].position.x)
-        assertEquals(-3f, a.points[0].position.y)
-        assertEquals(15f, a.points[1].position.x)
-        assertEquals(-3f, a.points[1].position.y)
-        val b = moved.layer(2L)!!.drawings.first().strokes.first()
-        assertEquals(5f, b.points[0].position.x)
-        assertEquals(7f, b.points[0].position.y)
-        // A different object stays put.
-        val other = moved.layer(3L)!!.strokes.first()
-        assertEquals(1f, other.points[0].position.x)
-        assertEquals(1f, other.points[0].position.y)
-        // Layer flags do not change during a transform.
-        assertTrue(moved.layer(1L)!!.locked)
-    }
-
-    @Test
-    fun `transformObject scales rotates and flips around the origin`() {
-        val doc = Document(
-            objects = listOf(
-                GpObject(
-                    id = 7L,
-                    name = "Head",
-                    layers = listOf(
-                        Layer(
-                            id = 1L, name = "a",
-                            strokes = listOf(line(1L, 10f, 0f, 20f, 0f)),
-                        ),
-                    ),
-                ),
-            ),
-        )
-        val scaled = doc.transformObject(7L, Vec2.ZERO, 2f, 3f, 0f)
-        val sp = scaled.layer(1L)!!.strokes.first().points
-        assertEquals(20f, sp[0].position.x)
-        assertEquals(0f, sp[0].position.y)
-        assertEquals(40f, sp[1].position.x)
-
-        val rotated = doc.transformObject(7L, Vec2.ZERO, 1f, 1f, 90f)
-        val rp = rotated.layer(1L)!!.strokes.first().points
-        assertEquals(0f, rp[0].position.x, 0.001f)
-        assertEquals(10f, rp[0].position.y, 0.001f)
-
-        val flipped = doc.transformObject(7L, Vec2.ZERO, -1f, 1f, 0f)
-        val fp = flipped.layer(1L)!!.strokes.first().points
-        assertEquals(-10f, fp[0].position.x)
-        assertEquals(-20f, fp[1].position.x)
-
-        val same = doc.transformObject(7L, Vec2.ZERO, 1f, 1f, 0f)
-        assertTrue(same === doc)
+        val obj = doc.gpObject(7L)!!
+        // Translation applies on top of local points.
+        assertEquals(Vec2(15f, -3f), doc.localToWorld(obj, Vec2(10f, 0f)))
+        // Scale about the object origin then translate.
+        val scaled = doc.copy(objects = doc.objects.map {
+            if (it.id == 7L) it.copy(scale = Vec2(2f, 3f)) else it
+        })
+        val scaledObj = scaled.gpObject(7L)!!
+        assertEquals(Vec2(25f, -3f), scaled.localToWorld(scaledObj, Vec2(10f, 0f)))
+        // Rotation about the object origin then translate.
+        val rotated = doc.copy(objects = doc.objects.map {
+            if (it.id == 7L) it.copy(rotation = 90f) else it
+        })
+        val rotatedObj = rotated.gpObject(7L)!!
+        // transformPoint(10,0) with 90deg -> (0,10), then translate by location (5,-3) -> (5,7).
+        assertEquals(Vec2(5f, 7f), rotated.localToWorld(rotatedObj, Vec2(10f, 0f)))
+        // Local bounds are unaffected by the live transform.
+        assertEquals(10f, doc.objectBounds(7L)!!.minX)
+        assertEquals(20f, doc.objectBounds(7L)!!.maxX)
     }
 
     @Test
@@ -324,6 +301,8 @@ class LayerGroupTest {
         assertEquals(1L, doc.objects.single().id)
         assertEquals("Layer 1", doc.objects.single().layers.single().name)
         assertEquals(doc.objects.single().layers, doc.layers)
+        // The default object guarantees a valid first slot.
+        assertEquals(listOf(1L), doc.objects.single().materialIds)
     }
 }
 

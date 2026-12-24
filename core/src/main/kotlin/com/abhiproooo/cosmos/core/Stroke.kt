@@ -72,7 +72,13 @@ data class Stroke(
     val id: Long,
     val points: List<StrokePoint>,
     val settings: StrokeSettings = StrokeSettings(),
-    val materialId: Long = 1L,
+    /**
+     * Index into the owning object's ordered [GpObject.materialIds] slot list.
+     * Slot 0 is the first slot; the renderer resolves the shared material via
+     * the object's slots. Falls back to slot 0 (or the document's first
+     * material) when the slot is missing or out of range.
+     */
+    val materialSlot: Int = 0,
     val closed: Boolean = false,
     val fillOnly: Boolean = false,
     val outlineOnly: Boolean = false,

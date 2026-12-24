@@ -25,7 +25,6 @@ import com.abhiproooo.cosmos.core.GpObject
 import com.abhiproooo.cosmos.core.LayerMask
 import com.abhiproooo.cosmos.core.MAX_LAYER_MASKS
 import com.abhiproooo.cosmos.core.Material
-import com.abhiproooo.cosmos.core.MaterialSlotObject
 import com.abhiproooo.cosmos.core.OnionSkinSettings
 import com.abhiproooo.cosmos.core.OpacityKey
 import com.abhiproooo.cosmos.core.PointWeld
@@ -60,17 +59,6 @@ data class BrushPreset(
     val roughness: Float = 0f,
     val bleed: Float = 0f,
 )
-
-/**
- * Which objects the Materials tab lists. [All] keeps the flat shared-material
- * list; [Uncollected] and [Collection] show a derived roll-up grouped by
- * object (each collection view includes its nested child collections).
- */
-sealed interface MaterialScope {
-    data object All : MaterialScope
-    data object Uncollected : MaterialScope
-    data class Collection(val id: Long) : MaterialScope
-}
 
 /**
  * Holds the document plus editor state (active tool, material, frame, panels).
@@ -150,11 +138,11 @@ class EditorState {
     var activeMaterialId by mutableLongStateOf(1L)
         private set
 
-    /** Materials-tab view: flat list or a collection's derived object roll-up. */
-    var materialScope by mutableStateOf<MaterialScope>(MaterialScope.All)
+    var activeBrushName by mutableStateOf("Pencil")
         private set
 
-    var activeBrushName by mutableStateOf("Pencil")
+    /** UI-only set of object/collection ids whose rows are collapsed in the outliner. */
+    var collapsedIds by mutableStateOf<Set<Long>>(emptySet())
         private set
 
     /** Stroke width in world units (px at zoom 1). */
@@ -721,7 +709,7 @@ class EditorState {
             dragStrokeId = strokeId,
             dragIndex = index,
             tolerance = pointWeldTolerance,
-        ) { stroke -> document.material(stroke.materialId)?.locked == true }
+        ) { stroke -> materialForStroke(layer, stroke)?.locked == true }
         pointWeldAt = target?.let { Vec2(it.position.x, it.position.y) }
     }
 
@@ -738,7 +726,7 @@ class EditorState {
             val layer = activeLayer()
             if (layer != null && !layerLocked(layer) && !layer.isReference) {
                 val locked: (Stroke) -> Boolean = { stroke ->
-                    document.material(stroke.materialId)?.locked == true
+                    materialForStroke(layer, stroke)?.locked == true
                 }
                 val strokes = strokesOf(layer)
                 val target = PointWeld.findTarget(
@@ -815,7 +803,7 @@ class EditorState {
             return !curve.data.cyclic && curve.data.points.size >= 3
         }
         val stroke = closeTargetStroke() ?: return false
-        if (document.material(stroke.materialId)?.locked == true) return false
+        if (materialForStroke(layer, stroke)?.locked == true) return false
         return !stroke.closed && (stroke.curve?.cyclic != true) && stroke.points.size >= 3
     }
 
@@ -830,7 +818,7 @@ class EditorState {
         if (selectedStrokeIds.size >= 2) {
             val selected = strokesOf(layer).filter { it.id in selectedStrokeIds }
             if (selected.size >= 2 &&
-                selected.none { document.material(it.materialId)?.locked == true }
+                selected.none { materialForStroke(layer, it)?.locked == true }
             ) {
                 return true
             }
@@ -879,7 +867,7 @@ class EditorState {
             notice = "Select one open stroke to close"
             return false
         }
-        if (document.material(stroke.materialId)?.locked == true) {
+        if (materialForStroke(layer, stroke)?.locked == true) {
             notice = "Stroke is material-locked"
             return false
         }
@@ -967,7 +955,7 @@ class EditorState {
             notice = "Leave at least one point outside the selection"
             return false
         }
-        if (document.material(stroke.materialId)?.locked == true) {
+        if (materialForStroke(layer, stroke)?.locked == true) {
             notice = "Stroke is material-locked"
             return false
         }
@@ -976,7 +964,7 @@ class EditorState {
             ?.takeIf { it in editSelectedPoints }
             ?: editSelectedPoints.min()
         val locked: (Stroke) -> Boolean = { s ->
-            document.material(s.materialId)?.locked == true
+            materialForStroke(layer, s)?.locked == true
         }
         val result = PointWeld.mergeSelected(
             strokes = strokesOf(layer),
@@ -1270,7 +1258,7 @@ class EditorState {
                     id = newStrokeId(),
                     points = built.points,
                     settings = built.settings,
-                    materialId = activeMaterial()?.id ?: 1L,
+                    materialSlot = activeMaterialSlot(),
                     closed = curveData.isClosed,
                     curve = curveData,
                 )
@@ -1284,7 +1272,7 @@ class EditorState {
                         id = newStrokeId(),
                         points = points.map { StrokePoint(Vec3(it.x, it.y, 0f), 1f) },
                         settings = strokeSettings(),
-                        materialId = activeMaterial()?.id ?: 1L,
+                        materialSlot = activeMaterialSlot(),
                         closed = shapeTweakClosed(),
                     )
                 )
@@ -1323,7 +1311,7 @@ class EditorState {
         val targets = ArrayList<CurveEditor.WeldTarget>()
         for (stroke in strokesOf(layer)) {
             if (stroke.id == editing) continue
-            if (document.material(stroke.materialId)?.locked == true) continue
+            if (materialForStroke(layer, stroke)?.locked == true) continue
             val c = stroke.curve ?: continue
             if (stroke.fillOnly || c.kind == CurveKind.NURBS) continue
             for (p in c.points) targets.add(CurveEditor.WeldTarget(p.position, p.weldId))
@@ -1340,7 +1328,7 @@ class EditorState {
         val result = WeldTopology.resolve(
             strokes = layer.drawingAt(frame),
             tolerance = curveWeldTolerance,
-        ) { stroke -> doc.material(stroke.materialId)?.locked == true }
+        ) { stroke -> doc.materialFor(layer, stroke)?.locked == true }
         if (!result.changed) return doc
         return doc.editDrawing(layerId, frame) { result.strokes }
     }
@@ -1364,6 +1352,7 @@ class EditorState {
             if (id !in destinations) destinations[id] = p.position
         }
         if (destinations.isEmpty()) return doc
+        val layer = doc.layer(layerId) ?: return doc
         var work = doc
         for ((id, pos) in destinations) {
             val current = work.layer(layerId)?.drawingAt(frame) ?: break
@@ -1372,7 +1361,7 @@ class EditorState {
                 weldId = id,
                 position = pos,
                 skipStrokeId = editingStrokeId,
-            ) { stroke -> work.material(stroke.materialId)?.locked == true }
+            ) { stroke -> doc.materialFor(layer, stroke)?.locked == true }
             if (placed != current) {
                 work = work.editDrawing(layerId, frame) { placed }
             }
@@ -1405,7 +1394,7 @@ class EditorState {
                 id = editingId ?: newStrokeId(),
                 points = stroke.points,
                 settings = stroke.settings,
-                materialId = activeMaterial()?.id ?: 1L,
+                materialSlot = activeMaterialSlot(),
                 closed = curveData.isClosed,
                 fillOnly = curveData.fill == CurveFill.BACK,
                 curve = curveData,
@@ -1506,6 +1495,23 @@ class EditorState {
         document.material(activeMaterialId) ?: document.materials.firstOrNull()
 
     /**
+     * Slot index of the active material in the active object's ordered slots,
+     * or 0 when the material is not one of the object's slots (falls back to
+     * the first slot, which the default object guarantees is valid).
+     */
+    fun activeMaterialSlot(): Int {
+        val obj = activeObject() ?: return 0
+        return obj.materialIds.indexOfFirst { it == activeMaterialId }.coerceAtLeast(0)
+    }
+
+    /**
+     * The material [stroke] resolves to through its owning object's ordered
+     * slots, within [layer]'s object context.
+     */
+    fun materialForStroke(layer: Layer, stroke: Stroke): Material? =
+        document.materialFor(layer, stroke)
+
+    /**
      * Assigns the active material to the selected strokes, or to the stroke
      * open for point editing.
      *
@@ -1529,7 +1535,8 @@ class EditorState {
             notice = "Select strokes first, then assign"
             return false
         }
-        val pending = strokesOf(layer).count { it.id in targets && it.materialId != material.id }
+        val pending = strokesOf(layer).count { it.id in targets &&
+            materialForStroke(layer, it)?.id != material.id }
         if (pending == 0) {
             notice = "Selection already uses ${material.name}"
             return false
@@ -1537,8 +1544,8 @@ class EditorState {
         mutate { doc ->
             doc.editDrawing(layer.id, currentFrame) { list ->
                 list.map { s ->
-                    if (s.id in targets && s.materialId != material.id) {
-                        s.copy(materialId = material.id)
+                    if (s.id in targets && materialForStroke(layer, s)?.id != material.id) {
+                        s.copy(materialSlot = activeMaterialSlot())
                     } else {
                         s
                     }
@@ -1643,7 +1650,6 @@ class EditorState {
         activeLayerId = 1L
         activeObjectId = 1L
         activeMaterialId = 1L
-        materialScope = MaterialScope.All
         selectedStrokeIds = emptySet()
         currentFrame = 1
         startFrame = 1
@@ -1707,7 +1713,6 @@ class EditorState {
         activeObjectId = topObject?.id ?: 1L
         activeLayerId = topObject?.layers?.lastOrNull()?.id ?: 0L
         activeMaterialId = loaded.materials.firstOrNull()?.id ?: 1L
-        materialScope = MaterialScope.All
         currentFrame = 1
         startFrame = 1
         endFrame = 250
@@ -1841,46 +1846,36 @@ class EditorState {
 
     // ---------------------------------------------------- object material slots
 
-    /** Changes the Materials-tab view; a missing collection falls back to All. */
-    fun chooseMaterialScope(scope: MaterialScope) {
-        materialScope = when (scope) {
-            MaterialScope.All, MaterialScope.Uncollected -> scope
-            is MaterialScope.Collection ->
-                if (document.collection(scope.id) != null) scope else MaterialScope.All
-        }
-    }
-
     /** Name of the active object owning the material slots. */
     fun activeMaterialObjectName(): String = activeObject()?.name ?: ""
 
-    /** Ordered, valid slots of the active object, including materials used by strokes. */
+    /** Ordered, valid slots of the active object: its stored material ids. */
     fun activeMaterialSlots(): List<Long> =
-        activeObject()?.let { document.effectiveMaterialSlots(it) }.orEmpty()
-
-    /** Selects the object and its top layer behind a Materials roll-up row. */
-    fun selectMaterialObject(target: MaterialSlotObject) {
-        selectObject(target.id)
-    }
+        activeObject()?.materialIds.orEmpty()
 
     /**
-     * Rewrites the active object's stored slots from its effective list. Used
-     * materials become explicit entries when a slot is reordered, so moving a
-     * palette slot never loses a material the object's strokes still use.
+     * Rewrites the active object's stored slots. On removal (when [transform]
+     * drops a slot) every stroke in the object that referenced the removed slot
+     * is remapped to a remaining slot so geometry never points at a gap.
      */
-    private fun updateActiveObjectMaterialSlots(transform: (List<Long>) -> List<Long>): Boolean {
+    private fun rewriteActiveObjectSlots(transform: (List<Long>, GpObject) -> List<Long>): Boolean {
         val obj = activeObject() ?: return false
-        val current = document.effectiveMaterialSlots(obj)
-        val next = transform(current)
+        val current = obj.materialIds
+        val next = transform(current, obj)
             .filter { document.material(it) != null }
             .distinct()
-        if (next == obj.materialIds) return false
-        mutate { doc ->
-            doc.copy(
-                objects = doc.objects.map {
+        if (next == current) return false
+        val removedIndex = current.indexOfFirst { it !in next }
+        val doc = if (removedIndex >= 0) {
+            document.removeMaterialSlot(obj.id, removedIndex)
+        } else {
+            document.copy(
+                objects = document.objects.map {
                     if (it.id == obj.id) it.copy(materialIds = next) else it
                 },
             )
         }
+        mutate { doc }
         return true
     }
 
@@ -1888,27 +1883,26 @@ class EditorState {
     fun addActiveMaterialSlot(materialId: Long): Boolean {
         val material = document.material(materialId) ?: return false
         val obj = activeObject() ?: return false
-        val current = document.effectiveMaterialSlots(obj)
-        if (materialId in current) {
+        if (materialId in obj.materialIds) {
             notice = "${material.name} is already in ${obj.name} slots"
             return false
         }
-        val changed = updateActiveObjectMaterialSlots { it + materialId }
+        val changed = rewriteActiveObjectSlots { ids, _ -> ids + materialId }
         if (changed) notice = "Added ${material.name} to ${obj.name}"
         return changed
     }
 
-    /** Removes an unused slot from the active object. */
+    /** Removes an unused slot from the active object, remapping strokes that used it. */
     fun removeActiveMaterialSlot(materialId: Long): Boolean {
         val obj = activeObject() ?: return false
         val material = document.material(materialId) ?: return false
-        val current = document.effectiveMaterialSlots(obj)
-        if (materialId !in current) return false
+        val index = obj.materialIds.indexOfFirst { it == materialId }
+        if (index < 0) return false
         if (document.objectUsesMaterial(obj, materialId)) {
             notice = "${material.name} is used by strokes — reassign them first"
             return false
         }
-        val changed = updateActiveObjectMaterialSlots { ids -> ids.filterNot { it == materialId } }
+        val changed = rewriteActiveObjectSlots { ids, _ -> ids.filterNot { it == materialId } }
         if (changed) notice = "Removed ${material.name} slot from ${obj.name}"
         return changed
     }
@@ -1916,12 +1910,12 @@ class EditorState {
     /** Moves a slot up/down in the active object's ordered slot list. */
     fun moveActiveMaterialSlot(materialId: Long, delta: Int): Boolean {
         val obj = activeObject() ?: return false
-        val current = document.effectiveMaterialSlots(obj)
+        val current = obj.materialIds
         val index = current.indexOf(materialId)
         if (index < 0) return false
         val target = (index + delta).coerceIn(0, current.lastIndex)
         if (target == index) return false
-        val changed = updateActiveObjectMaterialSlots { ids ->
+        val changed = rewriteActiveObjectSlots { ids, _ ->
             val moved = ids.toMutableList()
             val item = moved.removeAt(index)
             moved.add(target, item)
@@ -2076,15 +2070,13 @@ class EditorState {
         mutate { it.moveObject(obj.id, delta) }
     }
 
+    /** Toggles UI-only collapse of an object's layer rows in the outliner. */
     fun toggleObjectCollapsed(id: Long) {
-        mutate { doc ->
-            doc.copy(
-                objects = doc.objects.map {
-                    if (it.id == id) it.copy(collapsed = !it.collapsed) else it
-                },
-            )
-        }
+        collapsedIds = if (collapsedIds.contains(id)) collapsedIds - id else collapsedIds + id
     }
+
+    /** True when [id] (object or collection) is collapsed in the outliner UI. */
+    fun isCollapsed(id: Long): Boolean = collapsedIds.contains(id)
 
     /** Hides/shows every layer in an object, like Blender's object visibility. */
     fun toggleObjectVisible(id: Long) {
@@ -2111,76 +2103,67 @@ class EditorState {
     fun objectBounds(objectId: Long): Polygons.Bounds? = document.objectBounds(objectId)
 
     /**
-     * One undo step that transforms every stroke of every layer in the active
-     * object. The object's own lock (or a collection lock) blocks it.
+     * Applies a live object transform (location / rotation degrees / scale) to
+     * the active object instead of baking into stored stroke points. The
+     * object's own lock or an ancestor collection lock blocks it.
      */
-    private fun transformActiveObject(
-        origin: Vec2,
-        scaleX: Float = 1f,
-        scaleY: Float = 1f,
-        rotationDegrees: Float = 0f,
-        dx: Float = 0f,
-        dy: Float = 0f,
-        label: String,
-    ): Boolean {
+    private fun transformActiveObject(block: (GpObject) -> GpObject, label: String): Boolean {
         val obj = activeObject() ?: return false
         if (document.isObjectLocked(obj)) {
             notice = "Object is locked"
             return false
         }
-        val next = document.transformObject(
-            objectId = obj.id,
-            origin = origin,
-            scaleX = scaleX,
-            scaleY = scaleY,
-            rotationDegrees = rotationDegrees,
-            dx = dx,
-            dy = dy,
-        )
-        if (next === document) return false
-        mutate { next }
+        val next = block(obj)
+        if (next == obj) return false
+        mutate { doc ->
+            doc.copy(objects = doc.objects.map { if (it.id == obj.id) next else it })
+        }
         notice = "$label ${obj.name}"
         return true
     }
 
     fun rotateActiveObject(degrees: Float): Boolean {
-        val bounds = activeObject()?.let { objectBounds(it.id) } ?: return false
-        return transformActiveObject(bounds.center, rotationDegrees = degrees, label = "Rotated")
+        val obj = activeObject() ?: return false
+        return transformActiveObject({ it.copy(rotation = it.rotation + degrees) }, "Rotated")
     }
 
     fun flipActiveObject(horizontal: Boolean): Boolean {
-        val bounds = activeObject()?.let { objectBounds(it.id) } ?: return false
-        return transformActiveObject(
-            bounds.center,
-            scaleX = if (horizontal) -1f else 1f,
-            scaleY = if (horizontal) 1f else -1f,
-            label = if (horizontal) "Flipped horizontally" else "Flipped vertically",
-        )
+        val obj = activeObject() ?: return false
+        return transformActiveObject({ it ->
+            it.copy(scale = Vec2(
+                it.scale.x * (if (horizontal) -1f else 1f),
+                it.scale.y * (if (horizontal) 1f else -1f),
+            ))
+        }, if (horizontal) "Flipped horizontally" else "Flipped vertically")
     }
 
-    /** Moves the active object so its content bounds centre lands on ([x], [y]). */
+    /** Moves the active object so its origin lands on ([x], [y]). */
     fun moveActiveObjectTo(x: Float, y: Float): Boolean {
-        val bounds = activeObject()?.let { objectBounds(it.id) } ?: return false
-        val center = bounds.center
-        return transformActiveObject(
-            origin = center,
-            dx = x - center.x,
-            dy = y - center.y,
-            label = "Moved",
-        )
+        val obj = activeObject() ?: return false
+        return transformActiveObject({ it.copy(location = Vec2(x, y)) }, "Moved")
     }
 
-    /** Scales the active object around its bounds centre to the requested size. */
+    /** Scales the active object to the requested size (relative to its local bounds). */
     fun resizeActiveObject(width: Float, height: Float): Boolean {
-        val bounds = activeObject()?.let { objectBounds(it.id) } ?: return false
+        val obj = activeObject() ?: return false
+        val bounds = objectBounds(obj.id) ?: return false
         val sx = if (bounds.width > 0.001f) (width / bounds.width).coerceIn(0.01f, 100f) else 1f
         val sy = if (bounds.height > 0.001f) (height / bounds.height).coerceIn(0.01f, 100f) else 1f
-        return transformActiveObject(
-            origin = bounds.center,
-            scaleX = sx,
-            scaleY = sy,
-            label = "Resized",
-        )
+        return transformActiveObject({ it.copy(scale = Vec2(sx, sy)) }, "Resized")
+    }
+
+    /** Sets the active object's scale directly. */
+    fun setObjectScale(sx: Float, sy: Float): Boolean {
+        val obj = activeObject() ?: return false
+        val nsx = sx.coerceIn(0.01f, 100f)
+        val nsy = sy.coerceIn(0.01f, 100f)
+        return transformActiveObject({ it.copy(scale = Vec2(nsx, nsy)) }, "Resized")
+    }
+
+    /** Sets the active object's rotation directly (degrees). */
+    fun setObjectRotation(degrees: Float): Boolean {
+        val obj = activeObject() ?: return false
+        return transformActiveObject({ it.copy(rotation = degrees) }, "Rotated")
     }
 
     // ------------------------------------------------------------- collections
@@ -2214,28 +2197,23 @@ class EditorState {
      */
     fun removeCollection(id: Long) {
         val target = document.collection(id) ?: return
-        if (materialScope == MaterialScope.Collection(id)) materialScope = MaterialScope.All
         mutate { doc ->
             val parent = target.parentId
             doc.copy(
                 collections = doc.collections
                     .filterNot { it.id == id }
                     .map { if (it.parentId == id) it.copy(parentId = parent) else it },
-                objects = doc.objects.map {
-                    if (it.collectionId == id) it.copy(collectionId = parent) else it
+                objects = doc.objects.map { obj ->
+                    val nextIds = obj.collectionIds.filterNot { it == id }
+                    if (nextIds == obj.collectionIds) obj else obj.copy(collectionIds = nextIds)
                 },
             )
         }
     }
 
+    /** Toggles UI-only collapse of a collection's rows in the outliner. */
     fun toggleCollectionCollapsed(id: Long) {
-        mutate { doc ->
-            doc.copy(
-                collections = doc.collections.map {
-                    if (it.id == id) it.copy(collapsed = !it.collapsed) else it
-                },
-            )
-        }
+        collapsedIds = if (collapsedIds.contains(id)) collapsedIds - id else collapsedIds + id
     }
 
     fun toggleCollectionVisible(id: Long) {
@@ -2262,11 +2240,12 @@ class EditorState {
     fun setActiveObjectCollection(collectionId: Long?) {
         val obj = activeObject() ?: return
         val validId = collectionId?.takeIf { document.collection(it) != null }
-        if (obj.collectionId == validId) return
+        val next = validId?.let { listOf(it) }.orEmpty()
+        if (obj.collectionIds == next) return
         mutate { doc ->
             doc.copy(
                 objects = doc.objects.map {
-                    if (it.id == obj.id) it.copy(collectionId = validId) else it
+                    if (it.id == obj.id) it.copy(collectionIds = next) else it
                 },
             )
         }
@@ -2441,7 +2420,7 @@ class EditorState {
             notice = "Reference layer — draw on a drawing layer"
             return
         }
-        if (document.material(stroke.materialId)?.locked == true) {
+        if (materialForStroke(layer, stroke)?.locked == true) {
             notice = "Material is locked"
             return
         }
@@ -2465,7 +2444,7 @@ class EditorState {
         val result = WeldTopology.mergeByDistance(
             strokes = strokesOf(layer),
             tolerance = curveWeldTolerance,
-        ) { stroke -> document.material(stroke.materialId)?.locked == true }
+        ) { stroke -> materialForStroke(layer, stroke)?.locked == true }
         if (!result.changed) {
             notice = "Nothing within the weld distance to merge"
             return false
@@ -2500,7 +2479,7 @@ class EditorState {
         val drawing = layer.drawingAt(currentFrame)
         val ids = selectedStrokeIds.filter { id ->
             val stroke = drawing.firstOrNull { it.id == id }
-            val material = stroke?.let { document.material(it.materialId) }
+            val material = stroke?.let { materialForStroke(layer, it) }
             material?.locked != true
         }.toSet()
         if (ids.isEmpty()) {
@@ -2549,7 +2528,7 @@ class EditorState {
             notice = "Select at least two strokes on this drawing"
             return false
         }
-        if (selected.any { document.material(it.materialId)?.locked == true }) {
+        if (selected.any { materialForStroke(layer, it)?.locked == true }) {
             notice = "Selected strokes are material-locked"
             return false
         }
@@ -2570,7 +2549,7 @@ class EditorState {
             id = joinedId,
             points = result.points,
             settings = result.settings,
-            materialId = selected.first().materialId,
+            materialSlot = selected.first().materialSlot,
             closed = result.closed,
             curve = result.curve,
         )
@@ -2633,7 +2612,7 @@ class EditorState {
         }
 
         for (stroke in strokesOf(layer)) {
-            val material = document.material(stroke.materialId)
+            val material = materialForStroke(layer, stroke)
             if (material?.locked == true) {
                 rebuilt.add(stroke)
                 continue
@@ -2758,7 +2737,7 @@ class EditorState {
                 width = 0f,
                 colorArgb = material.fillColorArgb,
             ),
-            materialId = material.id,
+            materialSlot = activeMaterialSlot(),
             closed = true,
             fillOnly = true,
             holes = target.holes,
@@ -2794,8 +2773,8 @@ class EditorState {
             notice = "No stroke under cursor"
             return false
         }
-        activeMaterialId = hit.materialId
-        notice = "Picked ${document.material(hit.materialId)?.name ?: "material"}"
+        activeMaterialId = materialForStroke(layer, hit)?.id ?: activeMaterialId
+        notice = "Picked ${materialForStroke(layer, hit)?.name ?: "material"}"
         return true
     }
 
@@ -3075,7 +3054,7 @@ class EditorState {
                     strokes = current,
                     weldId = id,
                     position = pos,
-                ) { stroke -> next.material(stroke.materialId)?.locked == true }
+                ) { stroke -> materialForStroke(layer, stroke)?.locked == true }
                 if (placed != current) {
                     next = next.editDrawing(layer.id, currentFrame) { placed }
                 }
@@ -3201,16 +3180,18 @@ class EditorState {
             scaleY = scaleY.coerceIn(0.02f, 50f)
         }
         if (abs(scaleX - 1f) < 1e-4f && abs(scaleY - 1f) < 1e-4f && abs(rotation) < 1e-4f) return
-        val ids = selectedStrokeIds
-        document = base.editDrawing(layer.id, currentFrame) { list ->
-            list.map { s ->
-                if (s.id in ids && base.material(s.materialId)?.locked != true) {
-                    s.transformed(anchor, scaleX, scaleY, rotation)
-                } else {
-                    s
-                }
-            }
-        }
+        val objId = activeObjectId
+        val baseObj = base.gpObject(objId) ?: return
+        if (base.isObjectLocked(baseObj)) return
+        // Apply the drag's scale/rotation live to the active object's transform
+        // instead of baking into stored stroke points. Each frame is computed
+        // relative to the drag's snapshot so values never accumulate.
+        document = base.copy(objects = base.objects.map { it ->
+            if (it.id == objId) it.copy(
+                rotation = baseObj.rotation + rotation,
+                scale = Vec2(baseObj.scale.x * scaleX, baseObj.scale.y * scaleY),
+            ) else it
+        })
         revision++
     }
 
@@ -3260,7 +3241,7 @@ class EditorState {
             lassoY = lassoY,
             threshold = trimThreshold.coerceAtLeast(0f),
             flatCaps = trimFlatCaps,
-            locked = { document.material(it.materialId)?.locked == true },
+            locked = { it -> materialForStroke(layer, it)?.locked == true },
         ).map { s -> s.copy(id = newStrokeId(), curve = null, smooth = false) }
         // Fills are separate objects in Cosmos. Drop a fill once its outline
         // has been trimmed, instead of leaving a stale filled shape behind.
@@ -3300,12 +3281,12 @@ class EditorState {
                 lassoX = lassoX,
                 lassoY = lassoY,
                 fills = { stroke ->
-                    stroke.fillOnly || document.material(stroke.materialId)?.fillEnabled == true
+                    stroke.fillOnly || materialForStroke(layer, stroke)?.fillEnabled == true
                 },
                 outlines = { stroke ->
-                    document.material(stroke.materialId)?.strokeEnabled == true
+                    materialForStroke(layer, stroke)?.strokeEnabled == true
                 },
-                locked = { document.material(it.materialId)?.locked == true },
+                locked = { it -> materialForStroke(layer, it)?.locked == true },
             ).map { s -> s.copy(id = newStrokeId(), curve = null, smooth = false) }
             if (result != before) edited.add(layer.id to result)
         }
@@ -3525,10 +3506,6 @@ class EditorState {
         }
         if (document.material(activeMaterialId) == null) {
             activeMaterialId = document.materials.firstOrNull()?.id ?: 1L
-        }
-        val scope = materialScope
-        if (scope is MaterialScope.Collection && document.collection(scope.id) == null) {
-            materialScope = MaterialScope.All
         }
         val live = document.layers.flatMap { strokesOf(it) }.map { it.id }.toSet()
         selectedStrokeIds = selectedStrokeIds.intersect(live)

@@ -395,7 +395,7 @@ private fun buildThumbnail(document: Document): ThumbnailData? {
         if (layer.isReference || !document.isLayerVisible(layer)) continue
         for (stroke in layer.drawingAt(1)) {
             if (out.size >= 300) break@layers
-            val material = document.material(stroke.materialId) ?: continue
+            val material = document.materialFor(layer, stroke) ?: continue
             if (!material.visible) continue
 
             val expanded = stroke.expandedPoints()

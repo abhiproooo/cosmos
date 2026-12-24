@@ -22,26 +22,6 @@ class ProjectCodecTest {
             visible = false,
             locked = true,
         )
-        val curve = CurveData(
-            kind = CurveKind.BEZIER,
-            points = listOf(
-                CurvePoint(
-                    position = Vec2(10.25f, -20.5f),
-                    left = Vec2(1f, 2f),
-                    right = Vec2(3f, 4f),
-                    handleType = HandleType.ALIGNED,
-                    weight = 1.5f,
-                    radius = 0.75f,
-                    tilt = 0.3f,
-                    weldId = 99L,
-                ),
-                CurvePoint(position = Vec2(100f, 50f)),
-            ),
-            cyclic = true,
-            resolution = 24,
-            order = 3,
-            fill = CurveFill.BOTH,
-        )
         val freehand = Stroke(
             id = 7L,
             points = listOf(
@@ -57,7 +37,7 @@ class ProjectCodecTest {
                 bleed = 0.1f,
                 capRound = false,
             ),
-            materialId = 13L,
+            materialSlot = 1, // object 20's slot 1 -> material 13
             closed = true,
             fillOnly = false,
             outlineOnly = true,
@@ -69,8 +49,6 @@ class ProjectCodecTest {
                     StrokePoint(Vec3(1f, 2f, 0f), corner = true),
                 ),
             ),
-            curve = curve,
-            smooth = true,
         )
         val smoothStroke = Stroke(
             id = 8L,
@@ -78,7 +56,7 @@ class ProjectCodecTest {
                 StrokePoint(Vec3(4f, 5f, 0f)),
                 StrokePoint(Vec3(6f, 7f, 0f), corner = true),
             ),
-            materialId = 1L,
+            materialSlot = 0, // object 20's slot 0 -> material 1
             smooth = true,
         )
         val document = Document(
@@ -86,7 +64,7 @@ class ProjectCodecTest {
                 GpObject(
                     id = 30L,
                     name = "Reference",
-                    collectionId = 10L,
+                    collectionIds = listOf(10L),
                     layers = listOf(
                         Layer(
                             id = 3L,
@@ -98,11 +76,13 @@ class ProjectCodecTest {
                 GpObject(
                     id = 20L,
                     name = "Head base",
-                    collapsed = true,
                     visible = false,
                     locked = true,
-                    collectionId = 11L,
+                    collectionIds = listOf(11L),
                     materialIds = listOf(1L, 13L),
+                    location = Vec2(3f, 4f),
+                    rotation = 45f,
+                    scale = Vec2(2f, 3f),
                     layers = listOf(
                         Layer(
                             id = 1L,
@@ -130,7 +110,7 @@ class ProjectCodecTest {
             ),
             materials = DefaultMaterials + material,
             collections = listOf(
-                LayerCollection(id = 10L, name = "GRGP", collapsed = true),
+                LayerCollection(id = 10L, name = "GRGP"),
                 LayerCollection(
                     id = 11L,
                     name = "GRCharacter",
@@ -144,6 +124,7 @@ class ProjectCodecTest {
 
         val text = ProjectCodec.encode(original)
         assertTrue(text.startsWith("{\"format\":\"cosmos-project\""))
+        assertTrue(text.contains("\"version\":3"))
         val decoded = ProjectCodec.decode(text)
 
         assertEquals(original, decoded)
@@ -195,10 +176,10 @@ class ProjectCodecTest {
 
         val head = doc.gpObject(20L)!!
         assertEquals("Head", head.name)
-        assertTrue(head.collapsed)
         assertFalse(head.visible)
         assertTrue(head.locked)
-        assertEquals(11L, head.collectionId)
+        // collectionId -> collectionIds, collapsed dropped.
+        assertEquals(listOf(11L), head.collectionIds)
         assertEquals(listOf(2L, 1L), head.materialIds)
         assertEquals(listOf("Base", "Shade"), head.layers.map { it.name })
         assertTrue(head.layers[0].masks.isEmpty())
@@ -207,7 +188,7 @@ class ProjectCodecTest {
         assertEquals("Loose", loose.name)
         assertFalse(loose.visible)
         assertTrue(loose.locked)
-        assertEquals(10L, loose.collectionId)
+        assertEquals(listOf(10L), loose.collectionIds)
         assertEquals(listOf(3L), loose.materialIds)
         val looseLayer = loose.layers.single()
         // Layer flags live on the object now; the layer itself resets to defaults.
@@ -225,6 +206,42 @@ class ProjectCodecTest {
         // Migrated documents round-trip through the new object-first format.
         val again = ProjectCodec.decode(ProjectCodec.encode(ProjectFile("Old sketch", 1L, doc)))
         assertEquals(doc, again.document)
+    }
+
+    @Test
+    fun legacyVersionTwoStrokesConvertMaterialIdToSlot() {
+        // Version 2 stored materialId directly on strokes; loading converts to slot 0.
+        val json = """
+            {
+              "format": "cosmos-project",
+              "version": 2,
+              "name": "V2 sketch",
+              "document": {
+                "objects": [
+                  {
+                    "id": 1, "name": "Group 1", "collectionId": null,
+                    "materialIds": [1, 2],
+                    "layers": [
+                      {"id": 1, "name": "Layer 1",
+                        "strokes": [
+                          {"id": 1, "points": [{"x": 0, "y": 0}, {"x": 10, "y": 0}], "materialId": 2}
+                        ]}
+                    ]
+                  }
+                ],
+                "materials": [
+                  {"id": 1, "name": "MALine"},
+                  {"id": 2, "name": "MASkin"}
+                ],
+                "collections": []
+              }
+            }
+            """.trimIndent()
+        val decoded = ProjectCodec.decode(json)
+        val stroke = decoded.document.layer(1L)!!.strokes.single()
+        // Version 2 stored materialId directly; loading maps it to slot 0 (safe default)
+        // until the owning object's slots are known.
+        assertEquals(0, stroke.materialSlot)
     }
 
     @Test
@@ -314,6 +331,7 @@ class ProjectCodecTest {
         assertFailsWith<IllegalArgumentException> {
             ProjectCodec.decode("{\"format\":\"cosmos-project\",\"document\":")
         }
+        // Version 99 is unsupported (current is 3).
         assertFailsWith<IllegalArgumentException> {
             ProjectCodec.decode("{\"format\":\"cosmos-project\",\"version\":99,\"document\":{}}")
         }

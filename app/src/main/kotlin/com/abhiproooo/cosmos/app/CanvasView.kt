@@ -53,7 +53,7 @@ class CanvasView(
     private val activePoints = ArrayList<StrokePoint>(512)
     private var activeStrokeId = 0L
     private var activeSettings: StrokeSettings? = null
-    private var activeMaterialId = 1L
+    private var activeMaterialSlot = 0
 
     // Stabilize Stroke: delays and corrects point locations to reduce jitter.
     // stabilizeTarget = where the finger/stylus is right now.
@@ -534,7 +534,7 @@ class CanvasView(
 
     private fun captureAppearance() {
         activeSettings = state.strokeSettings()
-        activeMaterialId = state.activeMaterial()?.id ?: 1L
+        activeMaterialSlot = state.activeMaterialSlot()
     }
 
     private fun beginFreehand(event: MotionEvent) {
@@ -575,7 +575,7 @@ class CanvasView(
             id = activeStrokeId,
             points = activePoints.toList(),
             settings = activeSettings ?: state.strokeSettings(),
-            materialId = activeMaterialId,
+            materialSlot = activeMaterialSlot,
             mode = state.strokeMode,
         )
     }
@@ -691,7 +691,7 @@ class CanvasView(
             id = activeStrokeId,
             points = points,
             settings = settings,
-            materialId = activeMaterialId,
+            materialSlot = activeMaterialSlot,
             closed = closed,
             mode = state.strokeMode,
         )
@@ -734,7 +734,7 @@ class CanvasView(
             id = activeStrokeId,
             points = pts,
             settings = activeSettings ?: state.strokeSettings(),
-            materialId = activeMaterialId,
+            materialSlot = activeMaterialSlot,
             closed = false,
             mode = state.strokeMode,
         )
@@ -751,7 +751,7 @@ class CanvasView(
             id = activeStrokeId,
             points = points,
             settings = activeSettings ?: state.strokeSettings(),
-            materialId = activeMaterialId,
+            materialSlot = activeMaterialSlot,
             closed = closed,
             mode = state.strokeMode,
         )
@@ -901,7 +901,7 @@ class CanvasView(
             id = activeStrokeId,
             points = stroke.points,
             settings = stroke.settings,
-            materialId = state.activeMaterial()?.id ?: 1L,
+            materialSlot = state.activeMaterialSlot(),
             closed = state.curve.data.isClosed,
         )
     }
@@ -965,7 +965,7 @@ class CanvasView(
             id = activeStrokeId,
             points = points.map { StrokePoint(Vec3(it.x, it.y, 0f), 1f) },
             settings = state.strokeSettings(),
-            materialId = state.activeMaterial()?.id ?: 1L,
+            materialSlot = state.activeMaterialSlot(),
             closed = state.shapeTweakClosed(),
             mode = state.strokeMode,
         )
@@ -1081,6 +1081,7 @@ class CanvasView(
             renderer.draw(
                 document = state.displayDocument,
                 activeStroke = activeStroke,
+                activeLayer = state.activeLayer(),
                 viewProj = viewProj.toFloatArray(),
                 frame = state.currentFrame,
                 selected = state.selectedStrokeIds,

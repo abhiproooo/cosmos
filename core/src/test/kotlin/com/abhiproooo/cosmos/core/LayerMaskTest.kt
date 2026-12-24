@@ -67,4 +67,27 @@ class LayerMaskTest {
     fun `layers are unmasked by default`() {
         assertTrue(Layer(id = 5L, name = "plain").masks.isEmpty())
     }
+
+    @Test
+    fun `masks are restricted to layers of the same owning object`() {
+        val d = Document(
+            objects = listOf(
+                GpObject(
+                    id = 1L,
+                    name = "A",
+                    layers = listOf(
+                        Layer(id = 1L, name = "a1"),
+                        Layer(id = 2L, name = "a2", masks = listOf(LayerMask(3L))),
+                    ),
+                ),
+                GpObject(
+                    id = 2L,
+                    name = "B",
+                    layers = listOf(Layer(id = 3L, name = "b1")),
+                ),
+            ),
+        )
+        // Layer a2 (object A) lists b1 (object B) as a mask -> rejected.
+        assertTrue(d.masksOf(d.layer(2L)!!).isEmpty())
+    }
 }

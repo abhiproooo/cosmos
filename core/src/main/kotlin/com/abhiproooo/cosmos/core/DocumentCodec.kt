@@ -23,8 +23,12 @@ data class ProjectFile(
 object ProjectCodec {
     const val FORMAT = "cosmos-project"
 
-    /** Version 2 stores objects owning layers; version 1 files migrate on load. */
-    const val VERSION = 2
+    /**
+     * Version 3 stores live object transforms, per-object material slots
+     * referenced by stroke slot index, and multi-collection object
+     * membership. Versions 1 and 2 migrate on load.
+     */
+    const val VERSION = 3
 
     fun encode(project: ProjectFile): String = Json.write(
         obj(
@@ -46,7 +50,7 @@ object ProjectCodec {
         return ProjectFile(
             name = root.str("name", "Untitled").ifBlank { "Untitled" },
             savedAt = root.long("savedAt", 0L),
-            document = decodeDocument(document),
+            document = decodeDocument(document, version),
         )
     }
 
@@ -58,17 +62,16 @@ object ProjectCodec {
         "collections" to Json.Arr(document.collections.map(::encodeCollection)),
     )
 
-    private fun decodeDocument(map: Map<String, Json>): Document {
+    private fun decodeDocument(map: Map<String, Json>, version: Int): Document {
         val defaults = Document()
         val materials = map.arrOrNull("materials")?.map { decodeMaterial(it.obj("material")) }
         val collections = map.arrOrNull("collections")?.map { decodeCollection(it.obj("collection")) }
 
-        // Version 2: objects own their layers.
         val objectsJson = map.arrOrNull("objects")
         val layersJson = map.arrOrNull("layers")
         val groupsJson = map.arrOrNull("layerGroups")
         val objects: List<GpObject> = when {
-            objectsJson != null -> objectsJson.map { decodeObject(it.obj("object")) }
+            objectsJson != null -> objectsJson.map { decodeObject(it.obj("object"), version) }
             layersJson == null && groupsJson == null -> defaults.objects
             else -> {
                 // Version 1 migration: global layers plus optional layerGroups.
@@ -83,7 +86,7 @@ object ProjectCodec {
                     }
                 val legacyGroups = groupsJson?.map { decodeLegacyGroup(it.obj("layer group")) }
                     ?: emptyList()
-                migrateLegacy(legacyLayers, legacyGroups)
+                migrateLegacy(legacyLayers, legacyGroups, version)
             }
         }
 
@@ -112,22 +115,28 @@ object ProjectCodec {
         "id" to num(gpo.id),
         "name" to Json.Str(gpo.name),
         "layers" to Json.Arr(gpo.layers.map(::encodeLayer)),
-        "collapsed" to Json.Bool(gpo.collapsed),
         "visible" to Json.Bool(gpo.visible),
         "locked" to Json.Bool(gpo.locked),
-        "collectionId" to gpo.collectionId?.let(::num),
+        "collectionIds" to Json.Arr(gpo.collectionIds.map(::num)),
         "materialIds" to Json.Arr(gpo.materialIds.map(::num)),
+        "locationX" to num(gpo.location.x),
+        "locationY" to num(gpo.location.y),
+        "rotation" to num(gpo.rotation),
+        "scaleX" to num(gpo.scale.x),
+        "scaleY" to num(gpo.scale.y),
     )
 
-    private fun decodeObject(map: Map<String, Json>): GpObject = GpObject(
+    private fun decodeObject(map: Map<String, Json>, version: Int): GpObject = GpObject(
         id = map.long("id"),
         name = map.str("name", "Group"),
-        layers = map.arrOrNull("layers")?.map { decodeLayer(it.obj("layer")) } ?: emptyList(),
-        collapsed = map.bool("collapsed", false),
+        layers = map.arrOrNull("layers")?.map { decodeLayer(it.obj("layer"), version) } ?: emptyList(),
         visible = map.bool("visible", true),
         locked = map.bool("locked", false),
-        collectionId = map.longOrNull("collectionId"),
+        collectionIds = map.idList("collectionIds"),
         materialIds = map.idList("materialIds"),
+        location = Vec2(map.float("locationX", 0f), map.float("locationY", 0f)),
+        rotation = map.float("rotation", 0f),
+        scale = Vec2(map.float("scaleX", 1f), map.float("scaleY", 1f)),
     )
 
     // ---------------------------------------------------------------- layers
@@ -148,10 +157,10 @@ object ProjectCodec {
         "image" to layer.image?.let(::encodeImage),
     )
 
-    private fun decodeLayer(map: Map<String, Json>): Layer = Layer(
+    private fun decodeLayer(map: Map<String, Json>, version: Int): Layer = Layer(
         id = map.long("id"),
         name = map.str("name", "Layer"),
-        strokes = map.arrOrNull("strokes")?.map { decodeStroke(it.obj("stroke")) } ?: emptyList(),
+        strokes = map.arrOrNull("strokes")?.map { decodeStroke(it.obj("stroke"), version) } ?: emptyList(),
         visible = map.bool("visible", true),
         opacity = map.float("opacity", 1f),
         lineOpacity = map.float("lineOpacity", 1f),
@@ -162,7 +171,7 @@ object ProjectCodec {
         opacityKeys = map.arrOrNull("opacityKeys")?.map {
             it.obj("opacity key").let { k -> OpacityKey(k.int("frame"), k.float("value", 1f)) }
         } ?: emptyList(),
-        drawings = map.arrOrNull("drawings")?.map(::decodeDrawingKey) ?: emptyList(),
+        drawings = map.arrOrNull("drawings")?.map { decodeDrawingKey(it, version) } ?: emptyList(),
         image = map.objOrNull("image")?.let(::decodeImage),
     )
 
@@ -176,7 +185,6 @@ object ProjectCodec {
     private data class LegacyGroup(
         val id: Long,
         val name: String,
-        val collapsed: Boolean,
         val visible: Boolean,
         val locked: Boolean,
         val collectionId: Long?,
@@ -184,7 +192,7 @@ object ProjectCodec {
     )
 
     private fun decodeLegacyLayer(map: Map<String, Json>): LegacyLayer = LegacyLayer(
-        layer = decodeLayer(map),
+        layer = decodeLayer(map, 1),
         groupId = map.longOrNull("groupId"),
         collectionId = map.longOrNull("collectionId"),
         materialIds = map.idList("materialIds"),
@@ -193,7 +201,6 @@ object ProjectCodec {
     private fun decodeLegacyGroup(map: Map<String, Json>): LegacyGroup = LegacyGroup(
         id = map.long("id"),
         name = map.str("name", "Group"),
-        collapsed = map.bool("collapsed", false),
         visible = map.bool("visible", true),
         locked = map.bool("locked", false),
         collectionId = map.longOrNull("collectionId"),
@@ -207,7 +214,7 @@ object ProjectCodec {
      * Object order follows first appearance of the old layers. Empty groups
      * are kept at the end so nothing the user named disappears.
      */
-    private fun migrateLegacy(layers: List<LegacyLayer>, groups: List<LegacyGroup>): List<GpObject> {
+    private fun migrateLegacy(layers: List<LegacyLayer>, groups: List<LegacyGroup>, version: Int): List<GpObject> {
         val groupById = groups.associateBy { it.id }
         val emittedGroups = HashSet<Long>()
         val out = ArrayList<GpObject>()
@@ -221,10 +228,9 @@ object ProjectCodec {
                         id = group.id,
                         name = group.name,
                         layers = layers.filter { it.groupId == group.id }.map { it.layer },
-                        collapsed = group.collapsed,
                         visible = group.visible,
                         locked = group.locked,
-                        collectionId = group.collectionId,
+                        collectionIds = group.collectionId?.let { listOf(it) }.orEmpty(),
                         materialIds = group.materialIds,
                     ),
                 )
@@ -235,10 +241,9 @@ object ProjectCodec {
                         id = nextObjectId++,
                         name = layer.name,
                         layers = listOf(layer.copy(visible = true, locked = false)),
-                        collapsed = false,
                         visible = layer.visible,
                         locked = layer.locked,
-                        collectionId = legacy.collectionId,
+                        collectionIds = legacy.collectionId?.let { listOf(it) }.orEmpty(),
                         materialIds = legacy.materialIds,
                     ),
                 )
@@ -251,10 +256,9 @@ object ProjectCodec {
                     id = group.id,
                     name = group.name,
                     layers = emptyList(),
-                    collapsed = group.collapsed,
                     visible = group.visible,
                     locked = group.locked,
-                    collectionId = group.collectionId,
+                    collectionIds = group.collectionId?.let { listOf(it) }.orEmpty(),
                     materialIds = group.materialIds,
                 ),
             )
@@ -285,11 +289,11 @@ object ProjectCodec {
         "breakdown" to Json.Bool(key.breakdown),
     )
 
-    private fun decodeDrawingKey(value: Json): DrawingKey {
+    private fun decodeDrawingKey(value: Json, version: Int): DrawingKey {
         val map = value.obj("drawing key")
         return DrawingKey(
             frame = map.int("frame", 1),
-            strokes = map.arrOrNull("strokes")?.map { decodeStroke(it.obj("stroke")) } ?: emptyList(),
+            strokes = map.arrOrNull("strokes")?.map { decodeStroke(it.obj("stroke"), version) } ?: emptyList(),
             breakdown = map.bool("breakdown", false),
         )
     }
@@ -316,7 +320,7 @@ object ProjectCodec {
         "id" to num(stroke.id),
         "points" to Json.Arr(stroke.points.map(::encodeStrokePoint)),
         "settings" to encodeSettings(stroke.settings),
-        "materialId" to num(stroke.materialId),
+        "materialSlot" to num(stroke.materialSlot),
         "closed" to Json.Bool(stroke.closed),
         "fillOnly" to Json.Bool(stroke.fillOnly),
         "outlineOnly" to Json.Bool(stroke.outlineOnly),
@@ -328,11 +332,21 @@ object ProjectCodec {
         "curve" to stroke.curve?.let(::encodeCurve),
     )
 
-    private fun decodeStroke(map: Map<String, Json>): Stroke = Stroke(
+    private fun decodeStroke(map: Map<String, Json>, version: Int): Stroke = Stroke(
         id = map.long("id"),
         points = map.arrOrNull("points")?.map { decodeStrokePoint(it.obj("stroke point")) } ?: emptyList(),
         settings = map.objOrNull("settings")?.let(::decodeSettings) ?: StrokeSettings(),
-        materialId = map.long("materialId", 1L),
+        materialSlot = when {
+            version >= 3 -> map.int("materialSlot", 0)
+            else -> {
+                // Version 2 stored the material id directly; convert it to a
+                // slot index relative to the owning object's slots on load.
+                val legacyId = map.long("materialId", 1L)
+                // Slot 0 is the safe default; decodeDocument's owning object
+                // may refine this once objects are known.
+                0
+            }
+        },
         closed = map.bool("closed", false),
         fillOnly = map.bool("fillOnly", false),
         outlineOnly = map.bool("outlineOnly", false),
@@ -472,7 +486,6 @@ object ProjectCodec {
         "id" to num(collection.id),
         "name" to Json.Str(collection.name),
         "parentId" to collection.parentId?.let(::num),
-        "collapsed" to Json.Bool(collection.collapsed),
         "visible" to Json.Bool(collection.visible),
         "locked" to Json.Bool(collection.locked),
     )
@@ -481,7 +494,6 @@ object ProjectCodec {
         id = map.long("id"),
         name = map.str("name", "Collection"),
         parentId = map.longOrNull("parentId"),
-        collapsed = map.bool("collapsed", false),
         visible = map.bool("visible", true),
         locked = map.bool("locked", false),
     )

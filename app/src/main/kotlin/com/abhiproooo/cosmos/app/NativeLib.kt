@@ -18,7 +18,7 @@ class NativeStroke(
     val pointsZ: FloatArray = floatArrayOf(),
     val pressures: FloatArray = floatArrayOf(),
     val closed: Boolean = false,
-    val materialId: Long = 1,
+    val materialSlot: Int = 0,
     val width: Float = 8f,
     val colorArgb: Int = 0xFF141414.toInt(),
     val minPressureScale: Float = 0.2f,
@@ -65,7 +65,7 @@ class NativeStroke(
             id = id,
             points = points,
             settings = settings,
-            materialId = materialId,
+            materialSlot = materialSlot,
             closed = closed,
             fillOnly = fillOnly,
             outlineOnly = outlineOnly,
@@ -88,7 +88,7 @@ class NativeStroke(
                 pointsZ = FloatArray(n) { pts[it].position.z },
                 pressures = FloatArray(n) { pts[it].pressure },
                 closed = s.closed,
-                materialId = s.materialId,
+                materialSlot = s.materialSlot,
                 width = s.settings.width,
                 colorArgb = s.settings.colorArgb,
                 minPressureScale = s.settings.minPressureScale,
@@ -144,7 +144,7 @@ object NativeLib {
         ids: LongArray,
         pointCounts: IntArray,
         px: FloatArray, py: FloatArray, pz: FloatArray, pressures: FloatArray,
-        closed: BooleanArray, materialIds: LongArray,
+        closed: BooleanArray, materialIds: IntArray,
         widths: FloatArray, colors: IntArray, minPressureScales: FloatArray, opacities: FloatArray,
         roughnesses: FloatArray, bleeds: FloatArray,
         capRounds: BooleanArray,
@@ -157,7 +157,7 @@ object NativeLib {
         ids: LongArray,
         pointCounts: IntArray,
         px: FloatArray, py: FloatArray, pz: FloatArray, pressures: FloatArray,
-        closed: BooleanArray, materialIds: LongArray,
+        closed: BooleanArray, materialIds: IntArray,
         widths: FloatArray, colors: IntArray, minPressureScales: FloatArray, opacities: FloatArray,
         roughnesses: FloatArray, bleeds: FloatArray, capRounds: BooleanArray,
         fillOnly: BooleanArray,
@@ -228,7 +228,7 @@ object NativeLib {
         val pz = FloatArray(totalPoints)
         val pressures = FloatArray(totalPoints)
         val closed = BooleanArray(n)
-        val materialIds = LongArray(n)
+        val materialIds = IntArray(n)
         val widths = FloatArray(n)
         val colors = IntArray(n)
         val minPressureScales = FloatArray(n)
@@ -250,7 +250,7 @@ object NativeLib {
             }
             offset += pts.size
             closed[i] = s.closed
-            materialIds[i] = s.materialId
+            materialIds[i] = s.materialSlot
             widths[i] = s.settings.width
             colors[i] = s.settings.colorArgb
             minPressureScales[i] = s.settings.minPressureScale
@@ -287,7 +287,7 @@ object NativeLib {
         val pz = FloatArray(totalPoints)
         val pressures = FloatArray(totalPoints)
         val closed = BooleanArray(n)
-        val materialIds = LongArray(n)
+        val materialIds = IntArray(n)
         val widths = FloatArray(n)
         val colors = IntArray(n)
         val minPressureScales = FloatArray(n)
@@ -312,7 +312,7 @@ object NativeLib {
             }
             offset += pts.size
             closed[i] = s.closed
-            materialIds[i] = s.materialId
+            materialIds[i] = s.materialSlot
             widths[i] = s.settings.width
             colors[i] = s.settings.colorArgb
             minPressureScales[i] = s.settings.minPressureScale

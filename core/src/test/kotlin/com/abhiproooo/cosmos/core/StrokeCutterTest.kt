@@ -64,13 +64,13 @@ class StrokeCutterTest {
     @Test
     fun `trim skips locked materials`() {
         val unlocked = stroke(1L, listOf(0f to 0f, 20f to 0f))
-        val locked = stroke(2L, listOf(0f to 10f, 20f to 10f)).copy(materialId = 99L)
+        val locked = stroke(2L, listOf(0f to 10f, 20f to 10f)).copy(materialSlot = 99)
         val scene = listOf(unlocked, locked)
         val lasso = listOf(Vec2(5f, 9f), Vec2(15f, 9f), Vec2(15f, 11f), Vec2(5f, 11f))
         val result = StrokeCutter.trim(
             strokes = scene, lasso = lasso, newId = { 100L },
             flatCaps = false,
-            locked = { it.materialId == 99L },
+            locked = { it.materialSlot == 99 },
         )
         assertEquals(2, result.size) // locked stroke untouched but still present
     }

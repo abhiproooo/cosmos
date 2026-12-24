@@ -1,5 +1,8 @@
 package com.abhiproooo.cosmos.core
 
+import kotlin.math.max
+import kotlin.math.min
+
 /** One opacity keyframe on a layer. Frame numbers are whole frames, 1-based. */
 data class OpacityKey(val frame: Int, val value: Float)
 
@@ -64,32 +67,42 @@ data class LayerMask(
 /**
  * A Grease Pencil object in the scene, matching Blender's Object → Layers
  * hierarchy. It owns an ordered list of [layers], ordered shared-material
- * slots ([materialIds]), its own visibility/lock flags and at most one
- * Outliner collection ([collectionId]).
+ * slots ([materialIds]), its own visibility/lock flags, an ordered list of
+ * Outliner collections it belongs to ([collectionIds]) and a live object
+ * transform ([location], [rotation] degrees, [scale]).
  *
  * Draw order is object order, then layer order inside each object. Objects are
  * the unit of object-level transforms; layers keep their own visibility, lock,
- * opacity, masks and drawing keys. [collapsed] hides this object's layer rows
- * in the Object tree (the separate Layers tab always lists them).
+ * opacity, masks and drawing keys. The transform is live: it is applied in
+ * rendering and interaction math rather than baked into stored stroke points.
  *
- * [visible] and [locked] combine with each layer's and ancestor collection's
+ * [visible] and [locked] combine with each layer's and ancestor collections'
  * flags (see [Document.isLayerVisible] and [Document.isLayerLocked]).
  */
 data class GpObject(
     val id: Long,
     val name: String,
     val layers: List<Layer> = emptyList(),
-    val collapsed: Boolean = false,
     val visible: Boolean = true,
     val locked: Boolean = false,
-    /** Optional Outliner collection this object belongs to. */
-    val collectionId: Long? = null,
     /**
-     * Ordered material slots owned by this object, referencing shared
-     * document materials. Strokes still name a material directly; slots are
-     * the object's palette/organisation list shown in the Materials tab.
+     * Outliner collections this object belongs to. An object may be a member of
+     * multiple collections; visibility/lock combine across every ancestor chain.
      */
-    val materialIds: List<Long> = emptyList(),
+    val collectionIds: List<Long> = emptyList(),
+    /**
+     * Ordered material slots owned by this object, referencing shared document
+     * materials. A stroke's [Stroke.materialSlot] indexes this list. The first
+     * slot always resolves to a valid material so geometry never points at a
+     * missing slot.
+     */
+    val materialIds: List<Long> = listOf(1L),
+    /** Object-space translation, in world units. */
+    val location: Vec2 = Vec2.ZERO,
+    /** Object rotation, in degrees, applied counter-clockwise (Y-up sense). */
+    val rotation: Float = 0f,
+    /** Object-space scale, applied before rotation. Defaults to (1, 1). */
+    val scale: Vec2 = Vec2(1f, 1f),
 )
 
 /**
@@ -102,7 +115,6 @@ data class LayerCollection(
     val id: Long,
     val name: String,
     val parentId: Long? = null,
-    val collapsed: Boolean = false,
     val visible: Boolean = true,
     val locked: Boolean = false,
 )
@@ -129,6 +141,7 @@ data class Layer(
      * per-entry invert/enable flags. A pixel shows only where every enabled
      * mask has content, matching Blender's multiplicative mask alpha. A mask
      * layer's own visibility only controls whether it is also drawn normally.
+     * Masks are restricted to layers of the same owning object.
      */
     val masks: List<LayerMask> = emptyList(),
     val locked: Boolean = false,
@@ -184,17 +197,6 @@ data class Layer(
 }
 
 /**
- * One object row in the Materials tab roll-up, with its ordered effective
- * material slots.
- */
-data class MaterialSlotObject(
-    val id: Long,
-    val name: String,
-    val collectionName: String?,
-    val materialIds: List<Long>,
-)
-
-/**
  * Immutable document: undo is a pointer swap, not a replay.
  *
  * [objects] are ordered bottom-to-top and each [GpObject] owns its ordered
@@ -208,6 +210,7 @@ data class Document(
             id = 1L,
             name = "Group 1",
             layers = listOf(Layer(id = 1L, name = "Layer 1")),
+            materialIds = listOf(1L),
         ),
     ),
     val materials: List<Material> = DefaultMaterials,
@@ -231,12 +234,30 @@ data class Document(
 
     fun collection(id: Long): LayerCollection? = collections.firstOrNull { it.id == id }
 
-    /** The collection an object sits in, or null for an uncollected object. */
-    fun collectionOf(obj: GpObject): LayerCollection? = obj.collectionId?.let(::collection)
+    /**
+     * The Outliner collections an object belongs to, in ancestor-first order.
+     * An object may belong to several collections; every ancestor chain is
+     * included so visibility/lock combine across all of them.
+     */
+    fun collectionChainsOf(obj: GpObject): List<List<LayerCollection>> =
+        obj.collectionIds.mapNotNull { collectionChain(it) }
 
-    /** The collection the object owning [layer] sits in, if any. */
-    fun collectionOf(layer: Layer): LayerCollection? =
-        gpObjectOf(layer)?.let(::collectionOf)
+    /** The collections [obj] is a direct member of. */
+    fun collectionsOf(obj: GpObject): List<LayerCollection> =
+        obj.collectionIds.mapNotNull(::collection)
+
+    /** Whether [obj] is a member of [collectionId], directly or via nesting. */
+    fun isObjectInCollection(obj: GpObject, collectionId: Long): Boolean =
+        collectionChainsOf(obj).any { chain -> chain.any { it.id == collectionId } }
+
+    /** Number of objects in a collection, including its nested collections. */
+    fun objectCountInCollection(collectionId: Long): Int =
+        objects.count { isObjectInCollection(it, collectionId) }
+
+    /** Number of layers inside objects of a collection (including nested). */
+    fun layerCountInCollection(collectionId: Long): Int =
+        objects.filter { isObjectInCollection(it, collectionId) }
+            .sumOf { it.layers.size }
 
     /** Ancestor chain root -> leaf for a collection id, guarded against cycles. */
     fun collectionChain(collectionId: Long?): List<LayerCollection> {
@@ -252,51 +273,89 @@ data class Document(
         return out
     }
 
-    fun collectionChainOf(obj: GpObject): List<LayerCollection> =
-        collectionChain(obj.collectionId)
-
-    fun collectionChainOf(layer: Layer): List<LayerCollection> =
-        gpObjectOf(layer)?.let(::collectionChainOf).orEmpty()
-
-    /** Number of objects in a collection, including its nested collections. */
-    fun objectCountInCollection(collectionId: Long): Int =
-        objects.count { obj ->
-            collectionChain(obj.collectionId).any { it.id == collectionId }
+    /** All ancestor collections of [obj], across every collection it belongs to. */
+    fun ancestorCollectionsOf(obj: GpObject): List<LayerCollection> {
+        val out = ArrayList<LayerCollection>()
+        val seen = HashSet<Long>()
+        for (chain in collectionChainsOf(obj)) {
+            for (c in chain) {
+                if (seen.add(c.id)) out.add(c)
+            }
         }
-
-    /** Number of layers inside objects of a collection (including nested). */
-    fun layerCountInCollection(collectionId: Long): Int =
-        objects.filter { obj ->
-            collectionChain(obj.collectionId).any { it.id == collectionId }
-        }.sumOf { it.layers.size }
+        return out
+    }
 
     /** An object shows only when the object and every ancestor collection show. */
     fun isObjectVisible(obj: GpObject): Boolean =
-        obj.visible && collectionChain(obj.collectionId).all { it.visible }
+        obj.visible && ancestorCollectionsOf(obj).all { it.visible }
 
     /** An object is editable only when neither it nor an ancestor collection locks it. */
     fun isObjectLocked(obj: GpObject): Boolean =
-        obj.locked || collectionChain(obj.collectionId).any { it.locked }
+        obj.locked || ancestorCollectionsOf(obj).any { it.locked }
 
     /** A layer draws only when the layer, its object and its collections show. */
-    fun isLayerVisible(layer: Layer): Boolean =
-        layer.visible &&
-            (gpObjectOf(layer)?.visible ?: true) &&
-            collectionChainOf(layer).all { it.visible }
+    fun isLayerVisible(layer: Layer): Boolean = layer.visible &&
+        gpObjectOf(layer)?.let { owner ->
+            owner.visible && ancestorCollectionsOf(owner).all { it.visible }
+        } ?: true
 
     /** A layer is editable only when neither it, its object nor a collection locks it. */
-    fun isLayerLocked(layer: Layer): Boolean =
-        layer.locked ||
-            (gpObjectOf(layer)?.locked ?: false) ||
-            collectionChainOf(layer).any { it.locked }
+    fun isLayerLocked(layer: Layer): Boolean = layer.locked ||
+        gpObjectOf(layer)?.let { owner ->
+            owner.locked || ancestorCollectionsOf(owner).any { it.locked }
+        } ?: false
 
     /** Strokes in every drawing of [layer], used by object-level transforms. */
     fun allStrokesOf(layer: Layer): List<Stroke> =
         if (layer.drawings.isEmpty()) layer.strokes else layer.drawings.flatMap { it.strokes }
 
     /**
-     * Bounding box of every drawing in an object's layers. Reference layers are
-     * skipped because their bitmap placement is independent of strokes.
+     * The model matrix (column-major) for [obj]: scale, then rotate around the
+     * object's origin, then translate by [location]. Applied live in rendering
+     * instead of baking into stored stroke points.
+     */
+    fun objectModelMatrix(obj: GpObject): Mat4 {
+        val rad = obj.rotation * kotlin.math.PI / 180.0
+        val c = kotlin.math.cos(rad).toFloat()
+        val s = kotlin.math.sin(rad).toFloat()
+        val sx = obj.scale.x
+        val sy = obj.scale.y
+        return Mat4(
+            floatArrayOf(
+                c * sx, s * sx, 0f, 0f,
+                -s * sy, c * sy, 0f, 0f,
+                0f, 0f, 1f, 0f,
+                obj.location.x, obj.location.y, 0f, 1f,
+            ),
+        )
+    }
+
+    /** Transforms a local-space point [p] into world space using [obj]'s live transform. */
+    fun localToWorld(obj: GpObject, p: Vec2): Vec2 =
+        transformPoint(p, Vec2.ZERO, obj.scale.x, obj.scale.y, obj.rotation) + obj.location
+
+    /** Transforms a world-space point [p] into [obj]'s local space. */
+    fun worldToLocal(obj: GpObject, p: Vec2): Vec2 {
+        val rad = -obj.rotation * kotlin.math.PI / 180.0
+        val c = kotlin.math.cos(rad).toFloat()
+        val s = kotlin.math.sin(rad).toFloat()
+        // Inverse: translate by -location, then un-rotate, then un-scale.
+        val dx = (p.x - obj.location.x)
+        val dy = (p.y - obj.location.y)
+        val ux = dx * c - dy * s
+        val uy = dx * s + dy * c
+        return Vec2(ux / sx(obj), uy / sy(obj))
+    }
+
+    private fun sx(obj: GpObject) = if (obj.scale.x == 0f) 1f else obj.scale.x
+    private fun sy(obj: GpObject) = if (obj.scale.y == 0f) 1f else obj.scale.y
+
+    /**
+     * Axis-aligned local bounds of every drawing in an object's layers (raw
+     * stroke points, before the object's live transform). Reference layers are
+     * skipped because their bitmap placement is independent of strokes. Used by
+     * the transform UI as the object's intrinsic reference; rendering applies
+     * [objectModelMatrix] live instead of baking into points.
      */
     fun objectBounds(objectId: Long): Polygons.Bounds? {
         val obj = gpObject(objectId) ?: return null
@@ -323,132 +382,108 @@ data class Document(
     }
 
     /**
-     * Applies one object-style transform to every stored stroke of every layer
-     * in [objectId]. Scale/rotation happen around [origin], then [dx]/[dy]
-     * translate the result. Drawing keys (all frames) move together.
+     * Material id resolved from [stroke] through its owning object's ordered
+     * material slots. [stroke.materialSlot] indexes
+     * [GpObject.materialIds]; when the slot is missing or out of range it
+     * falls back to slot 0, and when the object has no slots it falls back to
+     * null (the caller should then use the document's first material).
      */
-    fun transformObject(
-        objectId: Long,
-        origin: Vec2,
-        scaleX: Float,
-        scaleY: Float,
-        rotationDegrees: Float,
-        dx: Float = 0f,
-        dy: Float = 0f,
-    ): Document {
-        if (scaleX == 1f && scaleY == 1f && rotationDegrees == 0f && dx == 0f && dy == 0f) {
-            return this
-        }
-        fun transform(stroke: Stroke): Stroke {
-            val turned = if (scaleX == 1f && scaleY == 1f && rotationDegrees == 0f) {
-                stroke
-            } else {
-                stroke.transformed(origin, scaleX, scaleY, rotationDegrees)
-            }
-            return if (dx == 0f && dy == 0f) turned else turned.translated(dx, dy)
-        }
-        return copy(
-            objects = objects.map { obj ->
-                if (obj.id != objectId) return@map obj
-                obj.copy(
-                    layers = obj.layers.map { layer ->
-                        if (layer.isReference) return@map layer
-                        if (layer.drawings.isEmpty()) {
-                            layer.copy(strokes = layer.strokes.map(::transform))
-                        } else {
-                            layer.copy(
-                                drawings = layer.drawings.map { key ->
-                                    key.copy(strokes = key.strokes.map(::transform))
-                                },
-                            )
-                        }
-                    },
-                )
-            },
-        )
+    fun materialIdFor(layer: Layer, stroke: Stroke): Long? {
+        val obj = gpObjectOf(layer) ?: return null
+        if (obj.materialIds.isEmpty()) return null
+        // Out-of-range slots fall back to slot 0 so geometry never points at a gap.
+        val slot = if (stroke.materialSlot < 0 || stroke.materialSlot >= obj.materialIds.size) 0 else stroke.materialSlot
+        return obj.materialIds[slot]
     }
 
-    /**
-     * Valid mask entries of [layer], in list order: self references and ids
-     * that no longer exist are dropped, duplicates are removed and the list is
-     * capped to [MAX_LAYER_MASKS] stencil bits. Invert/enabled flags are kept.
-     */
-    fun masksOf(layer: Layer): List<LayerMask> =
-        layer.masks
-            .asSequence()
-            .filter { it.layerId != layer.id && this.layer(it.layerId) != null }
-            .distinctBy { it.layerId }
-            .take(MAX_LAYER_MASKS)
-            .toList()
+    /** The resolved material for [stroke], falling back to the document's first material. */
+    fun materialFor(layer: Layer, stroke: Stroke): Material? =
+        materialIdFor(layer, stroke)?.let(::material) ?: materials.firstOrNull()
 
     fun material(id: Long): Material? = materials.firstOrNull { it.id == id }
 
-    /**
-     * Ordered materials of the object that owns [layer]. Explicit slots come
-     * first; any material used by the object's strokes is appended so geometry
-     * never points at a hidden material.
-     */
-    fun effectiveMaterialSlots(layer: Layer): List<Long> =
-        gpObjectOf(layer)?.let(::effectiveMaterialSlots)
-            ?: effectiveSlots(emptyList(), listOf(layer))
-
-    /** Ordered, valid material slots of [obj], including used stroke materials. */
-    fun effectiveMaterialSlots(obj: GpObject): List<Long> =
-        effectiveSlots(obj.materialIds, obj.layers)
-
-    fun effectiveMaterialSlots(objectId: Long): List<Long> =
-        gpObject(objectId)?.let(::effectiveMaterialSlots).orEmpty()
-
-    /** Layers that make up the same object as [layer]. */
-    fun objectLayersOf(layer: Layer): List<Layer> =
-        gpObjectOf(layer)?.layers ?: listOf(layer)
-
-    /** True when any drawing stroke in [layer]'s object points at [materialId]. */
-    fun objectUsesMaterial(layer: Layer, materialId: Long): Boolean =
-        gpObjectOf(layer)?.let { objectUsesMaterial(it, materialId) } ?: false
-
-    /** True when any drawing stroke in [obj] points at [materialId]. */
+    /** True when any drawing stroke in [obj] resolves to [materialId] through its slots. */
     fun objectUsesMaterial(obj: GpObject, materialId: Long): Boolean =
         obj.layers.any { member ->
-            allStrokesOf(member).any { it.materialId == materialId }
-        }
-
-    private fun effectiveSlots(explicit: List<Long>, objectLayers: List<Layer>): List<Long> {
-        val slots = explicit.filter { material(it) != null }.distinct()
-        val used = LinkedHashSet<Long>()
-        for (l in objectLayers) {
-            for (stroke in allStrokesOf(l)) {
-                if (material(stroke.materialId) != null) used.add(stroke.materialId)
+            allStrokesOf(member).any { stroke ->
+                materialIdFor(member, stroke) == materialId
             }
         }
-        return (slots + used.filterNot { it in slots }).distinct()
+
+    /** Rewrites [obj]'s stored stroke slots after a slot was removed at [removedIndex]. */
+    private fun remapSlotsAfterRemoval(obj: GpObject, removedIndex: Int): GpObject {
+        fun remap(stroke: Stroke): Stroke {
+            var slot = stroke.materialSlot
+            if (slot == removedIndex) {
+                slot = max(0, removedIndex - 1)
+            } else if (slot > removedIndex) {
+                slot = slot - 1
+            }
+            return stroke.copy(materialSlot = slot)
+        }
+        return obj.copy(layers = obj.layers.map { layer ->
+            if (layer.drawings.isEmpty()) {
+                layer.copy(strokes = layer.strokes.map(::remap))
+            } else {
+                layer.copy(
+                    drawings = layer.drawings.map { key ->
+                        key.copy(strokes = key.strokes.map(::remap))
+                    },
+                )
+            }
+        })
+    }
+
+    /** Removes [materialId] from every object's ordered slots and remaps strokes that pointed at it. */
+    fun removeMaterial(materialId: Long): Document {
+        if (materials.size <= 1) return this
+        var changed = false
+        val nextObjects = objects.map { obj ->
+            val index = obj.materialIds.indexOfFirst { it == materialId }
+            if (index < 0) obj else {
+                changed = true
+                remapSlotsAfterRemoval(obj.copy(materialIds = obj.materialIds.filterNot { it == materialId }), index)
+            }
+        }
+        return if (!changed) this else copy(
+            materials = materials.filterNot { it.id == materialId },
+            objects = nextObjects,
+        )
+    }
+
+    /** Removes the ordered material slot at [removedIndex] on [objectId], remapping every stroke in that object that referenced it. */
+    fun removeMaterialSlot(objectId: Long, removedIndex: Int): Document {
+        val obj = gpObject(objectId) ?: return this
+        if (removedIndex < 0 || removedIndex >= obj.materialIds.size) return this
+        val nextIds = obj.materialIds.filterIndexed { index, _ -> index != removedIndex }
+        val remapped = remapSlotsAfterRemoval(obj.copy(materialIds = nextIds), removedIndex)
+        return copy(objects = objects.map { if (it.id == objectId) remapped else obj })
     }
 
     /**
-     * Materials-tab roll-up for the active collection scope. When
-     * [collectionId] is non-null, objects in that collection and its nested
-     * child collections are included; null means objects outside collections.
-     * Each object appears once, in object order, grouped by its own slots.
+     * Valid mask entries of [layer], in list order: self references, masks that
+     * no longer exist, masks on layers of a different owning object, and
+     * duplicates are dropped; the list is capped to [MAX_LAYER_MASKS] stencil
+     * bits. Invert/enabled flags are kept.
      */
-    fun materialScope(collectionId: Long?): List<MaterialSlotObject> =
-        objects.mapNotNull { obj ->
-            val owner = collectionOf(obj)
-            val included = if (collectionId == null) {
-                owner == null
-            } else {
-                owner != null && collectionChain(owner.id).any { it.id == collectionId }
-            }
-            if (!included) {
-                null
-            } else {
-                MaterialSlotObject(
-                    id = obj.id,
-                    name = obj.name,
-                    collectionName = owner?.name,
-                    materialIds = effectiveMaterialSlots(obj),
-                )
-            }
-        }
+    fun masksOf(layer: Layer): List<LayerMask> {
+        val owner = gpObjectOf(layer)
+        return layer.masks
+            .asSequence()
+            .filter { it.layerId != layer.id }
+            .filter { this.layer(it.layerId) != null }
+            .filter { owner == null || gpObjectOf(this.layer(it.layerId)!!) == owner }
+            .distinctBy { it.layerId }
+            .take(MAX_LAYER_MASKS)
+            .toList()
+    }
+
+    /**
+     * Layers that make up the same object as [layer]: the only valid mask
+     * candidates for [layer].
+     */
+    fun objectLayersOf(layer: Layer): List<Layer> =
+        gpObjectOf(layer)?.layers ?: listOf(layer)
 
     fun addStroke(
         stroke: Stroke,
@@ -594,15 +629,25 @@ data class Document(
     fun translateStrokesAt(ids: Set<Long>, dx: Float, dy: Float, frame: Int): Document {
         if (ids.isEmpty()) return this
 
+        // Resolve each stroke's material through its owning object's slots so
+        // the material-lock check matches rendering.
+        val strokeMaterialId = HashMap<Long, Long>()
+        for (layer in layers) {
+            for (stroke in allStrokesOf(layer)) {
+                materialIdFor(layer, stroke)?.let { strokeMaterialId[stroke.id] = it }
+            }
+        }
+        fun materialLocked(stroke: Stroke): Boolean =
+            strokeMaterialId[stroke.id]?.let { material(it)?.locked == true } == true
+
         fun move(list: List<Stroke>): List<Stroke> {
             val selectedPoints = list
-                .filter { it.id in ids && material(it.materialId)?.locked != true }
+                .filter { it.id in ids && !materialLocked(it) }
                 .map { it.expandedPoints() }
                 .toSet()
             return list.map { stroke ->
                 val followsBoundary = stroke.fillOnly && stroke.points in selectedPoints
-                val movable = (stroke.id in ids || followsBoundary) &&
-                    material(stroke.materialId)?.locked != true
+                val movable = (stroke.id in ids || followsBoundary) && !materialLocked(stroke)
                 if (movable) stroke.translated(dx, dy) else stroke
             }
         }
@@ -726,20 +771,6 @@ data class Document(
         copy(materials = materials.map { if (it.id == materialId) block(it) else it })
 
     fun addMaterial(material: Material): Document = copy(materials = materials + material)
-
-    fun removeMaterial(materialId: Long): Document {
-        if (materials.size <= 1) return this
-        return copy(
-            materials = materials.filterNot { it.id == materialId },
-            objects = objects.map { obj ->
-                if (materialId in obj.materialIds) {
-                    obj.copy(materialIds = obj.materialIds.filterNot { it == materialId })
-                } else {
-                    obj
-                }
-            },
-        )
-    }
 
     /** Inserts or replaces the opacity key at [frame]. */
     fun insertOpacityKey(layerId: Long, frame: Int): Document =
