@@ -216,11 +216,6 @@ class EditorState {
 
     /** Free loop being drawn with the Fill tool (world points), for the live overlay. */
     var fillLoop by mutableStateOf<List<Vec2>>(emptyList())
-        private set
-
-    fun setFillLoop(loop: List<Vec2>) {
-        fillLoop = loop
-    }
 
     var interpolateAllLayers by mutableStateOf(false)
     var interpolateOnlySelected by mutableStateOf(false)

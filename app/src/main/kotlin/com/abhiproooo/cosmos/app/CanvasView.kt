@@ -248,7 +248,7 @@ class CanvasView(
                 // Free loop fill: start capturing the loop the user draws.
                 fillLoopPoints.clear()
                 fillLoopPoints.add(world)
-                state.setFillLoop(listOf(world))
+                state.fillLoop = listOf(world)
                 state.clearFillPreview()
                 lastFillPreview = null
             }
@@ -328,7 +328,7 @@ class CanvasView(
                         fillLoopPoints.add(world)
                     }
                 }
-                state.setFillLoop(fillLoopPoints)
+                state.fillLoop = fillLoopPoints
             }
             Tool.CURSOR -> state.cursorWorld = world
             Tool.SELECT_TWEAK -> {
@@ -401,7 +401,7 @@ class CanvasView(
                 } else {
                     state.fillAt(world)
                 }
-                state.setFillLoop(emptyList())
+                state.fillLoop = emptyList()
                 fillLoopPoints.clear()
                 state.clearFillPreview()
                 lastFillPreview = null
