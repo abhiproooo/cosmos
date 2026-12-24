@@ -577,7 +577,9 @@ class CanvasView(
 
     private fun captureAppearance() {
         activeSettings = state.strokeSettings()
-        activeMaterialSlot = state.activeMaterialSlot()
+        // Ensure the active material is on the active object's slots so new
+        // strokes always resolve to the active material (A2).
+        activeMaterialSlot = state.prepareActiveMaterialForNewStroke()
     }
 
     private fun beginFreehand(event: MotionEvent) {

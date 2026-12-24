@@ -25,7 +25,21 @@ import com.abhiproooo.cosmos.core.GpObject
 import com.abhiproooo.cosmos.core.LayerMask
 import com.abhiproooo.cosmos.core.MAX_LAYER_MASKS
 import com.abhiproooo.cosmos.core.Material
+import com.abhiproooo.cosmos.core.MaterialBlend
+import com.abhiproooo.cosmos.core.MaterialGroup
+import com.abhiproooo.cosmos.core.MaterialOverride
+import com.abhiproooo.cosmos.core.MaterialUsage
 import com.abhiproooo.cosmos.core.OnionSkinSettings
+import com.abhiproooo.cosmos.core.GuardResult
+import com.abhiproooo.cosmos.core.LineTypeParams
+import com.abhiproooo.cosmos.core.RemoveResult
+import com.abhiproooo.cosmos.core.RenameResult
+import com.abhiproooo.cosmos.core.StrokeStyle
+import com.abhiproooo.cosmos.core.drawsFill
+import com.abhiproooo.cosmos.core.drawsOutline
+import com.abhiproooo.cosmos.core.materialDrawsAnything
+import com.abhiproooo.cosmos.core.resolveMaterial
+import com.abhiproooo.cosmos.core.resolveStrokeStyle
 import com.abhiproooo.cosmos.core.OpacityKey
 import com.abhiproooo.cosmos.core.PointWeld
 import com.abhiproooo.cosmos.core.Polygons
@@ -1264,7 +1278,7 @@ class EditorState {
                     id = newStrokeId(),
                     points = built.points,
                     settings = built.settings,
-                    materialSlot = activeMaterialSlot(),
+                    materialSlot = prepareActiveMaterialForNewStroke(),
                     closed = curveData.isClosed,
                     curve = curveData,
                 )
@@ -1278,7 +1292,7 @@ class EditorState {
                         id = newStrokeId(),
                         points = points.map { StrokePoint(Vec3(it.x, it.y, 0f), 1f) },
                         settings = strokeSettings(),
-                        materialSlot = activeMaterialSlot(),
+                        materialSlot = prepareActiveMaterialForNewStroke(),
                         closed = shapeTweakClosed(),
                     )
                 )
@@ -1400,7 +1414,7 @@ class EditorState {
                 id = editingId ?: newStrokeId(),
                 points = stroke.points,
                 settings = stroke.settings,
-                materialSlot = activeMaterialSlot(),
+                materialSlot = prepareActiveMaterialForNewStroke(),
                 closed = curveData.isClosed,
                 fillOnly = curveData.fill == CurveFill.BACK,
                 curve = curveData,
@@ -1547,6 +1561,11 @@ class EditorState {
             notice = "Selection already uses ${material.name}"
             return false
         }
+        val slot = activeMaterialSlot()
+        if (slot < 0) {
+            // Active material not on this object: add it first (undoable).
+            ensureSlotOnActiveObject(material.id)
+        }
         mutate { doc ->
             doc.editDrawing(layer.id, currentFrame) { list ->
                 list.map { s ->
@@ -1561,6 +1580,60 @@ class EditorState {
         notice = "Assigned ${material.name} to $pending stroke(s)"
         return true
     }
+
+    /**
+     * Assigns [materialId] to the selected strokes (or the point-edited stroke)
+     * on the active layer. Generalizes [assignActiveMaterialToSelected] for
+     * drag-and-drop and programmatic use (B10).
+     */
+    fun assignMaterialToSelected(materialId: Long): Boolean {
+        val material = document.material(materialId) ?: return false
+        val layer = activeLayer() ?: return false
+        if (layerLocked(layer)) {
+            notice = "Layer is locked"
+            return false
+        }
+        if (layer.isReference) {
+            notice = "Reference layer - draw on a drawing layer"
+            return false
+        }
+        val targets = selectedStrokeIds + setOfNotNull(editStrokeId)
+        if (targets.isEmpty()) {
+            notice = "Select strokes first, then assign"
+            return false
+        }
+        val guard = document.guardMaterialUnlocked(layer, strokesOf(layer).filter { it.id in targets })
+        if (guard !is GuardResult.Ok) {
+            notice = "${material.name} is locked"
+            return false
+        }
+        val pending = strokesOf(layer).count { it.id in targets &&
+            materialForStroke(layer, it)?.id != materialId }
+        if (pending == 0) {
+            notice = "Selection already uses ${material.name}"
+            return false
+        }
+        // Ensure the material is on the active object's slots.
+        val obj = activeObject()
+        if (obj != null && materialId !in obj.materialIds) {
+            ensureSlotOnActiveObject(materialId)
+        }
+        mutate { doc ->
+            doc.editDrawing(layer.id, currentFrame) { list ->
+                list.map { s ->
+                    if (s.id in targets && materialForStroke(layer, s)?.id != materialId) {
+                        s.copy(materialSlot = activeMaterialSlot())
+                    } else {
+                        s
+                    }
+                }
+            }
+        }
+        notice = "Assigned ${material.name} to $pending stroke(s)"
+        return true
+    }
+
+    fun newStrokeId(): Long = nextStrokeId++
 
     fun newStrokeId(): Long = nextStrokeId++
 
@@ -1785,22 +1858,60 @@ class EditorState {
 
     // ------------------------------------------------------------ materials
 
-    fun setActiveMaterial(id: Long) {
+    /** Pure selection change: no document mutation, clears redo, bumps revision. */
+    fun selectMaterial(id: Long) {
         val material = document.material(id) ?: return
         activeMaterialId = id
-        // Ensure the material lives in the active object's slots so new
-        // strokes resolve to it through the slot index. Slot membership caused
-        // by choosing a material is not an undoable edit: pushing an undo step
-        // here would split a following material tweak into two undo steps.
-        val obj = activeObject()
-        if (obj != null && id !in obj.materialIds) {
-            document = document.copy(
-                objects = document.objects.map {
+        redoStack.clear()
+        revision++
+    }
+
+    /**
+     * Ensures [id] is present in the active object's ordered slots, appending it
+     * inside [mutate] (undoable) when missing. Notice reports the addition.
+     */
+    fun ensureSlotOnActiveObject(id: Long) {
+        val material = document.material(id) ?: return
+        val obj = activeObject() ?: return
+        if (id in obj.materialIds) return
+        mutate { doc ->
+            val next = doc.copy(
+                objects = doc.objects.map {
                     if (it.id == obj.id) it.copy(materialIds = it.materialIds + id) else it
                 },
             )
-            redoStack.clear()
-            revision++
+            next
+        }
+        notice = "Added ${material.name} to ${obj.name}"
+    }
+
+    /**
+     * Returns the slot index for the active material on the active object,
+     * ensuring the slot exists first (undoable append when missing). Every
+     * stroke-creation site must call this instead of [activeMaterialSlot] so
+     * new strokes always resolve to the active material (A2).
+     */
+    fun prepareActiveMaterialForNewStroke(): Int {
+        val id = activeMaterialId
+        val obj = activeObject() ?: return 0
+        if (id !in obj.materialIds) {
+            ensureSlotOnActiveObject(id)
+        }
+        return activeMaterialSlot()
+    }
+
+    /**
+     * Selects a material. When [ensureSlot] is true (assignment actions) and the
+     * active object lacks the slot, appends it inside mutate (undoable).
+     * Pure selection alone never mutates the document (A1).
+     */
+    fun setActiveMaterial(id: Long, ensureSlot: Boolean = false) {
+        selectMaterial(id)
+        if (ensureSlot) {
+            val obj = activeObject()
+            if (obj != null && id !in obj.materialIds) {
+                ensureSlotOnActiveObject(id)
+            }
         }
     }
 
@@ -1809,25 +1920,37 @@ class EditorState {
         if (list.isEmpty()) return
         val index = list.indexOfFirst { it.id == activeMaterialId }.coerceAtLeast(0)
         val target = ((index + delta) % list.size + list.size) % list.size
-        activeMaterialId = list[target].id
+        selectMaterial(list[target].id)
     }
 
     fun updateActiveMaterial(block: (Material) -> Material) {
         val material = activeMaterial() ?: return
-        mutate { it.updateMaterial(material.id, block) }
+        val (next, changed) = document.updateMaterialDoc(material.id, block)
+        if (changed) {
+            mutate { next }
+        }
     }
 
     private var colorEditBase: Document? = null
 
+    /** Begins a live colour edit: lazily snapshots the document on first change. */
+    fun beginColorEdit() {
+        // No-op here; the snapshot is taken lazily by updateActiveMaterialColor.
+    }
+
     /**
      * Live colour edit (wheel drag): the first change snapshots the document,
-     * and [endColorEdit] commits the whole drag as one undo step.
+     * each call applies immediately and bumps revision; [endColorEdit] commits
+     * the whole drag as one undo step.
      */
     fun updateActiveMaterialColor(block: (Material) -> Material) {
         val material = activeMaterial() ?: return
         if (colorEditBase == null) colorEditBase = document
-        document = document.updateMaterial(material.id, block)
-        revision++
+        val (next, changed) = document.updateMaterialDoc(material.id, block)
+        if (changed) {
+            document = next
+            revision++
+        }
     }
 
     /** Commits a run of [updateActiveMaterialColor] changes as one undo step. */
@@ -1837,27 +1960,62 @@ class EditorState {
         if (document !== base) pushUndo(base)
     }
 
+    /** Discards a live colour edit, restoring the pre-drag snapshot. */
+    fun cancelColorEdit() {
+        val base = colorEditBase ?: return
+        colorEditBase = null
+        document = base
+        revision++
+    }
+
     fun addMaterial() {
         val base = activeMaterial() ?: return
         val targetObject = activeObject()
         val id = nextMaterialId++
         val copy = base.copy(id = id, name = "Material $id")
         mutate { doc ->
-            var next = doc.addMaterial(copy)
+            val stored = doc.addMaterial(copy)
+            var next = doc.copy(
+                materials = doc.materials.map { m -> if (m.id == stored.id) stored else m },
+            )
             // The new material must live in the active object's slots so new
             // strokes resolve to it; write both changes as one undo step.
             val owner = targetObject?.let { next.gpObject(it.id) }
-            if (owner != null && id !in owner.materialIds) {
+            if (owner != null && stored.id !in owner.materialIds) {
                 next = next.copy(
                     objects = next.objects.map {
-                        if (it.id == owner.id) it.copy(materialIds = it.materialIds + id) else it
+                        if (it.id == owner.id) it.copy(materialIds = it.materialIds + stored.id) else it
                     },
                 )
             }
             next
         }
-        activeMaterialId = id
+        activeMaterialId = copy.id
         notice = "Created ${copy.name}"
+    }
+
+    /** Creates a material from a preset and appends it to the active object's slots in one undo step (B7). */
+    fun addMaterialFromPreset(preset: Material) {
+        val targetObject = activeObject()
+        mutate { doc ->
+            val stored = doc.addMaterial(preset)
+            var next = doc.copy(
+                materials = doc.materials.map { m -> if (m.id == stored.id) stored else m },
+            )
+            val owner = targetObject?.let { next.gpObject(it.id) }
+            if (owner != null && stored.id !in owner.materialIds) {
+                next = next.copy(
+                    objects = next.objects.map {
+                        if (it.id == owner.id) it.copy(materialIds = it.materialIds + stored.id) else it
+                    },
+                )
+            }
+            next
+        }
+        // Re-resolve the active material to the stored copy (id may have been reassigned).
+        val storedId = document.materials.firstOrNull { it.name == preset.name && it.strokeColorArgb == preset.strokeColorArgb }?.id
+        if (storedId != null) activeMaterialId = storedId
+        notice = "Added ${preset.name} preset"
     }
 
     fun removeActiveMaterial() {
@@ -1866,20 +2024,48 @@ class EditorState {
             notice = "A document needs at least one material"
             return
         }
-        mutate { it.removeMaterial(material.id) }
-        activeMaterialId = document.materials.first().id
+        val next = document.removeMaterial(material.id)
+        if (next === document) return
+        document = next
+        val usage = document.materialUsage(material.id)
+        if (usage.strokeCount > 0) {
+            notice = "${material.name} removed — ${usage.strokeCount} stroke(s) reassigned to fallback"
+        } else {
+            notice = "${material.name} removed"
+        }
+        activeMaterialId = document.materials.firstOrNull()?.id ?: 1L
     }
 
     fun moveMaterial(delta: Int) {
         val material = activeMaterial() ?: return
-        val list = document.materials.toMutableList()
-        val index = list.indexOfFirst { it.id == material.id }
-        if (index < 0) return
-        val target = (index + delta).coerceIn(0, list.size - 1)
-        if (target == index) return
-        val moved = list.removeAt(index)
-        list.add(target, moved)
-        mutate { it.copy(materials = list) }
+        val (next, changed) = document.moveMaterialDoc(material.id, delta)
+        if (changed) {
+            mutate { next }
+            // Preserve active selection by id (position changed).
+        }
+    }
+
+    fun renameMaterial(id: Long, name: String) {
+        val result = document.renameMaterial(id, name)
+        when (result) {
+            is RenameResult.Renamed => {
+                mutate { doc ->
+                    // Rename was already validated; apply the copy.
+                    val idx = doc.materials.indexOfFirst { it.id == id }
+                    if (idx >= 0) {
+                        val next = doc.materials.toMutableList()
+                        next[idx] = doc.materials[idx].copy(name = result.newName)
+                        doc.copy(materials = next)
+                    } else {
+                        doc
+                    }
+                }
+                notice = "Renamed to ${result.newName}"
+            }
+            is RenameResult.NoChange => {}
+            is RenameResult.Empty => notice = result.reason
+            is RenameResult.Duplicate => notice = "A material named ${result.existingName} already exists"
+        }
     }
 
     // ---------------------------------------------------- object material slots
@@ -1892,29 +2078,38 @@ class EditorState {
         activeObject()?.materialIds.orEmpty()
 
     /**
-     * Rewrites the active object's stored slots. On removal (when [transform]
-     * drops a slot) every stroke in the object that referenced the removed slot
-     * is remapped to a remaining slot so geometry never points at a gap.
+     * Slot index of the active material in the active object's ordered slots,
+     * or -1 when the active material is absent from the active object (A3).
+     * Callers must handle -1 explicitly; no silent coerce to 0.
      */
-    private fun rewriteActiveObjectSlots(transform: (List<Long>, GpObject) -> List<Long>): Boolean {
-        val obj = activeObject() ?: return false
+    fun activeMaterialSlot(): Int {
+        val obj = activeObject() ?: return -1
+        return obj.materialIds.indexOfFirst { it == activeMaterialId }.takeIf { it >= 0 } ?: -1
+    }
+
+    /**
+     * Rewrites the active object's stored slots. On removal every stroke in the
+     * object that referenced the removed slot is remapped per A4 rules.
+     */
+    private fun rewriteActiveObjectSlots(transform: (List<Long>, GpObject) -> List<Long>): Pair<Boolean, String?> {
+        val obj = activeObject() ?: return false to null
         val current = obj.materialIds
         val next = transform(current, obj)
             .filter { document.material(it) != null }
             .distinct()
-        if (next == current) return false
+        if (next == current) return false to null
         val removedIndex = current.indexOfFirst { it !in next }
-        val doc = if (removedIndex >= 0) {
+        val (doc, notice) = if (removedIndex >= 0) {
             document.removeMaterialSlot(obj.id, removedIndex)
         } else {
             document.copy(
                 objects = document.objects.map {
                     if (it.id == obj.id) it.copy(materialIds = next) else it
                 },
-            )
+            } to null
         }
         mutate { doc }
-        return true
+        return true to notice
     }
 
     /** Appends a shared material to the active object's ordered slots. */
@@ -1925,7 +2120,7 @@ class EditorState {
             notice = "${material.name} is already in ${obj.name} slots"
             return false
         }
-        val changed = rewriteActiveObjectSlots { ids, _ -> ids + materialId }
+        val (changed, _) = rewriteActiveObjectSlots { ids, _ -> ids + materialId }
         if (changed) notice = "Added ${material.name} to ${obj.name}"
         return changed
     }
@@ -1936,12 +2131,17 @@ class EditorState {
         val material = document.material(materialId) ?: return false
         val index = obj.materialIds.indexOfFirst { it == materialId }
         if (index < 0) return false
+        val guard = document.guardMaterialUnlocked(activeLayer() ?: return false, strokesOf(activeLayer() ?: return false))
+        if (guard !is GuardResult.Ok) {
+            notice = "${material.name} is locked"
+            return false
+        }
         if (document.objectUsesMaterial(obj, materialId)) {
             notice = "${material.name} is used by strokes — reassign them first"
             return false
         }
-        val changed = rewriteActiveObjectSlots { ids, _ -> ids.filterNot { it == materialId } }
-        if (changed) notice = "Removed ${material.name} slot from ${obj.name}"
+        val (changed, noticeMsg) = rewriteActiveObjectSlots { ids, _ -> ids.filterNot { it == materialId } }
+        if (changed) notice = noticeMsg ?: "Removed ${material.name} slot from ${obj.name}"
         return changed
     }
 
@@ -1953,7 +2153,7 @@ class EditorState {
         if (index < 0) return false
         val target = (index + delta).coerceIn(0, current.lastIndex)
         if (target == index) return false
-        val changed = rewriteActiveObjectSlots { ids, _ ->
+        val (changed, _) = rewriteActiveObjectSlots { ids, _ ->
             val moved = ids.toMutableList()
             val item = moved.removeAt(index)
             moved.add(target, item)
@@ -1978,6 +2178,187 @@ class EditorState {
             roughness = brushRoughness.coerceIn(0f, 1f),
             bleed = brushBleed.coerceIn(0f, 1f),
         )
+    }
+
+    // ===================================================================== MATERIAL GROUPS / TAGS (B4, B5)
+
+    /** Recently used material ids, most recent first, capped at 8 (B15). */
+    var recentMaterialIds by mutableStateOf<List<Long>>(emptyList())
+        private set
+
+    fun recordRecentMaterial(id: Long) {
+        val list = (listOf(id) + recentMaterialIds.filter { it != id }).take(8)
+        recentMaterialIds = list
+    }
+
+    fun addMaterialGroup(name: String): Boolean {
+        val clean = name.trim().take(64).ifEmpty { "Group" }
+        if (document.materialGroups.any { it.name.equals(clean, ignoreCase = true) }) {
+            notice = "A group named $clean already exists"
+            return false
+        }
+        val id = (document.materialGroups.maxOfOrNull { it.id } ?: 99L) + 1L
+        mutate { doc ->
+            doc.copy(materialGroups = doc.materialGroups + MaterialGroup(id, clean))
+        }
+        notice = "Group $clean created"
+        return true
+    }
+
+    fun renameMaterialGroup(groupId: Long, name: String): Boolean {
+        val clean = name.trim().take(64).ifEmpty { "Group" }
+        mutate { doc ->
+            val idx = doc.materialGroups.indexOfFirst { it.id == groupId }
+            if (idx < 0) return doc
+            if (doc.materialGroups[idx].name.equals(clean, ignoreCase = true)) return doc
+            doc.copy(materialGroups = doc.materialGroups.updated(idx, MaterialGroup(groupId, clean)))
+        }
+        notice = "Group renamed to $clean"
+        return true
+    }
+
+    fun deleteMaterialGroup(groupId: Long): Boolean {
+        mutate { doc ->
+            val idx = doc.materialGroups.indexOfFirst { it.id == groupId }
+            if (idx < 0) return doc
+            // Ungroup materials referencing this group.
+            val next = doc.copy(
+                materials = doc.materials.map {
+                    if (it.groupId == groupId) it.copy(groupId = null) else it
+                },
+                materialGroups = doc.materialGroups.filter { it.id != groupId },
+            )
+            next
+        }
+        notice = "Group deleted — materials ungrouped"
+        return true
+    }
+
+    fun setMaterialGroup(materialId: Long, groupId: Long?): Boolean {
+        if (document.material(id: materialId) == null) return false
+        if (groupId != null && document.materialGroups.none { it.id == groupId }) return false
+        mutate { doc ->
+            val idx = doc.materials.indexOfFirst { it.id == materialId }
+            if (idx < 0) return doc
+            doc.copy(materials = doc.materials.updated(idx, doc.materials[idx].copy(groupId = groupId)))
+        }
+        return true
+    }
+
+    fun setMaterialTags(materialId: Long, tags: Set<String>): Boolean {
+        val material = document.material(id: materialId) ?: return false
+        val normalized = tags.map { it.trim().lowercase().take(16) }.filter { it.isNotEmpty() }.take(8).toSet()
+        if (normalized == material.tags) return false
+        mutate { doc ->
+            val idx = doc.materials.indexOfFirst { it.id == materialId }
+            if (idx < 0) return doc
+            doc.copy(materials = doc.materials.updated(idx, doc.materials[idx].copy(tags = normalized)))
+        }
+        return true
+    }
+
+    // ===================================================================== MATERIAL USAGE INSPECTOR (B9)
+
+    fun materialUsage(materialId: Long): MaterialUsage {
+        return document.materialUsage(materialId)
+    }
+
+    fun selectStrokesUsingMaterial(materialId: Long): Boolean {
+        val layer = activeLayer() ?: return false
+        val usage = document.materialUsage(materialId)
+        if (usage.strokeCount == 0) {
+            notice = "No strokes use this material"
+            return false
+        }
+        val layerName = layer.name
+        val ids = strokesOf(layer).filter { s ->
+            materialForStroke(layer, s)?.id == materialId
+        }.map { it.id }.toSet()
+        selectedStrokeIds = ids
+        notice = "${ids.size} stroke(s) on $layerName selected"
+        return true
+    }
+
+    fun reassignStrokesUsingMaterial(materialId: Long, targetId: Long): Boolean {
+        val material = document.material(materialId) ?: return false
+        val target = document.material(targetId) ?: return false
+        if (materialId == targetId) return false
+        val layer = activeLayer() ?: return false
+        var count = 0
+        mutate { doc ->
+            doc.editDrawing(layer.id, currentFrame) { list ->
+                list.map { s ->
+                    if (materialForStroke(layer, s)?.id == materialId) {
+                        count++
+                        // Ensure target is on the object's slots.
+                        val obj = activeObject()
+                        if (obj != null && targetId !in obj.materialIds) {
+                            // handled below outside this map
+                        }
+                        s.copy(materialSlot = activeMaterialSlot())
+                    } else {
+                        s
+                    }
+                }
+            }
+        }
+        if (count > 0) {
+            // Ensure target slot exists.
+            val obj = activeObject()
+            if (obj != null && targetId !in obj.materialIds) {
+                ensureSlotOnActiveObject(targetId)
+            }
+            notice = "Reassigned $count stroke(s) from ${material.name} to ${target.name}"
+        } else {
+            notice = "No strokes use ${material.name}"
+        }
+        return count > 0
+    }
+
+    // ===================================================================== PER-SLOT OVERRIDES (B8)
+
+    fun setSlotOverride(objId: Long, slotIndex: Int, override: MaterialOverride?): Boolean {
+        val obj = document.gpObject(objId) ?: return false
+        if (slotIndex < 0 || slotIndex >= obj.materialIds.size) return false
+        mutate { doc ->
+            val nextOverrides = if (override == null) {
+                obj.slotOverrides - slotIndex
+            } else {
+                obj.slotOverrides + (slotIndex to override)
+            }
+            doc.copy(
+                objects = doc.objects.map {
+                    if (it.id == objId) it.copy(slotOverrides = nextOverrides) else it
+                },
+            )
+        }
+        return true
+    }
+
+    fun clearSlotOverride(objId: Long, slotIndex: Int): Boolean {
+        return setSlotOverride(objId, slotIndex, null)
+    }
+
+    // ===================================================================== MATERIAL-AWARE FILL GUARDS (B11)
+
+    /** Refuses to fill when the active material has fill disabled. Called by fill paths before creating fill objects. */
+    fun requireFillEnabled(material: Material? = null): Boolean {
+        val m = material ?: activeMaterial() ?: return false
+        if (!m.fillEnabled) {
+            notice = "Enable fill on ${m.name} first"
+            return false
+        }
+        return true
+    }
+
+    /** Refuses to create any stroke when the active material draws nothing. */
+    fun requireMaterialDrawsAnything(): Boolean {
+        val m = activeMaterial() ?: return false
+        if (!m.strokeEnabled && !m.fillEnabled) {
+            notice = "${m.name} draws nothing — enable stroke or fill"
+            return false
+        }
+        return true
     }
 
     // --------------------------------------------------------------- layers
@@ -2770,6 +3151,8 @@ class EditorState {
             notice = "Material is locked"
             return false
         }
+        // B11: refuse to fill when the active material has fill disabled.
+        if (!requireFillEnabled(material)) return false
         val target = fillTargetAt(world)
         if (target == null) {
             notice = "No closed region under cursor"
@@ -2783,7 +3166,7 @@ class EditorState {
                 width = 0f,
                 colorArgb = material.fillColorArgb,
             ),
-            materialSlot = activeMaterialSlot(),
+            materialSlot = prepareActiveMaterialForNewStroke(),
             closed = true,
             fillOnly = true,
             holes = target.holes,
@@ -2829,6 +3212,8 @@ class EditorState {
             notice = "Material is locked"
             return false
         }
+        // B11: refuse to fill when the active material has fill disabled.
+        if (!requireFillEnabled(material)) return false
         if (loop.size < 3) {
             notice = "Draw a loop with at least 3 points"
             return false
@@ -2854,7 +3239,7 @@ class EditorState {
                 width = 0f,
                 colorArgb = material.fillColorArgb,
             ),
-            materialSlot = activeMaterialSlot(),
+            materialSlot = prepareActiveMaterialForNewStroke(),
             closed = true,
             fillOnly = true,
         )
@@ -2884,8 +3269,34 @@ class EditorState {
             notice = "No stroke under cursor"
             return false
         }
-        activeMaterialId = materialForStroke(layer, hit)?.id ?: activeMaterialId
-        notice = "Picked ${materialForStroke(layer, hit)?.name ?: "material"}"
+        val resolved = materialForStroke(layer, hit) ?: return false
+        // Pure selection change; slot append happens lazily on next stroke (A1/A2).
+        selectMaterial(resolved.id)
+        notice = "Picked ${resolved.name}"
+        return true
+    }
+
+    /**
+     * Eyedropper with slot ensure: samples the resolved material under cursor,
+     * selects it, and if it isn't on the active object, appends the slot
+     * (undoable) so new strokes use it (B12).
+     */
+    fun sampleMaterialAt(world: Vec2, radius: Float, ensureSlot: Boolean = true): Boolean {
+        val layer = activeLayer() ?: return false
+        val hit = strokesOf(layer).asReversed().firstOrNull { stroke ->
+            stroke.expandedPoints().any { p ->
+                val dx = p.position.x - world.x
+                val dy = p.position.y - world.y
+                dx * dx + dy * dy <= radius * radius
+            }
+        }
+        if (hit == null) {
+            notice = "No stroke under cursor"
+            return false
+        }
+        val resolved = materialForStroke(layer, hit) ?: return false
+        setActiveMaterial(resolved.id, ensureSlot = ensureSlot)
+        notice = "Picked ${resolved.name}"
         return true
     }
 

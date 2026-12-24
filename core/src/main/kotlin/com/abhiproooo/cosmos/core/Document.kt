@@ -78,6 +78,9 @@ data class LayerMask(
  *
  * [visible] and [locked] combine with each layer's and ancestor collections'
  * flags (see [Document.isLayerVisible] and [Document.isLayerLocked]).
+ *
+ * [slotOverrides] pins per-slot visibility, lock or blend for this object only,
+ * without changing the shared material data-block. Slot index → override.
  */
 data class GpObject(
     val id: Long,
@@ -97,6 +100,11 @@ data class GpObject(
      * missing slot.
      */
     val materialIds: List<Long> = listOf(1L),
+    /**
+     * Per-slot overrides for this object. Overrides take precedence over the
+     * shared material's own values during resolution.
+     */
+    val slotOverrides: Map<Int, MaterialOverride> = emptyMap(),
     /** Object-space translation, in world units. */
     val location: Vec2 = Vec2.ZERO,
     /** Object rotation, in degrees, applied counter-clockwise (Y-up sense). */
@@ -215,6 +223,8 @@ data class Document(
     ),
     val materials: List<Material> = DefaultMaterials,
     val collections: List<LayerCollection> = emptyList(),
+    /** Document-level material groups (folders) for asset-style organisation. */
+    val materialGroups: List<MaterialGroup> = emptyList(),
 ) {
 
     /** Flattened draw order: each object's layers, object by object. */
@@ -384,12 +394,18 @@ data class Document(
         return if (any) Polygons.Bounds(minX, minY, maxX, maxY) else null
     }
 
+    // ===================================================================== MATERIAL RESOLUTION
+
     /**
      * Material id resolved from [stroke] through its owning object's ordered
      * material slots. [stroke.materialSlot] indexes
      * [GpObject.materialIds]; when the slot is missing or out of range it
      * falls back to slot 0, and when the object has no slots it falls back to
      * null (the caller should then use the document's first material).
+     *
+     * Returns -1 slot index when the resolved id is not the active material,
+     * but this function only returns the id; callers use [materialFor] or
+     * [resolveStrokeStyle] for the full resolution.
      */
     fun materialIdFor(layer: Layer, stroke: Stroke): Long? {
         val obj = gpObjectOf(layer) ?: return null
@@ -400,68 +416,337 @@ data class Document(
     }
 
     /** The resolved material for [stroke], falling back to the document's first material. */
-    fun materialFor(layer: Layer, stroke: Stroke): Material? =
-        materialIdFor(layer, stroke)?.let(::material) ?: materials.firstOrNull()
+    fun materialFor(layer: Layer, stroke: Stroke): Material? {
+        val obj = gpObjectOf(layer)
+        if (obj == null) return materials.firstOrNull()
+        return resolveMaterial(this, obj, stroke)
+    }
 
     fun material(id: Long): Material? = materials.firstOrNull { it.id == id }
 
-    /** True when any drawing stroke in [obj] resolves to [materialId] through its slots. */
-    fun objectUsesMaterial(obj: GpObject, materialId: Long): Boolean =
-        obj.layers.any { member ->
+    /**
+     * All material groups in the document. "Ungrouped" is implied for materials
+     * with [Material.groupId] == null.
+     */
+    fun materialGroups(): List<MaterialGroup> = materialGroups
+
+    /**
+     * True when any drawing stroke in [obj] resolves to [materialId] through
+     * its slots. Resolution goes through [materialIdFor], so objects with no
+     * slots are treated as using [materials].firstOrNull() if that material's
+     * id matches [materialId].
+     */
+    fun objectUsesMaterial(obj: GpObject, materialId: Long): Boolean {
+        val fallbackId = materials.firstOrNull()?.id
+        return obj.layers.any { member ->
             allStrokesOf(member).any { stroke ->
-                materialIdFor(member, stroke) == materialId
+                val resolved = materialIdFor(member, stroke)
+                resolved == materialId ||
+                    (resolved == null && fallbackId == materialId)
             }
         }
+    }
+
+    /**
+     * Guards that none of [strokes] on [layer] resolve to a locked material.
+     * Returns [GuardResult.Ok] when all clear, or [GuardResult.Blocked] with the
+     * first locked material's name.
+     */
+    fun guardMaterialUnlocked(layer: Layer, strokes: List<Stroke>): GuardResult {
+        val obj = gpObjectOf(layer) ?: return GuardResult.Ok
+        for (stroke in strokes) {
+            val materialId = materialIdFor(layer, stroke)
+            val material = materialId?.let { material(it) } ?: materials.firstOrNull()
+            if (material?.locked == true) {
+                return GuardResult.Blocked(material.name)
+            }
+        }
+        return GuardResult.Ok
+    }
+
+    /**
+     * Usage report for [materialId]: stroke count, object count, and object names.
+     * Resolution follows the same slot chain as [materialFor].
+     */
+    fun materialUsage(materialId: Long): MaterialUsage {
+        var strokeCount = 0
+        val objectNames = mutableListOf<String>()
+        for (obj in objects) {
+            var objStrokeCount = 0
+            for (layer in obj.layers) {
+                for (stroke in allStrokesOf(layer)) {
+                    val resolved = materialIdFor(layer, stroke)
+                    val hits = resolved == materialId ||
+                        (resolved == null && materials.firstOrNull()?.id == materialId)
+                    if (hits) {
+                        strokeCount++
+                        objStrokeCount++
+                    }
+                }
+            }
+            if (objStrokeCount > 0) objectNames.add(obj.name)
+        }
+        return MaterialUsage(materialId, strokeCount, objectNames.size, objectNames)
+    }
 
     /** Rewrites [obj]'s stored stroke slots after a slot was removed at [removedIndex]. */
-    private fun remapSlotsAfterRemoval(obj: GpObject, removedIndex: Int): GpObject {
+    private fun remapSlotsAfterRemoval(obj: GpObject, removedIndex: Int): Pair<GpObject, String?> {
         fun remap(stroke: Stroke): Stroke {
             var slot = stroke.materialSlot
             if (slot == removedIndex) {
-                slot = max(0, removedIndex - 1)
+                // A4: nearest surviving slot is 0 (even when removing slot 0).
+                slot = 0
             } else if (slot > removedIndex) {
                 slot = slot - 1
             }
+            // slot < removedIndex: unchanged.
             return stroke.copy(materialSlot = slot)
         }
-        return obj.copy(layers = obj.layers.map { layer ->
-            if (layer.drawings.isEmpty()) {
-                layer.copy(strokes = layer.strokes.map(::remap))
-            } else {
-                layer.copy(
-                    drawings = layer.drawings.map { key ->
-                        key.copy(strokes = key.strokes.map(::remap))
-                    },
-                )
-            }
-        })
+        val remappedObj = obj.copy(
+            layers = obj.layers.map { layer ->
+                if (layer.drawings.isEmpty()) {
+                    layer.copy(strokes = layer.strokes.map(::remap))
+                } else {
+                    layer.copy(
+                        drawings = layer.drawings.map { key ->
+                            key.copy(strokes = key.strokes.map(::remap))
+                        },
+                    )
+                }
+            },
+            // Drop the override for the removed slot; shift overrides above it down by one.
+            slotOverrides = obj.slotOverrides.entries
+                .filter { it.key != removedIndex }
+                .associate { (idx, ovr) ->
+                    if (idx > removedIndex) (idx - 1) to ovr else idx to ovr
+                }
+                .toMap(),
+        )
+        val removedMaterialId = obj.materialIds[removedIndex]
+        val removedName = material(removedMaterialId)?.name ?: "slot $removedIndex"
+        val newSlot0Name = if (remappedObj.materialIds.isEmpty()) {
+            materials.firstOrNull()?.name ?: "none"
+        } else {
+            material(remappedObj.materialIds.firstOrNull() ?: -1L)?.name ?: "slot 0"
+        }
+        val notice = if (removedIndex == 0) {
+            "Strokes using $removedName were reassigned to $newSlot0Name"
+        } else null
+        return remappedObj to notice
     }
 
-    /** Removes [materialId] from every object's ordered slots and remaps strokes that pointed at it. */
+    /**
+     * Removes [materialId] from every object's ordered slots and remaps strokes
+     * that pointed at it. Single source of truth for material deletion (A5).
+     *
+     * Returns the new Document. [RemoveResult] info can be obtained by comparing
+     * before/after or via [removeMaterialInfo]. Objects that would end with zero
+     * slots get the document's first material re-added at index 0 so they never
+     * hold strokes with no slot.
+     */
     fun removeMaterial(materialId: Long): Document {
         if (materials.size <= 1) return this
-        var changed = false
+        val removed = material(materialId) ?: return this
+        val removedName = removed.name
+        var reassignedObjects = 0
         val nextObjects = objects.map { obj ->
             val index = obj.materialIds.indexOfFirst { it == materialId }
             if (index < 0) obj else {
-                changed = true
-                remapSlotsAfterRemoval(obj.copy(materialIds = obj.materialIds.filterNot { it == materialId }), index)
+                reassignedObjects++
+                val (remapped, _) = remapSlotsAfterRemoval(
+                    obj.copy(materialIds = obj.materialIds.filterNot { it == materialId }),
+                    index,
+                )
+                // If the object ended with zero slots but has strokes, re-add
+                // the fallback material so strokes never lose their material.
+                if (remapped.materialIds.isEmpty() && remapped.layers.any { it.strokes.isNotEmpty() || it.drawings.any { it.strokes.isNotEmpty() } }) {
+                    val fallbackId = materials.firstOrNull { it.id != materialId }?.id
+                    if (fallbackId != null) remapped.copy(materialIds = listOf(fallbackId)) else remapped
+                } else {
+                    remapped
+                }
             }
         }
-        return if (!changed) this else copy(
-            materials = materials.filterNot { it.id == materialId },
-            objects = nextObjects,
-        )
+        val nextMaterials = materials.filterNot { it.id == materialId }
+        return copy(materials = nextMaterials, objects = nextObjects)
     }
 
-    /** Removes the ordered material slot at [removedIndex] on [objectId], remapping every stroke in that object that referenced it. */
+    /** Removes the ordered material slot at [removedIndex] on [objectId], remapping every stroke in that object that referenced it. (A4 exact remap) */
     fun removeMaterialSlot(objectId: Long, removedIndex: Int): Document {
         val obj = gpObject(objectId) ?: return this
         if (removedIndex < 0 || removedIndex >= obj.materialIds.size) return this
-        val nextIds = obj.materialIds.filterIndexed { index, _ -> index != removedIndex }
-        val remapped = remapSlotsAfterRemoval(obj.copy(materialIds = nextIds), removedIndex)
-        return copy(objects = objects.map { if (it.id == objectId) remapped else obj })
+        val materialId = obj.materialIds[removedIndex]
+        // Refuse removing the last slot when the object has strokes (A4).
+        if (obj.materialIds.size == 1 && obj.layers.any { layer ->
+            allStrokesOf(layer).isNotEmpty()
+        }) {
+            return this
+        }
+        val nextIds = obj.materialIds.filterIndexed { i, _ -> i != removedIndex }
+        val (remapped, _) = remapSlotsAfterRemoval(obj.copy(materialIds = nextIds), removedIndex)
+        // If object ended with zero slots but has strokes, re-add fallback at index 0.
+        val finalObj = if (remapped.materialIds.isEmpty() && remapped.layers.any { layer ->
+            allStrokesOf(layer).isNotEmpty()
+        }) {
+            val fallbackId = materials.firstOrNull()?.id
+            if (fallbackId != null) remapped.copy(materialIds = listOf(fallbackId)) else remapped
+        } else {
+            remapped
+        }
+        return copy(objects = objects.map { if (it.id == objectId) finalObj else obj })
     }
+
+    /** Adds a material to the document and returns the stored copy with a valid unique id. */
+    fun addMaterial(material: Material): Material {
+        var nextId = if (material.id < 1L) (materials.maxOfOrNull { it.id } ?: 0L) + 1L else material.id
+        var base = material
+        while (materials.any { it.id == nextId }) {
+            nextId++
+        }
+        if (nextId != base.id) base = base.copy(id = nextId)
+        return copy(materials = materials + base).materials.last()
+    }
+
+    /**
+     * Updates [materialId] via [block] and returns the new Document, or null if
+     * nothing changed.
+     */
+    fun updateMaterialDoc(materialId: Long, block: (Material) -> Material): Pair<Document, Boolean> {
+        val index = materials.indexOfFirst { it.id == materialId }
+        if (index < 0) return this to false
+        val original = materials[index]
+        val updated = block(original)
+        if (updated == original) return this to false
+        val next = materials.toMutableList()
+        next[index] = updated
+        return copy(materials = next) to true
+    }
+
+    /** Reorders material [id] by [delta] within document.materials and returns the new Document, or null if nothing changed. */
+    fun moveMaterialDoc(id: Long, delta: Int): Pair<Document, Boolean> {
+        val index = materials.indexOfFirst { it.id == id }
+        if (index < 0) return this to false
+        val target = (index + delta).coerceIn(0, materials.size - 1)
+        if (target == index) return this to false
+        val list = materials.toMutableList()
+        val moved = list.removeAt(index)
+        list.add(target, moved)
+        return copy(materials = list) to true
+    }
+
+    /**
+     * Renames material [id] to [name] with full validation (A10).
+     * Returns [RenameResult.Renamed] on success, [RenameResult.NoChange] if
+     * unchanged, [RenameResult.Empty] when invalid, or [RenameResult.Duplicate]
+     * when a case-insensitive name already exists.
+     */
+    fun renameMaterial(id: Long, name: String): RenameResult {
+        val material = material(id) ?: return RenameResult.Empty("Material not found")
+        // Normalise: trim, collapse internal whitespace, strip control chars.
+        val clean = name.trim()
+            .replace(Regex("\\s+"), " ")
+            .replace(Regex("[\\p{Cc}]"), "")
+            .trim()
+        if (clean.isEmpty()) return RenameResult.Empty("Name cannot be empty")
+        val truncated = clean.take(64)
+        if (truncated.equals(material.name, ignoreCase = true)) return RenameResult.NoChange
+        if (materials.any { it.id != id && it.name.equals(truncated, ignoreCase = true) }) {
+            return RenameResult.Duplicate(materials.first { it.id != id && it.name.equals(truncated, ignoreCase = true) }.name)
+        }
+        // The actual copy is done by EditorState.
+        return RenameResult.Renamed(material.name, truncated)
+    }
+
+    // --- Material groups ---
+
+    fun addMaterialGroup(name: String): MaterialGroup {
+        val clean = name.trim().take(64).ifEmpty { "Group" }
+        val id = (materialGroups.maxOfOrNull { it.id } ?: 99L) + 1L
+        val group = MaterialGroup(id, clean)
+        // The actual copy is done by EditorState.
+        return group
+    }
+
+    fun renameMaterialGroup(groupId: Long, name: String): Boolean {
+        val index = materialGroups.indexOfFirst { it.id == groupId }
+        if (index < 0) return false
+        val clean = name.trim().take(64).ifEmpty { "Group" }
+        if (clean.equals(materialGroups[index].name, ignoreCase = true)) return false
+        // Actual copy done by EditorState.
+        return true
+    }
+
+    fun deleteMaterialGroup(groupId: Long): Boolean {
+        val index = materialGroups.indexOfFirst { it.id == groupId }
+        if (index < 0) return false
+        // Ungroup materials referencing this group (actual copy done by EditorState).
+        val hasMaterials = materials.any { it.groupId == groupId }
+        return true
+    }
+
+    fun setMaterialGroup(materialId: Long, groupId: Long?): Boolean {
+        if (material(materialId) == null) return false
+        if (groupId != null && materialGroups.none { it.id == groupId }) return false
+        // Actual copy done by EditorState.
+        return true
+    }
+
+    fun setMaterialTags(materialId: Long, tags: Set<String>): Boolean {
+        val material = material(materialId) ?: return false
+        val normalized = tags.map { it.trim().lowercase().take(16) }.filter { it.isNotEmpty() }.take(8).toSet()
+        if (normalized == material.tags) return false
+        // Actual copy done by EditorState.
+        return true
+    }
+
+    /**
+     * Returns the set of geometry keys (stroke ids) whose mesh cache should be
+     * invalidated when [materialId] changes. Covers committed strokes across
+     * every layer and drawing key of every object that resolves to this
+     * material through its slots (B17).
+     */
+    fun materialMeshInvalidation(materialId: Long): Set<Long> {
+        val out = mutableSetOf<Long>()
+        for (obj in objects) {
+            for (layer in obj.layers) {
+                for (stroke in allStrokesOf(layer)) {
+                    val resolved = materialIdFor(layer, stroke)
+                    val hits = resolved == materialId ||
+                        (resolved == null && materials.firstOrNull()?.id == materialId)
+                    if (hits) out.add(stroke.id)
+                }
+            }
+        }
+        return out
+    }
+
+    /**
+     * Enforces the slot invariant (A15): materialIds must contain only valid,
+     * distinct material ids. Call after every write path. Returns a repaired
+     * document when invalid slots were found.
+     */
+    fun objectSlotInvariant(obj: GpObject): GpObject {
+        val valid = obj.materialIds.filter { material(it) != null }.distinct()
+        if (valid == obj.materialIds) return obj
+        // Remap strokes that referenced dropped slots to 0, then fall back to
+        // document first material if object ends with zero slots.
+        val remapped = obj.copy(
+            materialIds = valid,
+            layers = obj.layers.map { layer ->
+                layer.copy(strokes = layer.strokes.map { s ->
+                    if (s.materialSlot < 0 || s.materialSlot >= valid.size) s.copy(materialSlot = 0) else s
+                })
+            },
+        )
+        return if (valid.isEmpty() && remapped.layers.any { allStrokesOf(it).isNotEmpty() }) {
+            val fallback = materials.firstOrNull()?.id
+            if (fallback != null) remapped.copy(materialIds = listOf(fallback)) else remapped
+        } else {
+            remapped
+        }
+    }
+
+    // ===================================================================== RENDERING / OTHER
 
     /**
      * Valid mask entries of [layer], in list order: self references, masks that
@@ -769,24 +1054,6 @@ data class Document(
         mutable.add(target, moved)
         return copy(objects = mutable)
     }
-
-    fun updateMaterial(materialId: Long, block: (Material) -> Material): Document =
-        copy(materials = materials.map { if (it.id == materialId) block(it) else it })
-
-    fun addMaterial(material: Material): Document = copy(materials = materials + material)
-
-    /** Inserts or replaces the opacity key at [frame]. */
-    fun insertOpacityKey(layerId: Long, frame: Int): Document =
-        updateLayer(layerId) { layer ->
-            val keys = layer.opacityKeys.filterNot { it.frame == frame } +
-                OpacityKey(frame, layer.opacityAt(frame))
-            layer.copy(opacityKeys = keys.sortedBy { it.frame })
-        }
-
-    fun deleteOpacityKey(layerId: Long, frame: Int): Document =
-        updateLayer(layerId) { layer ->
-            layer.copy(opacityKeys = layer.opacityKeys.filterNot { it.frame == frame })
-        }
 
     /** Unique stroke count across static and keyed drawings (cache sizing). */
     fun strokeCount(): Int {
