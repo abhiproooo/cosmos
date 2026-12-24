@@ -29,9 +29,12 @@ expanded geometry; editing operations on anchor indices still use `points`.
 
 Freehand brush strokes are simplified automatically on release
 (`CanvasView.commitFreehand`) with a tolerance of
-`max(width * 0.35, 2.5 / zoom)` in world units. Dense legacy open plain strokes
-are simplified once when first opened for point editing; closed shapes, curves
-and fill-only objects are never auto-simplified.
+`max(width * 0.35, 2.5 / zoom)` in world units. The live preview stays assigned
+during simplification and is only cleared after the committed stroke is added
+to the document, so releasing never leaves a blank frame while the smooth
+geometry is rebuilt. Dense legacy open plain strokes are simplified once when
+first opened for point editing; closed shapes, curves and fill-only objects are
+never auto-simplified.
 
 Algorithm (`StrokeSimplifier`):
 

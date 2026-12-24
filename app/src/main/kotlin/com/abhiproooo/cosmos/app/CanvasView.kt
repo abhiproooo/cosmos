@@ -668,9 +668,11 @@ class CanvasView(
 
     private fun commitFreehand() {
         val stroke = activeStroke ?: return
-        activeStroke = null
-        activePoints.clear()
-        if (stroke.points.isEmpty()) return
+        if (stroke.points.isEmpty()) {
+            activeStroke = null
+            activePoints.clear()
+            return
+        }
         val tolerance = max(stroke.settings.width * 0.35f, 2.5f / camera.zoom)
         // The live preview may already show the Cyclic closing edge; close the
         // authored geometry through the same path as Edit Mode Close so ends
@@ -683,8 +685,13 @@ class CanvasView(
         }
         // Without Cyclic there is no implicit closing: an open stroke can still
         // be filled with the Fill tool's gap closure, and Close in Edit Mode is
-        // explicit.
-        state.addStroke(StrokeSimplifier.simplify(toCommit, tolerance))
+        // explicit. Simplify while the live preview is still assigned, then add
+        // the committed stroke before clearing the preview, so the released
+        // stroke never blinks out while its smooth geometry is rebuilt.
+        val simplified = StrokeSimplifier.simplify(toCommit, tolerance)
+        state.addStroke(simplified)
+        activeStroke = null
+        activePoints.clear()
     }
 
     // --------------------------------------------------------------- shapes
