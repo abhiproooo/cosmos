@@ -13,7 +13,7 @@ Status values:
 |---|---|---|
 | Brush tool — freehand drawing, Draw brush presets | partial | Basic Brush + 4 presets (Pencil, Ink, Bleeding Ink, Marker); custom assets missing |
 | Erase tool — soft/hard dissolve, point eraser, stroke eraser | partial | Sample/point radius erase only |
-| Fill tool — fill enclosed areas | partial | Closed-outline fill + RegionFill fallback with live region preview and gap closure; other Blender fill options remaining |
+| Fill tool — fill enclosed areas | partial | Closed-outline fill + centerline RegionFill with hole handling, clean projected rings, gap closure and live loop overlay; other Blender fill options remaining |
 | Trim tool — delete points between intersections, flat caps, threshold | built | Implemented |
 | Carver tool — lasso cut, holes, separate fill islands | partial | Active-layer option works; missing Keep Caps |
 | Eyedropper — sample to material, palette, brush | partial | Adopts existing material only |
@@ -35,9 +35,9 @@ Status values:
 | Material selector + Pin Material | partial | Selector exists; pinning remaining |
 | Size — pixels, pressure toggle, custom pressure curve | partial | Size + pressure toggle; pressure curve remaining |
 | Strength — max effect/opacity, pressure toggle/curve | partial | Basic strength only |
-| Stroke Mode — Stroke / Fill / Both | built | Implemented; mode wired to all 5 stroke-creation sites |
+| Stroke Mode — Stroke / Fill / Both | built | Implemented; wired to all stroke-creation sites, committed/onion/mask rendering, live preview and Gallery |
 | Stabilize Stroke — radius, factor, toggle | built | Implemented; delays and corrects point locations while drawing |
-| Cyclic — connect stroke start/end | partial | Curve cyclic exists; no draw-brush cyclic toggle |
+| Cyclic — connect stroke start/end | built | Draw brush Cyclic toggle closes freehand via StrokeClose; Curve cyclic exists |
 | Caps Type — Round / Flat | partial | Flat/square caps only; round caps remaining |
 | Spacing — min point spacing % of brush size | remaining | Not implemented |
 | Active Smooth — smoothing iterations while drawing | remaining | Not implemented |
@@ -53,7 +53,7 @@ Status values:
 | Blender feature | Status | Notes |
 |---|---|---|
 | Paint Mode — color source, primary/secondary, color picker, mix factor, palette | partial | HSV colour wheel + value bar picker; primary/secondary, mix factor and palette remaining |
-| Material slots — active material, stroke references material | built | Implemented; Assign to Selection gives existing strokes another material; per-object ordered slots and collection Materials roll-up added (Up/Down buttons, Add/Remove) |
+| Material slots — active material, stroke references material | built | Implemented; Assign to Selection gives existing strokes another material; per-object ordered slots and collection Materials roll-up added (Up/Down buttons, Add/Remove); popup rows rename with pencil and Duplicate/New are one undo step |
 | Material visibility/lock + bulk Show All, Hide Others, Lock All, etc. | partial | Basic visibility/lock; bulk/isolate remaining |
 | Stroke appearance — Line / Dots / Squares | built | LineType enum implemented |
 | Stroke Solid color | built | Material strokeColorArgb |

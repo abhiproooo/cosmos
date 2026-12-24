@@ -1074,6 +1074,7 @@ private fun BrushTab(state: EditorState) {
             onPick = { state.strokeMode = StrokeMode.values()[it] },
         )
     }
+    CheckRow("Cyclic", state.cyclic) { state.cyclic = !state.cyclic }
     CheckRow("Stabilize", state.stabilizeStroke) { state.stabilizeStroke = !state.stabilizeStroke }
     PropertyRow("Radius") {
         NumberField(
@@ -1102,7 +1103,7 @@ private fun BrushTab(state: EditorState) {
     Spacer(modifier = Modifier.height(8.dp))
     SectionHeader("Canvas")
     Text(
-        text = "Brush: one finger draws, two fingers pan and zoom. Closed freehand loops fill with a fill-enabled material. In Edit Mode, drag a point onto another to weld it; Close and Weld appear on the bottom bar when available.",
+        text = "Brush: one finger draws, two fingers pan and zoom. Closed loops or Cyclic strokes fill with a fill-enabled material when Stroke Mode includes Fill. In Edit Mode, drag a point onto another to weld it; Close and Weld appear on the bottom bar when available.",
         fontSize = 10.sp,
         color = Blender.textFaint,
     )

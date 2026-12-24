@@ -201,9 +201,129 @@ class FillTessellatorHoleTest {
     private fun pt(x: Float, y: Float) = StrokePoint(Vec3(x, y, 0f), 1f)
 }
 
+class StrokeRenderModeTest {
+
+    private val both = Material(
+        id = 1L,
+        name = "Both",
+        strokeColorArgb = 0xFF000000.toInt(),
+        fillColorArgb = 0xFFFFFFFF.toInt(),
+        strokeEnabled = true,
+        fillEnabled = true,
+    )
+
+    @Test
+    fun `stroke mode gates fill and outline independently`() {
+        val closed = Stroke(id = 1L, points = listOf(StrokePoint(Vec3(0f, 0f, 0f))), closed = true)
+        assertTrue(closed.copy(mode = StrokeMode.BOTH).drawsFill(both))
+        assertTrue(closed.copy(mode = StrokeMode.BOTH).drawsOutline(both))
+        assertFalse(closed.copy(mode = StrokeMode.STROKE).drawsFill(both))
+        assertTrue(closed.copy(mode = StrokeMode.STROKE).drawsOutline(both))
+        assertTrue(closed.copy(mode = StrokeMode.FILL).drawsFill(both))
+        assertFalse(closed.copy(mode = StrokeMode.FILL).drawsOutline(both))
+    }
+
+    @Test
+    fun `fill outline flags and material toggles gate each half`() {
+        val closed = Stroke(id = 1L, points = listOf(StrokePoint(Vec3(0f, 0f, 0f))), closed = true)
+        assertFalse(closed.copy(fillOnly = true, mode = StrokeMode.BOTH).drawsOutline(both))
+        assertTrue(closed.copy(fillOnly = true, mode = StrokeMode.BOTH).drawsFill(both))
+        assertFalse(closed.copy(outlineOnly = true, mode = StrokeMode.BOTH).drawsFill(both))
+        assertTrue(closed.copy(outlineOnly = true, mode = StrokeMode.BOTH).drawsOutline(both))
+        val strokeOnly = both.copy(fillEnabled = false)
+        assertFalse(closed.drawsFill(strokeOnly))
+        val fillOnly = both.copy(strokeEnabled = false)
+        assertFalse(closed.drawsOutline(fillOnly))
+        assertFalse(closed.copy(closed = false).copy(mode = StrokeMode.BOTH).drawsFill(both))
+    }
+}
+
 class RegionFillTest {
 
     private fun pt(x: Float, y: Float) = StrokePoint(Vec3(x, y, 0f), 1f)
+
+    private fun square(
+        id: Long = 1L,
+        x0: Float = 0f,
+        y0: Float = 0f,
+        x1: Float = 40f,
+        y1: Float = 40f,
+    ) = Stroke(
+        id = id,
+        points = listOf(pt(x0, y0), pt(x1, y0), pt(x1, y1), pt(x0, y1)),
+        settings = StrokeSettings(width = 8f),
+        closed = true,
+    )
+
+    private fun distanceToStroke(point: Vec2, stroke: Stroke): Float {
+        val pts = stroke.expandedPoints().map { it.xy() }
+        val pairs = if (stroke.closed) pts.size else pts.size - 1
+        var best = Float.MAX_VALUE
+        for (i in 0 until pairs) {
+            val a = pts[i]
+            val b = pts[(i + 1) % pts.size]
+            best = minOf(best, Polygons.distanceToSegment(point, a, b))
+        }
+        return best
+    }
+
+    @Test
+    fun `closed square fill follows the stroke centerline without inset or steps`() {
+        val stroke = square()
+        val regions = RegionFill.findRegions(listOf(stroke), seed = Vec2(20f, 20f), precision = 128)
+        assertEquals(1, regions.size)
+        val outer = regions.first().outer
+        assertEquals(4, outer.size, "expected a clean four-corner ring: $outer")
+        assertEquals(1600f, abs(Polygons.signedArea(outer)), 0.5f)
+        assertTrue(outer.all { distanceToStroke(it, stroke) < 1e-3f }, "ring left the centerline: $outer")
+    }
+
+    @Test
+    fun `curved fill vertices stay on the authored centerline`() {
+        val circle = Stroke(
+            id = 1L,
+            points = (0 until 40).map { i ->
+                val a = (i.toFloat() / 40f) * (Math.PI * 2).toFloat()
+                pt(20f + kotlin.math.cos(a) * 20f, 20f + kotlin.math.sin(a) * 20f)
+            },
+            settings = StrokeSettings(width = 8f),
+            closed = true,
+        )
+        val regions = RegionFill.findRegions(listOf(circle), seed = Vec2(20f, 20f), precision = 128)
+        assertEquals(1, regions.size)
+        val outer = regions.first().outer
+        assertTrue(outer.size >= 12, "too few points for a circle: ${outer.size}")
+        assertTrue(
+            outer.all { distanceToStroke(it, circle) < 1e-2f },
+            "circle fill has an inset or stairstep sample: $outer",
+        )
+    }
+
+    @Test
+    fun `two nested loops produce an outer region with a hole and fill the hole separately`() {
+        val outerStroke = square(id = 1L)
+        val innerStroke = square(id = 2L, x0 = 12f, y0 = 12f, x1 = 28f, y1 = 28f)
+        val ringRegions = RegionFill.findRegions(
+            listOf(outerStroke, innerStroke),
+            seed = Vec2(5f, 20f),
+            precision = 128,
+        )
+        assertEquals(1, ringRegions.size)
+        val ring = ringRegions.first()
+        assertEquals(1600f, abs(Polygons.signedArea(ring.outer)), 0.5f)
+        assertEquals(1, ring.holes.size)
+        assertEquals(256f, abs(Polygons.signedArea(ring.holes.first())), 0.5f)
+        assertTrue(RegionFill.containsRegion(ring, Vec2(5f, 20f)))
+        assertFalse(RegionFill.containsRegion(ring, Vec2(20f, 20f)))
+
+        val holeRegions = RegionFill.findRegions(
+            listOf(outerStroke, innerStroke),
+            seed = Vec2(20f, 20f),
+            precision = 128,
+        )
+        assertEquals(1, holeRegions.size)
+        assertEquals(256f, abs(Polygons.signedArea(holeRegions.first().outer)), 0.5f)
+    }
 
     @Test
     fun `two separated closed loops each produce a region`() {
@@ -228,6 +348,70 @@ class RegionFillTest {
     }
 
     @Test
+    fun `concave L shape keeps its authored corners on the centerline`() {
+        val l = Stroke(
+            id = 1L,
+            points = listOf(
+                pt(0f, 0f), pt(40f, 0f), pt(40f, 15f),
+                pt(15f, 15f), pt(15f, 40f), pt(0f, 40f),
+            ),
+            settings = StrokeSettings(width = 8f),
+            closed = true,
+        )
+        val regions = RegionFill.findRegions(listOf(l), seed = Vec2(7f, 30f), precision = 128)
+        assertEquals(1, regions.size)
+        val outer = regions.first().outer
+        assertEquals(6, outer.size, "expected six authored corners: $outer")
+        assertEquals(975f, abs(Polygons.signedArea(outer)), 0.5f)
+        assertTrue(outer.all { distanceToStroke(it, l) < 1e-3f }, "concave ring left centerline: $outer")
+    }
+
+    @Test
+    fun `two inner loops become two holes in the outer region`() {
+        val outer = square(id = 1L)
+        val holeA = square(id = 2L, x0 = 8f, y0 = 8f, x1 = 16f, y1 = 16f)
+        val holeB = square(id = 3L, x0 = 24f, y0 = 24f, x1 = 32f, y1 = 32f)
+        val ring = RegionFill.findRegions(
+            listOf(outer, holeA, holeB),
+            seed = Vec2(4f, 20f),
+            precision = 128,
+        )
+        assertEquals(1, ring.size)
+        val region = ring.first()
+        assertEquals(1600f, abs(Polygons.signedArea(region.outer)), 0.5f)
+        assertEquals(2, region.holes.size)
+        assertEquals(128f, region.holes.sumOf { abs(Polygons.signedArea(it)).toDouble() }.toFloat(), 1f)
+        assertFalse(RegionFill.containsRegion(region, Vec2(12f, 12f)))
+        assertFalse(RegionFill.containsRegion(region, Vec2(28f, 28f)))
+        assertTrue(RegionFill.containsRegion(region, Vec2(20f, 20f)))
+
+        val insideHole = RegionFill.findRegions(
+            listOf(outer, holeA, holeB),
+            seed = Vec2(12f, 12f),
+            precision = 128,
+        )
+        assertEquals(1, insideHole.size)
+        assertEquals(64f, abs(Polygons.signedArea(insideHole.first().outer)), 0.5f)
+    }
+
+    @Test
+    fun `carved hole rings on a closed stroke are respected by region fill`() {
+        val innerPts = listOf(pt(12f, 12f), pt(28f, 12f), pt(28f, 28f), pt(12f, 28f))
+        val carved = square(id = 1L).copy(
+            holes = listOf(innerPts),
+        )
+        val ring = RegionFill.findRegions(listOf(carved), seed = Vec2(5f, 20f), precision = 128)
+        assertEquals(1, ring.size)
+        assertEquals(1600f, abs(Polygons.signedArea(ring.first().outer)), 0.5f)
+        assertEquals(1, ring.first().holes.size)
+        assertEquals(256f, abs(Polygons.signedArea(ring.first().holes.first())), 0.5f)
+
+        val inside = RegionFill.findRegions(listOf(carved), seed = Vec2(20f, 20f), precision = 128)
+        assertEquals(1, inside.size)
+        assertEquals(256f, abs(Polygons.signedArea(inside.first().outer)), 0.5f)
+    }
+
+    @Test
     fun `gap closure bridges a small break in an open outline`() {
         // A square ring with an 8-unit break in its left edge.
         val stroke = Stroke(
@@ -245,5 +429,6 @@ class RegionFillTest {
         )
         assertEquals(1, bridged.size)
         assertFalse(bridged.first().touchesBorder)
+        assertEquals(1600f, abs(Polygons.signedArea(bridged.first().outer)), 0.5f)
     }
 }

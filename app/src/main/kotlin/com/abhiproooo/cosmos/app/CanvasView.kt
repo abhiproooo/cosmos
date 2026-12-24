@@ -11,6 +11,7 @@ import android.view.MotionEvent
 import com.abhiproooo.cosmos.core.Mat4
 import com.abhiproooo.cosmos.core.CurveStroke
 import com.abhiproooo.cosmos.core.Stroke
+import com.abhiproooo.cosmos.core.StrokeClose
 import com.abhiproooo.cosmos.core.StrokeMode
 import com.abhiproooo.cosmos.core.StrokePoint
 import com.abhiproooo.cosmos.core.StrokeSettings
@@ -317,7 +318,9 @@ class CanvasView(
             Tool.ERASE -> state.eraseAt(world, eraseRadius())
             Tool.FILL -> {
                 // Record the loop the user is drawing; only add a point if
-                // the finger moved far enough to avoid jitter.
+                // the finger moved far enough to avoid jitter. Publish a
+                // snapshot: assigning the mutated ArrayList would compare equal
+                // to the previous state value and freeze the dotted preview.
                 val last = fillLoopPoints.lastOrNull()
                 if (last == null) {
                     fillLoopPoints.add(world)
@@ -328,7 +331,7 @@ class CanvasView(
                         fillLoopPoints.add(world)
                     }
                 }
-                state.fillLoop = fillLoopPoints
+                state.fillLoop = fillLoopPoints.toList()
             }
             Tool.CURSOR -> state.cursorWorld = world
             Tool.SELECT_TWEAK -> {
@@ -394,7 +397,7 @@ class CanvasView(
                     val dy = fillLoopPoints.first().y - fillLoopPoints.last().y
                     val dragged = dx * dx + dy * dy > 64f || fillLoopPoints.size > 3
                     if (dragged) {
-                        state.createFillLoop(fillLoopPoints)
+                        state.createFillLoop(fillLoopPoints.toList())
                     } else {
                         state.fillAt(world)
                     }
@@ -616,6 +619,7 @@ class CanvasView(
             points = activePoints.toList(),
             settings = activeSettings ?: state.strokeSettings(),
             materialSlot = activeMaterialSlot,
+            closed = state.cyclic && activePoints.size >= 3,
             mode = state.strokeMode,
         )
     }
@@ -667,14 +671,20 @@ class CanvasView(
         activeStroke = null
         activePoints.clear()
         if (stroke.points.isEmpty()) return
-        // No implicit closing: an open stroke can still be filled with the
-        // Fill tool's gap closure, and Close in Edit Mode is explicit.
-        state.addStroke(
-            StrokeSimplifier.simplify(
-                stroke,
-                max(stroke.settings.width * 0.35f, 2.5f / camera.zoom),
-            )
-        )
+        val tolerance = max(stroke.settings.width * 0.35f, 2.5f / camera.zoom)
+        // The live preview may already show the Cyclic closing edge; close the
+        // authored geometry through the same path as Edit Mode Close so ends
+        // within tolerance merge instead of staying duplicated.
+        val base = if (stroke.closed) stroke.copy(closed = false) else stroke
+        val toCommit = if (state.cyclic) {
+            StrokeClose.close(base, tolerance) ?: base
+        } else {
+            base
+        }
+        // Without Cyclic there is no implicit closing: an open stroke can still
+        // be filled with the Fill tool's gap closure, and Close in Edit Mode is
+        // explicit.
+        state.addStroke(StrokeSimplifier.simplify(toCommit, tolerance))
     }
 
     // --------------------------------------------------------------- shapes
@@ -926,6 +936,10 @@ class CanvasView(
         stabilizeTarget = null
         stabilizePosition = null
         stabilizeLastPoint = null
+        fillLoopPoints.clear()
+        state.fillLoop = emptyList()
+        state.clearFillPreview()
+        lastFillPreview = null
         state.marquee = null
     }
 

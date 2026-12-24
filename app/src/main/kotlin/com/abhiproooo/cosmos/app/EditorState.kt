@@ -162,6 +162,9 @@ class EditorState {
     /** Which part of the material the brush affects when drawing: Stroke / Fill / Both. */
     var strokeMode by mutableStateOf(StrokeMode.BOTH)
 
+    /** Draw brush Cyclic: close the freehand stroke on release and connect its ends. */
+    var cyclic by mutableStateOf(false)
+
     /** Toggle to stabilize stroke while drawing, reducing jitter from finger/stylus input. */
     var stabilizeStroke by mutableStateOf(false)
 
@@ -1649,6 +1652,8 @@ class EditorState {
         tweakBase = null
         tweakOrigin = null
         colorEditBase = null
+        fillLoop = emptyList()
+        fillPreview = null
         mutate { Document() }
         activeLayerId = 1L
         activeObjectId = 1L
@@ -1700,6 +1705,7 @@ class EditorState {
         colorEditBase = null
         interpolationPlan = emptyList()
         marquee = null
+        fillLoop = emptyList()
         fillPreview = null
         playing = false
         selectedStrokeIds = emptySet()
@@ -1783,10 +1789,18 @@ class EditorState {
         val material = document.material(id) ?: return
         activeMaterialId = id
         // Ensure the material lives in the active object's slots so new
-        // strokes resolve to it through the slot index.
+        // strokes resolve to it through the slot index. Slot membership caused
+        // by choosing a material is not an undoable edit: pushing an undo step
+        // here would split a following material tweak into two undo steps.
         val obj = activeObject()
         if (obj != null && id !in obj.materialIds) {
-            rewriteActiveObjectSlots { ids, _ -> ids + id }
+            document = document.copy(
+                objects = document.objects.map {
+                    if (it.id == obj.id) it.copy(materialIds = it.materialIds + id) else it
+                },
+            )
+            redoStack.clear()
+            revision++
         }
     }
 
@@ -1825,13 +1839,22 @@ class EditorState {
 
     fun addMaterial() {
         val base = activeMaterial() ?: return
+        val targetObject = activeObject()
         val id = nextMaterialId++
         val copy = base.copy(id = id, name = "Material $id")
-        mutate { it.addMaterial(copy) }
-        // New material must live in the active object's slots, otherwise new
-        // strokes fall back to slot 0 and never use it.
-        if (activeObject() != null && id !in activeObject()!!.materialIds) {
-            rewriteActiveObjectSlots { ids, _ -> ids + id }
+        mutate { doc ->
+            var next = doc.addMaterial(copy)
+            // The new material must live in the active object's slots so new
+            // strokes resolve to it; write both changes as one undo step.
+            val owner = targetObject?.let { next.gpObject(it.id) }
+            if (owner != null && id !in owner.materialIds) {
+                next = next.copy(
+                    objects = next.objects.map {
+                        if (it.id == owner.id) it.copy(materialIds = it.materialIds + id) else it
+                    },
+                )
+            }
+            next
         }
         activeMaterialId = id
         notice = "Created ${copy.name}"
@@ -2678,7 +2701,11 @@ class EditorState {
         val boundaryHit = drawing.asReversed().firstOrNull { stroke ->
             if (stroke.fillOnly || !stroke.closed || stroke.points.size < 3) return@firstOrNull false
             val outline = stroke.expandedPoints()
-            outline.size >= 3 && containsPoint(outline, world)
+            if (outline.size < 3 || !containsPoint(outline, world)) return@firstOrNull false
+            // A seed inside a carved hole is not inside the outer fill. Let
+            // RegionFill find the hole's enclosed region or a deeper outline
+            // instead of claiming the whole outer ring.
+            stroke.holes.none { hole -> hole.size >= 3 && containsPoint(hole, world) }
         }
         if (boundaryHit != null) {
             val outline = boundaryHit.expandedPoints()
@@ -2687,14 +2714,18 @@ class EditorState {
                 outer = outline.map { p ->
                     StrokePoint(Vec3(p.position.x, p.position.y, z), p.pressure)
                 },
-                holes = emptyList(),
+                holes = boundaryHit.holes.filter { it.size >= 3 }.map { hole ->
+                    hole.map { p ->
+                        StrokePoint(Vec3(p.position.x, p.position.y, z), p.pressure)
+                    }
+                },
                 insertAt = drawing.indexOf(boundaryHit).coerceAtLeast(0),
             )
         }
         val regions = RegionFill.findRegions(
             strokes = drawing.filterNot { it.fillOnly },
             seed = world,
-            precision = 256,
+            precision = 320,
             gap = fillGap,
         )
         val region = regions.firstOrNull { it.outer.size >= 3 && !it.touchesBorder }

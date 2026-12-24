@@ -11,9 +11,19 @@ import kotlin.math.sqrt
  *
  * Blender's Pixel fill solver rasterises the boundary strokes and flood-fills
  * the enclosed region. This is the same idea, implemented from first
- * principles: rasterise every visible boundary stroke with its brush width
- * (plus an optional gap-closure radius), flood the connected free area, then
- * trace the mask's crack boundary into world-space rings.
+ * principles:
+ *
+ * 1. every visible boundary stroke (plus carved hole rings) becomes a
+ *    centreline polyline;
+ * 2. with a non-zero gap closure, open stroke ends are bridged to the nearest
+ *    centreline point within the gap distance, sealing small breaks;
+ * 3. the centreline walls are rasterised as thin barriers, so the flooded
+ *    mask reaches the stroke centreline rather than stopping inside the brush
+ *    width, and the enclosed area is flood-filled from the seed;
+ * 4. the mask's crack boundary is traced and each corner is snapped back onto
+ *    the nearest centreline (or sharp centreline corner). The result is a
+ *    clean vector ring that sits under the outline instead of leaving an
+ *    inset, stair-stepped seam.
  *
  * This is deliberately a detector, not a renderer: the result is one or more
  * vector rings that the editor turns into ordinary fill strokes.
@@ -31,40 +41,51 @@ object RegionFill {
         val touchesBorder: Boolean = false,
     )
 
-    private data class Segment(val a: Vec2, val b: Vec2, val radius: Float)
+    private data class Segment(val a: Vec2, val b: Vec2)
+
+    private data class Path(val points: List<Vec2>, val closed: Boolean, val hole: Boolean = false)
+
+    private data class Centerlines(
+        val paths: List<Path>,
+        val segments: List<Segment>,
+        val endpoints: List<Vec2>,
+    )
 
     fun findRegions(
         strokes: List<Stroke>,
         seed: Vec2,
-        precision: Int = 256,
+        precision: Int = 320,
         gap: Float = 0f,
         inverted: Boolean = false,
     ): List<Region> {
-        val segments = buildSegments(strokes)
-        if (segments.isEmpty()) return emptyList()
+        val centerlines = buildCenterlines(strokes)
+        if (centerlines.segments.isEmpty()) return emptyList()
+        val bridges = buildGapBridges(centerlines.segments, centerlines.endpoints, gap)
+        val walls = centerlines.segments + bridges
+        if (walls.isEmpty()) return emptyList()
 
         var minX = Float.MAX_VALUE
         var minY = Float.MAX_VALUE
         var maxX = -Float.MAX_VALUE
         var maxY = -Float.MAX_VALUE
-        var pad = 1f
-        for (s in segments) {
+        for (s in walls) {
             minX = min(minX, min(s.a.x, s.b.x))
             minY = min(minY, min(s.a.y, s.b.y))
             maxX = max(maxX, max(s.a.x, s.b.x))
             maxY = max(maxY, max(s.a.y, s.b.y))
-            pad = max(pad, s.radius + gap * 0.5f)
         }
         if (minX > maxX) return emptyList()
 
         val extent = max(maxX - minX, maxY - minY).coerceAtLeast(1f)
-        var cell = (extent / precision.toFloat().coerceIn(64f, 512f)).coerceAtLeast(0.35f)
+        var cell = (extent / precision.toFloat().coerceIn(64f, 512f)).coerceAtLeast(0.08f)
+        var pad = max(1f, cell * 3f)
         var cols = (ceil((maxX - minX + pad * 2f) / cell).toInt() + 1).coerceAtLeast(3)
         var rows = (ceil((maxY - minY + pad * 2f) / cell).toInt() + 1).coerceAtLeast(3)
 
         // Keep the mask bounded even for a very large drawing.
         while (cols.toLong() * rows.toLong() > 400_000L) {
             cell *= 1.6f
+            pad = max(1f, cell * 3f)
             cols = (ceil((maxX - minX + pad * 2f) / cell).toInt() + 1).coerceAtLeast(3)
             rows = (ceil((maxY - minY + pad * 2f) / cell).toInt() + 1).coerceAtLeast(3)
         }
@@ -72,7 +93,7 @@ object RegionFill {
         val originX = minX - pad
         val originY = minY - pad
         val blocked = BooleanArray(cols * rows)
-        rasterise(segments, originX, originY, cell, cols, rows, gap, blocked)
+        rasterise(walls, originX, originY, cell, cols, rows, blocked)
 
         val sx = ((seed.x - originX) / cell).toInt().coerceIn(0, cols - 1)
         val sy = ((seed.y - originY) / cell).toInt().coerceIn(0, rows - 1)
@@ -114,15 +135,41 @@ object RegionFill {
             push(x, y + 1)
         }
 
-        val loops = traceLoops(mask, cols, rows, originX, originY, cell)
-        if (loops.isEmpty()) return emptyList()
+        // For a normal fill, reaching the padded raster edge means the seed
+        // lies in the unbounded exterior rather than an enclosed region. The
+        // exterior can have inner boundary loops around the artwork too, so
+        // it is not enough to discard the border-touching loop alone.
+        if (!inverted) {
+            for (x in 0 until cols) {
+                if (mask[x] || mask[(rows - 1) * cols + x]) return emptyList()
+            }
+            for (y in 0 until rows) {
+                if (mask[y * cols] || mask[y * cols + cols - 1]) return emptyList()
+            }
+        }
+
+        val rawLoops = traceLoops(mask, cols, rows, originX, originY, cell)
 
         // The flood that reaches the raster border is the unbounded exterior,
         // not a fillable region enclosed by strokes, so drop border-touching
-        // loops before building regions.
-        val interiorLoops = loops.filter { !loopTouchesBorder(it, originX, originY, cell, cols, rows) }
+        // loops before snapping them to the artwork.
+        val interiorLoops = rawLoops.filter {
+            !loopTouchesBorder(it, originX, originY, cell, cols, rows)
+        }
         if (interiorLoops.isEmpty()) return emptyList()
-        return buildRegions(interiorLoops)
+
+        val corners = cornerCandidates(centerlines.paths, bridges)
+        val snapRadius = cell * 2.2f
+        val loops = interiorLoops.mapNotNull { raw ->
+            val snapped = snapLoop(raw, walls, corners, cell, snapRadius)
+            if (snapped.size >= 3 && abs(Polygons.signedArea(snapped)) > cell * cell * 0.5f) {
+                snapped
+            } else {
+                null
+            }
+        }
+        if (loops.isEmpty()) return emptyList()
+        return buildRegions(loops)
     }
 
     private fun loopTouchesBorder(
@@ -141,29 +188,140 @@ object RegionFill {
         }
     }
 
-    // ------------------------------------------------------------- raster
+    // ------------------------------------------------------------- centerline
 
-    private fun buildSegments(strokes: List<Stroke>): List<Segment> {
-        val out = ArrayList<Segment>()
+    private fun buildCenterlines(strokes: List<Stroke>): Centerlines {
+        val paths = ArrayList<Path>()
         for (stroke in strokes) {
             if (stroke.fillOnly) continue
-            val strokePoints = stroke.expandedPoints()
-            if (strokePoints.isEmpty()) continue
-            val radius = (stroke.settings.width * 0.5f).coerceAtLeast(0.35f)
-            if (strokePoints.size == 1) {
-                val p = strokePoints[0].xy()
-                out.add(Segment(p, p, radius))
+            val expanded = stroke.expandedPoints()
+            if (expanded.isEmpty()) continue
+            val main = expanded.map { it.xy() }
+            paths.add(Path(main, stroke.closed))
+            for (hole in stroke.holes) {
+                if (hole.size < 2) continue
+                paths.add(Path(hole.map { it.xy() }, closed = true, hole = true))
+            }
+        }
+
+        val segments = ArrayList<Segment>()
+        val endpoints = ArrayList<Vec2>()
+        for (path in paths) {
+            var pts = path.points
+            if (pts.isEmpty()) continue
+            if (path.closed && pts.size > 1 && samePoint(pts.first(), pts.last())) {
+                pts = pts.dropLast(1)
+            }
+            if (pts.size == 1) {
+                segments.add(Segment(pts[0], pts[0]))
+                if (!path.closed && !path.hole) endpoints.add(pts[0])
                 continue
             }
-            for (i in 0 until strokePoints.size - 1) {
-                out.add(Segment(strokePoints[i].xy(), strokePoints[i + 1].xy(), radius))
+            for (i in 0 until pts.size - 1) {
+                segments.add(Segment(pts[i], pts[i + 1]))
             }
-            if (stroke.closed) {
-                out.add(Segment(strokePoints.last().xy(), strokePoints.first().xy(), radius))
+            if (path.closed && pts.size >= 3) {
+                segments.add(Segment(pts.last(), pts.first()))
             }
+            if (!path.closed && !path.hole) {
+                endpoints.add(pts.first())
+                endpoints.add(pts.last())
+            }
+        }
+        return Centerlines(paths, segments, endpoints)
+    }
+
+    /**
+     * Adds virtual sealing segments between open stroke ends and the nearest
+     * centreline within [gap]. The bridge is only part of region detection and
+     * snapping; no stroke geometry is changed.
+     */
+    private fun buildGapBridges(
+        segments: List<Segment>,
+        endpoints: List<Vec2>,
+        gap: Float,
+    ): List<Segment> {
+        if (gap <= 0f || endpoints.isEmpty()) return emptyList()
+        val gap2 = gap * gap
+        val out = ArrayList<Segment>()
+        for (end in endpoints) {
+            var best: Vec2? = null
+            var bestD2 = gap2
+            for (s in segments) {
+                // The segment that starts or ends at this open end is not a gap.
+                if (samePoint(end, s.a) || samePoint(end, s.b)) continue
+                val q = closestOnSegment(end, s.a, s.b)
+                val dx = q.x - end.x
+                val dy = q.y - end.y
+                val d2 = dx * dx + dy * dy
+                if (d2 <= bestD2) {
+                    bestD2 = d2
+                    best = q
+                }
+            }
+            val target = best ?: continue
+            val dx = target.x - end.x
+            val dy = target.y - end.y
+            if (dx * dx + dy * dy <= 1e-8f) continue
+            val duplicate = out.any { s ->
+                (samePoint(s.a, end) && samePoint(s.b, target)) ||
+                    (samePoint(s.a, target) && samePoint(s.b, end))
+            }
+            if (!duplicate) out.add(Segment(end, target))
         }
         return out
     }
+
+    private fun cornerCandidates(paths: List<Path>, bridges: List<Segment>): List<Vec2> {
+        val out = ArrayList<Vec2>()
+        for (path in paths) {
+            var pts = path.points
+            if (pts.isEmpty()) continue
+            if (path.closed && pts.size > 1 && samePoint(pts.first(), pts.last())) {
+                pts = pts.dropLast(1)
+            }
+            if (pts.size == 1) {
+                out.add(pts[0])
+                continue
+            }
+            if (path.closed && pts.size >= 3) {
+                val n = pts.size
+                for (i in 0 until n) {
+                    val prev = pts[(i - 1 + n) % n]
+                    val cur = pts[i]
+                    val next = pts[(i + 1) % n]
+                    if (isSharpCorner(prev, cur, next)) out.add(cur)
+                }
+            } else {
+                out.add(pts.first())
+                for (i in 1 until pts.size - 1) {
+                    if (isSharpCorner(pts[i - 1], pts[i], pts[i + 1])) out.add(pts[i])
+                }
+                out.add(pts.last())
+            }
+        }
+        for (bridge in bridges) {
+            out.add(bridge.a)
+            out.add(bridge.b)
+        }
+        return out
+    }
+
+    private fun isSharpCorner(prev: Vec2, cur: Vec2, next: Vec2): Boolean {
+        val ax = cur.x - prev.x
+        val ay = cur.y - prev.y
+        val bx = next.x - cur.x
+        val by = next.y - cur.y
+        val la = sqrt(ax * ax + ay * ay)
+        val lb = sqrt(bx * bx + by * by)
+        if (la < 1e-4f || lb < 1e-4f) return false
+        val cos = (ax * bx + ay * by) / (la * lb)
+        // More than ~35 degrees of turn is a deliberate corner, not a smooth
+        // curve sample.
+        return cos < 0.819f
+    }
+
+    // ------------------------------------------------------------- raster
 
     private fun rasterise(
         segments: List<Segment>,
@@ -172,27 +330,37 @@ object RegionFill {
         cell: Float,
         cols: Int,
         rows: Int,
-        gap: Float,
         blocked: BooleanArray,
     ) {
+        val radius = cell * 0.8f
+        val radius2 = radius * radius
+        val step = (cell * 0.35f).coerceAtLeast(1e-4f)
         for (segment in segments) {
-            val radius = segment.radius + gap * 0.5f + cell * 0.5f
-            val minX = (min(segment.a.x, segment.b.x) - radius - originX) / cell
-            val maxX = (max(segment.a.x, segment.b.x) + radius - originX) / cell
-            val minY = (min(segment.a.y, segment.b.y) - radius - originY) / cell
-            val maxY = (max(segment.a.y, segment.b.y) + radius - originY) / cell
-            val x0 = minX.toInt().coerceAtLeast(0)
-            val x1 = maxX.toInt().coerceAtMost(cols - 1)
-            val y0 = minY.toInt().coerceAtLeast(0)
-            val y1 = maxY.toInt().coerceAtMost(rows - 1)
-            for (y in y0..y1) {
-                val wy = originY + (y + 0.5f) * cell
-                for (x in x0..x1) {
-                    val index = y * cols + x
-                    if (blocked[index]) continue
-                    val wx = originX + (x + 0.5f) * cell
-                    if (Polygons.distanceToSegment(Vec2(wx, wy), segment.a, segment.b) <= radius) {
-                        blocked[index] = true
+            val dx = segment.b.x - segment.a.x
+            val dy = segment.b.y - segment.a.y
+            val length = sqrt(dx * dx + dy * dy)
+            val samples = if (length < 1e-5f) 0 else ceil(length / step).toInt().coerceAtLeast(1)
+            for (i in 0..samples) {
+                val t = if (samples == 0) 0f else i.toFloat() / samples.toFloat()
+                val px = segment.a.x + dx * t
+                val py = segment.a.y + dy * t
+                val cx = ((px - originX) / cell).toInt().coerceIn(0, cols - 1)
+                val cy = ((py - originY) / cell).toInt().coerceIn(0, rows - 1)
+                val x0 = max(0, cx - 1)
+                val x1 = min(cols - 1, cx + 1)
+                val y0 = max(0, cy - 1)
+                val y1 = min(rows - 1, cy + 1)
+                for (y in y0..y1) {
+                    val wy = originY + (y + 0.5f) * cell
+                    for (x in x0..x1) {
+                        val index = y * cols + x
+                        if (blocked[index]) continue
+                        val wx = originX + (x + 0.5f) * cell
+                        val ddx = wx - px
+                        val ddy = wy - py
+                        if (ddx * ddx + ddy * ddy <= radius2) {
+                            blocked[index] = true
+                        }
                     }
                 }
             }
@@ -266,15 +434,101 @@ object RegionFill {
             }
 
             if (!closed || corners.size < 3) continue
-            val simplified = Polygons.cleanRing(
-                Polygons.simplify(corners, cell * 0.75f)
-            )
-            if (simplified.size >= 3 && abs(Polygons.signedArea(simplified)) > cell * cell) {
-                loops.add(simplified)
+            val ring = Polygons.cleanRing(corners)
+            if (ring.size >= 3 && abs(Polygons.signedArea(ring)) > cell * cell * 0.5f) {
+                loops.add(ring)
             }
         }
         return loops
     }
+
+    // ------------------------------------------------------------- snapping
+
+    private fun snapLoop(
+        raw: List<Vec2>,
+        walls: List<Segment>,
+        corners: List<Vec2>,
+        cell: Float,
+        snapRadius: Float,
+    ): List<Vec2> {
+        val snapped = ArrayList<Vec2>(raw.size)
+        val cornerRadius2 = snapRadius * snapRadius
+        for (p in raw) {
+            var nearestCorner: Vec2? = null
+            var cornerD2 = cornerRadius2
+            for (c in corners) {
+                val dx = c.x - p.x
+                val dy = c.y - p.y
+                val d2 = dx * dx + dy * dy
+                if (d2 <= cornerD2) {
+                    cornerD2 = d2
+                    nearestCorner = c
+                }
+            }
+            if (nearestCorner != null) {
+                snapped.add(nearestCorner)
+                continue
+            }
+            var best = p
+            var bestD2 = Float.MAX_VALUE
+            for (s in walls) {
+                val q = closestOnSegment(p, s.a, s.b)
+                val dx = q.x - p.x
+                val dy = q.y - p.y
+                val d2 = dx * dx + dy * dy
+                if (d2 < bestD2) {
+                    bestD2 = d2
+                    best = q
+                }
+            }
+            snapped.add(best)
+        }
+        val simplified = Polygons.simplify(Polygons.cleanRing(snapped), cell * 0.35f)
+        return dropCollinear(Polygons.cleanRing(simplified), cell * 0.05f)
+    }
+
+    /**
+     * Removes points that sit on the straight span between their neighbours.
+     * Ring-aware simplification starts at an arbitrary grid seam, so the last
+     * point can otherwise remain as a near-duplicate collinear point on the
+     * first edge.
+     */
+    private fun dropCollinear(ring: List<Vec2>, epsilon: Float): List<Vec2> {
+        if (ring.size < 4) return ring
+        val out = ArrayList<Vec2>(ring.size)
+        for (i in ring.indices) {
+            val prev = ring[(i - 1 + ring.size) % ring.size]
+            val cur = ring[i]
+            val next = ring[(i + 1) % ring.size]
+            val abx = next.x - prev.x
+            val aby = next.y - prev.y
+            val len = sqrt(abx * abx + aby * aby)
+            if (len <= 1e-6f) continue
+            val cross = (cur.x - prev.x) * aby - (cur.y - prev.y) * abx
+            val dist = abs(cross) / len
+            val ax = cur.x - prev.x
+            val ay = cur.y - prev.y
+            val bx = next.x - cur.x
+            val by = next.y - cur.y
+            // Keep U-turns/spikes; drop only points continuing in the same
+            // direction along the line through their neighbours.
+            if (dist <= epsilon && ax * bx + ay * by >= 0f) continue
+            out.add(cur)
+        }
+        return if (out.size >= 3) out else ring
+    }
+
+    private fun closestOnSegment(p: Vec2, a: Vec2, b: Vec2): Vec2 {
+        val abx = b.x - a.x
+        val aby = b.y - a.y
+        val len2 = abx * abx + aby * aby
+        if (len2 < 1e-9f) return a
+        val t = (((p.x - a.x) * abx + (p.y - a.y) * aby) / len2).coerceIn(0f, 1f)
+        return Vec2(a.x + abx * t, a.y + aby * t)
+    }
+
+    private fun samePoint(a: Vec2, b: Vec2, epsilon: Float = 1e-3f): Boolean =
+        abs(a.x - b.x) <= epsilon && abs(a.y - b.y) <= epsilon
 
     // ------------------------------------------------------------- regions
 
@@ -340,7 +594,4 @@ object RegionFill {
         for (hole in region.holes) ringDistance(hole)
         return best
     }
-
-    @Suppress("unused")
-    private fun length(a: Vec2, b: Vec2): Float = sqrt((b.x - a.x) * (b.x - a.x) + (b.y - a.y) * (b.y - a.y))
 }

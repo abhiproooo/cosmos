@@ -152,3 +152,24 @@ data class Stroke(
     fun withPoints(newPoints: List<StrokePoint>): Stroke =
         copy(points = newPoints, curve = null)
 }
+
+/**
+ * True when [this] stroke draws the fill half of [material].
+ *
+ * Shared by the GL renderer (committed strokes, onion skins, masks and live
+ * preview) and the project Gallery so a brush Stroke Mode and the material's
+ * Stroke/Fill toggles mean the same thing everywhere.
+ */
+fun Stroke.drawsFill(material: Material): Boolean =
+    material.fillEnabled && !outlineOnly &&
+        (closed || fillOnly) && mode != StrokeMode.STROKE
+
+/**
+ * True when [this] stroke draws the outline half of [material].
+ *
+ * A fill object ([fillOnly]) has no outline. A brush Stroke Mode of Fill
+ * suppresses outlines; Stroke and Both keep them when the material enables
+ * stroke.
+ */
+fun Stroke.drawsOutline(material: Material): Boolean =
+    material.strokeEnabled && !fillOnly && mode != StrokeMode.FILL

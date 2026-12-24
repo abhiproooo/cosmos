@@ -14,6 +14,8 @@ import com.abhiproooo.cosmos.core.OnionSkinSettings
 import com.abhiproooo.cosmos.core.RibbonTessellator
 import com.abhiproooo.cosmos.core.StampTessellator
 import com.abhiproooo.cosmos.core.Stroke
+import com.abhiproooo.cosmos.core.drawsFill
+import com.abhiproooo.cosmos.core.drawsOutline
 import com.abhiproooo.cosmos.core.expandedPoints
 import com.abhiproooo.cosmos.core.onionSkins
 import kotlin.math.abs
@@ -52,6 +54,7 @@ class CanvasRenderer {
     private val fillMeshes = LinkedHashMap<Long, CachedFill>()
     private val imageRenderer = ImageQuadRenderer()
     private var activeMesh: StrokeMesh? = null
+    private var activeFillMesh: StrokeMesh? = null
     private var cursorMesh: StrokeMesh? = null
     private var cursorKey: Float = -1f
 
@@ -172,7 +175,7 @@ class CanvasRenderer {
                 val material = document.materialFor(layer, stroke) ?: document.materials.firstOrNull()
                 if (material == null || !material.visible) continue
 
-                if (stroke.closed && (material.fillEnabled || stroke.fillOnly)) {
+                if (stroke.drawsFill(material)) {
                     drawFill(stroke, material.fillColorArgb, layerAlpha * layer.fillOpacity)
                 }
                 if (!stroke.fillOnly && material.strokeEnabled) {
@@ -187,14 +190,16 @@ class CanvasRenderer {
                             alpha = layerAlpha,
                         )
                     }
-                    drawStroke(
-                        stroke = stroke,
-                        material = material,
-                        color = material.strokeColorArgb,
-                        width = width,
-                        highlight = false,
-                        alpha = layerAlpha * layer.lineOpacity * stroke.settings.opacity,
-                    )
+                    if (stroke.drawsOutline(material)) {
+                        drawStroke(
+                            stroke = stroke,
+                            material = material,
+                            color = material.strokeColorArgb,
+                            width = width,
+                            highlight = false,
+                            alpha = layerAlpha * layer.lineOpacity * stroke.settings.opacity,
+                        )
+                    }
                 }
             }
             if (maskReady) GLES30.glUniform1i(uUseMask, 0)
@@ -202,24 +207,55 @@ class CanvasRenderer {
 
         applyBlend(LayerBlendMode.NORMAL)
 
-        // The in-progress stroke is the only geometry rebuilt per frame.
+        // The in-progress stroke is the only geometry rebuilt per frame. A
+        // material can draw fill and outline together, so upload each half to
+        // its own dynamic mesh and honour Stroke Mode exactly like committed
+        // strokes.
         if (activeStroke != null && activeStroke.points.isNotEmpty()) {
             val material = activeLayer?.let { document.materialFor(it, activeStroke) }
                 ?: document.materials.firstOrNull()
             if (material != null) {
-                val mesh = activeMesh ?: StrokeMesh().also { activeMesh = it }
                 val width = max(activeStroke.settings.width, minWorldWidth)
                 val preview = activeStroke.copy(
-                    settings = activeStroke.settings.copy(width = width),
+                    settings = activeStroke.settings.copy(
+                        width = width,
+                        colorArgb = material.strokeColorArgb,
+                    ),
                 )
-                mesh.upload(tessellate(preview, material), dynamic = true)
-                GLES30.glUniform1f(uAlpha, activeStroke.settings.opacity.coerceIn(0f, 1f))
-                setInk(
-                    roughness = if (material.lineType == LineType.LINE) activeStroke.settings.roughness else 0f,
-                    bleed = if (material.lineType == LineType.LINE) activeStroke.settings.bleed else 0f,
-                    seed = seedFor(activeStroke),
-                )
-                mesh.draw()
+                val layerAlpha = activeLayer?.opacityAt(frame)?.coerceIn(0f, 1f) ?: 1f
+                val strokeAlpha = activeStroke.settings.opacity.coerceIn(0f, 1f)
+
+                if (preview.drawsFill(material)) {
+                    val fillAlpha = layerAlpha * (activeLayer?.fillOpacity ?: 1f)
+                    if (fillAlpha > 0.001f) {
+                        val fill = activeFillMesh ?: StrokeMesh().also { activeFillMesh = it }
+                        fill.upload(
+                            FillTessellator.tessellate(
+                                preview.expandedPoints(),
+                                material.fillColorArgb,
+                                holes = preview.holes,
+                            ),
+                            dynamic = true,
+                        )
+                        GLES30.glUniform1f(uAlpha, fillAlpha)
+                        setInk(roughness = 0f, bleed = 0f, seed = 0f)
+                        fill.draw()
+                    }
+                }
+                if (preview.drawsOutline(material)) {
+                    val outlineAlpha = layerAlpha * (activeLayer?.lineOpacity ?: 1f) * strokeAlpha
+                    if (outlineAlpha > 0.001f) {
+                        val mesh = activeMesh ?: StrokeMesh().also { activeMesh = it }
+                        mesh.upload(tessellate(preview, material), dynamic = true)
+                        GLES30.glUniform1f(uAlpha, outlineAlpha)
+                        setInk(
+                            roughness = if (material.lineType == LineType.LINE) preview.settings.roughness else 0f,
+                            bleed = if (material.lineType == LineType.LINE) preview.settings.bleed else 0f,
+                            seed = seedFor(preview),
+                        )
+                        mesh.draw()
+                    }
+                }
             }
         }
 
@@ -284,10 +320,10 @@ class CanvasRenderer {
                     ?: document.materials.firstOrNull() ?: continue
                 if (!material.visible) continue
                 val stroke = source.copy(id = onionGhostId(source.id, ghost.offset < 0))
-                if (stroke.closed && (material.fillEnabled || stroke.fillOnly)) {
+                if (stroke.drawsFill(material)) {
                     drawFill(stroke, tint, alpha * layer.fillOpacity)
                 }
-                if (!stroke.fillOnly && material.strokeEnabled) {
+                if (stroke.drawsOutline(material)) {
                     drawStroke(
                         stroke = stroke,
                         material = material,
@@ -413,10 +449,10 @@ class CanvasRenderer {
         for (stroke in maskLayer.drawingAt(frame)) {
             val material = document.materialFor(maskLayer, stroke)
                 ?: document.materials.firstOrNull() ?: continue
-            if (stroke.closed || stroke.fillOnly) {
+            if (stroke.drawsFill(material)) {
                 drawFill(stroke, material.fillColorArgb, 1f)
             }
-            if (!stroke.fillOnly) {
+            if (stroke.drawsOutline(material)) {
                 drawStroke(
                     stroke = stroke,
                     material = material,
@@ -445,6 +481,8 @@ class CanvasRenderer {
         fillMeshes.clear()
         activeMesh?.release()
         activeMesh = null
+        activeFillMesh?.release()
+        activeFillMesh = null
         cursorMesh?.release()
         cursorMesh = null
         cursorKey = -1f
@@ -573,6 +611,7 @@ class CanvasRenderer {
     private fun fillHash(stroke: Stroke, color: Int): Int {
         var h = 19
         h = 31 * h + color
+        h = 31 * h + if (stroke.closed) 1 else 0
         h = 31 * h + if (stroke.smooth) 1 else 0
         h = 31 * h + stroke.points.size
         for (p in stroke.points) {

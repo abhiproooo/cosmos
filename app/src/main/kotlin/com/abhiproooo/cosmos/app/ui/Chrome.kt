@@ -40,6 +40,7 @@ import com.abhiproooo.cosmos.app.CanvasBackground
 import com.abhiproooo.cosmos.app.CanvasView
 import com.abhiproooo.cosmos.app.EditorState
 import com.abhiproooo.cosmos.app.Tool
+import com.abhiproooo.cosmos.core.Material
 
 @Composable
 fun TopBar(
@@ -542,6 +543,7 @@ private fun MaterialPopup(
     onDismiss: () -> Unit,
 ) {
     val material = state.activeMaterial()
+    var renameTarget by remember { mutableStateOf<Material?>(null) }
     DropdownMenu(
         expanded = expanded,
         onDismissRequest = onDismiss,
@@ -574,6 +576,7 @@ private fun MaterialPopup(
                                 state.setActiveMaterial(m.id)
                                 state.updateActiveMaterial { it.copy(locked = !it.locked) }
                             },
+                            onRename = { renameTarget = m },
                         )
                     }
                 }
@@ -642,22 +645,7 @@ private fun MaterialPopup(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     ChromeTextButton("New", active = true) { state.addMaterial() }
-                    ChromeTextButton("Duplicate") {
-                        val base = state.activeMaterial() ?: return@ChromeTextButton
-                        state.addMaterial()
-                        val created = state.activeMaterial()
-                        if (created != null) {
-                            state.updateActiveMaterial {
-                                it.copy(
-                                    strokeColorArgb = base.strokeColorArgb,
-                                    fillColorArgb = base.fillColorArgb,
-                                    lineType = base.lineType,
-                                    strokeEnabled = base.strokeEnabled,
-                                    fillEnabled = base.fillEnabled,
-                                )
-                            }
-                        }
-                    }
+                    ChromeTextButton("Duplicate") { state.addMaterial() }
                     ChromeTextButton("Delete") { state.removeActiveMaterial() }
                     Spacer(modifier = Modifier.weight(1f))
                     Text(
@@ -668,6 +656,19 @@ private fun MaterialPopup(
                 }
             }
         }
+    }
+
+    val renaming = renameTarget
+    if (renaming != null) {
+        RenameDialog(
+            title = "Rename Material",
+            initial = renaming.name,
+            onDismiss = { renameTarget = null },
+            onConfirm = { name ->
+                state.renameMaterial(renaming.id, name)
+                renameTarget = null
+            },
+        )
     }
 }
 

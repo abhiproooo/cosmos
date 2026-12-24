@@ -45,7 +45,8 @@ import com.abhiproooo.cosmos.app.ProjectStore
 import com.abhiproooo.cosmos.app.StoredProject
 import com.abhiproooo.cosmos.app.formatSavedAt
 import com.abhiproooo.cosmos.core.Document
-import com.abhiproooo.cosmos.core.StrokeMode
+import com.abhiproooo.cosmos.core.drawsFill
+import com.abhiproooo.cosmos.core.drawsOutline
 import com.abhiproooo.cosmos.core.expandedPoints
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -413,16 +414,12 @@ private fun buildThumbnail(document: Document): ThumbnailData? {
                 index += step
             }
             if (points.size < 2) continue
-            val fill = if (material.fillEnabled && !stroke.outlineOnly &&
-                (stroke.closed || stroke.fillOnly) && stroke.mode != StrokeMode.STROKE
-            ) {
+            val fill = if (stroke.drawsFill(material)) {
                 Color(material.fillColorArgb)
             } else {
                 null
             }
-            val outline = if (material.strokeEnabled && !stroke.fillOnly &&
-                stroke.mode != StrokeMode.FILL
-            ) {
+            val outline = if (stroke.drawsOutline(material)) {
                 Color(material.strokeColorArgb)
             } else {
                 null
