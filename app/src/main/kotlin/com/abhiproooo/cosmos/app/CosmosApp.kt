@@ -399,8 +399,8 @@ private fun SelectionOverlay(state: EditorState, worldToScreen: (Vec2) -> Vec2) 
             val sb = worldToScreen(b)
             drawLine(
                 color = Color(0xFF4FC3F7),
-                start = sa,
-                end = sb,
+                start = Offset(sa.x, sa.y),
+                end = Offset(sb.x, sb.y),
                 strokeWidth = 1.6.dp.toPx(),
                 pathEffect = PathEffect.dashPathEffect(floatArrayOf(4f, 3f)),
             )
