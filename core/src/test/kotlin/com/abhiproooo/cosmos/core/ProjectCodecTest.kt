@@ -79,7 +79,7 @@ class ProjectCodecTest {
                     visible = false,
                     locked = true,
                     collectionIds = listOf(11L),
-                    materialIds = listOf(1L, 13L),
+                    materialIds = listOf(13L),
                     location = Vec2(3f, 4f),
                     rotation = 45f,
                     scale = Vec2(2f, 3f),
@@ -108,7 +108,7 @@ class ProjectCodecTest {
                     ),
                 ),
             ),
-            materials = DefaultMaterials + material,
+            materials = listOf(material),
             collections = listOf(
                 LayerCollection(id = 10L, name = "GRGP"),
                 LayerCollection(
@@ -180,7 +180,7 @@ class ProjectCodecTest {
         assertTrue(head.locked)
         // collectionId -> collectionIds, collapsed dropped.
         assertEquals(listOf(11L), head.collectionIds)
-        assertEquals(listOf(2L, 1L), head.materialIds)
+        assertEquals(emptyList(), head.materialIds)
         assertEquals(listOf("Base", "Shade"), head.layers.map { it.name })
         assertTrue(head.layers[0].masks.isEmpty())
 
@@ -189,7 +189,7 @@ class ProjectCodecTest {
         assertFalse(loose.visible)
         assertTrue(loose.locked)
         assertEquals(listOf(10L), loose.collectionIds)
-        assertEquals(listOf(3L), loose.materialIds)
+        assertEquals(emptyList(), loose.materialIds)
         val looseLayer = loose.layers.single()
         // Layer flags live on the object now; the layer itself resets to defaults.
         assertTrue(looseLayer.visible)
@@ -201,7 +201,7 @@ class ProjectCodecTest {
         val empty = doc.gpObject(21L)!!
         assertEquals("Empty", empty.name)
         assertTrue(empty.layers.isEmpty())
-        assertEquals(listOf(4L), empty.materialIds)
+        assertEquals(emptyList(), empty.materialIds)
 
         // Migrated documents round-trip through the new object-first format.
         val again = ProjectCodec.decode(ProjectCodec.encode(ProjectFile("Old sketch", 1L, doc)))

@@ -218,7 +218,7 @@ data class Document(
             id = 1L,
             name = "Group 1",
             layers = listOf(Layer(id = 1L, name = "Layer 1")),
-            materialIds = listOf(1L),
+            materialIds = emptyList(),
         ),
     ),
     val materials: List<Material> = DefaultMaterials,

@@ -301,8 +301,8 @@ class LayerGroupTest {
         assertEquals(1L, doc.objects.single().id)
         assertEquals("Layer 1", doc.objects.single().layers.single().name)
         assertEquals(doc.objects.single().layers, doc.layers)
-        // The default object guarantees a valid first slot.
-        assertEquals(listOf(1L), doc.objects.single().materialIds)
+        // Default object starts with no slots; materials must be added explicitly.
+        assertEquals(emptyList(), doc.objects.single().materialIds)
     }
 }
 

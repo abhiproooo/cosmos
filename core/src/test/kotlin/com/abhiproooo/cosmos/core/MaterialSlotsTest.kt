@@ -51,7 +51,7 @@ class MaterialSlotsTest {
 
         // Slots live on the object and are shared by every layer in it.
         assertEquals(listOf(1L, 2L, 3L), document.gpObject(10L)!!.materialIds)
-        assertEquals(listOf(1L), document.gpObject(11L)!!.materialIds)
+        assertEquals(emptyList(), document.gpObject(11L)!!.materialIds)
 
         // materialFor resolves each stroke through its owning object's slots.
         assertEquals(material(1L, "MALine"), document.materialFor(head, stroke(1L, 0)))
