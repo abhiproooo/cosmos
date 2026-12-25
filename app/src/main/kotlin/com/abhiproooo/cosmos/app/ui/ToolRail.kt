@@ -283,6 +283,7 @@ fun glyphFor(tool: Tool): Glyph = when (tool) {
     Tool.BRUSH -> Glyph.BRUSH
     Tool.ERASE -> Glyph.ERASE
     Tool.FILL -> Glyph.FILL
+    Tool.AIRBRUSH -> Glyph.FILL
     Tool.SHAPE_BOX -> Glyph.SHAPE_BOX
     Tool.SHAPE_CIRCLE -> Glyph.SHAPE_CIRCLE
     Tool.SHAPE_LINE -> Glyph.SHAPE_LINE

@@ -1736,7 +1736,7 @@ class EditorState {
         nextStrokeId = 1L
         nextLayerId = 2L
         nextObjectId = 2L
-        nextMaterialId = document.materials.maxOfOrNull { it.id }.coerceAtLeast(0L) + 1L
+        nextMaterialId = (document.materials.maxOfOrNull { it.id } ?: 0L) + 1L
         projectName = "Untitled"
         projectId = null
         undoStack.clear()

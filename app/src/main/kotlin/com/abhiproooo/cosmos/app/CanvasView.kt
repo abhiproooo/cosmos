@@ -748,10 +748,10 @@ class CanvasView(
         val random = Random
         val strokes = ArrayList<Stroke>(particleCount)
         for (i in 0 until particleCount) {
-            val angle = random.nextFloat() * 2f * kotlin.math.PI
+            val angle = random.nextFloat() * 2f * kotlin.math.PI.toFloat()
             val dist = kotlin.math.sqrt(random.nextFloat()) * radius
-            val px = world.x + kotlin.math.cos(angle) * dist
-            val py = world.y + kotlin.math.sin(angle) * dist
+            val px = world.x + kotlin.math.cos(angle).toFloat() * dist
+            val py = world.y + kotlin.math.sin(angle).toFloat() * dist
             val pressure = if (state.pressureEnabled) event.pressure.coerceIn(0f, 1f) else 1f
             strokes.add(
                 Stroke(
