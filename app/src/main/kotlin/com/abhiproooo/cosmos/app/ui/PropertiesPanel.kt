@@ -34,7 +34,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.draw.rotate
-import androidx.compose.ui.text.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
@@ -903,7 +902,6 @@ private fun MaterialTab(state: EditorState) {
                 text = material.strokeColorArgb.toInt().toString(16).padStart(6, '0').uppercase(),
                 fontSize = 11.sp,
                 color = Blender.textDim,
-                fontFamily = FontFamily.Monospace,
             )
         }
         Box(
@@ -924,7 +922,6 @@ private fun MaterialTab(state: EditorState) {
                 text = material.fillColorArgb.toInt().toString(16).padStart(6, '0').uppercase(),
                 fontSize = 11.sp,
                 color = Blender.textDim,
-                fontFamily = FontFamily.Monospace,
             )
         }
     }

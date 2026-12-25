@@ -30,7 +30,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
@@ -663,7 +662,6 @@ private fun MaterialPopup(
                             text = material.strokeColorArgb.toInt().toString(16).padStart(6, '0').uppercase(),
                             fontSize = 10.sp,
                             color = Blender.textDim,
-                            fontFamily = FontFamily.Monospace,
                         )
                     }
                     Box(
@@ -684,7 +682,6 @@ private fun MaterialPopup(
                             text = material.fillColorArgb.toInt().toString(16).padStart(6, '0').uppercase(),
                             fontSize = 10.sp,
                             color = Blender.textDim,
-                            fontFamily = FontFamily.Monospace,
                         )
                     }
                 }

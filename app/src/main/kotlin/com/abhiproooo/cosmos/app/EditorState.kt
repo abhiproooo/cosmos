@@ -24,6 +24,7 @@ import com.abhiproooo.cosmos.core.LayerCollection
 import com.abhiproooo.cosmos.core.GpObject
 import com.abhiproooo.cosmos.core.LayerMask
 import com.abhiproooo.cosmos.core.MAX_LAYER_MASKS
+import com.abhiproooo.cosmos.core.LineType
 import com.abhiproooo.cosmos.core.Material
 import com.abhiproooo.cosmos.core.MaterialBlend
 import com.abhiproooo.cosmos.core.MaterialGroup
