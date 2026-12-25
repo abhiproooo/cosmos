@@ -378,4 +378,40 @@ E. Deliverables
 · Unit test files for every contract in Section D.
 · A short MATERIALS.md update documenting: data model, resolution chain, predicates, undo table, lock matrix, line-type rendering, blend modes, override semantics, library format schema v1.
 · A migration note: project file schema bump for new Material fields (defaults for missing fields; nextMaterialId preserved; invalid slots dropped per A15).
-Now look at these create a material.md file paste these prompt exactly and build according to it its fine tuning of our material tool so go thoroughly and run until build gets green
+
+---
+
+F. Remaining Work (not yet implemented)
+
+The following items from Sections A and B have data-model / EditorState foundations in place but are missing renderer integration, UI surfaces, or acceptance tests. They are tracked here so nothing is lost.
+
+Partially done A-corrections:
+- A13 lineType rendering contract: `LineTypeParams` data class exists; DOTS/SQUARES spacing, size, width interpretation, roughness/bleed interaction, and square rotation are NOT yet implemented in the renderer.
+- B11 fill guards: `requireFillEnabled()` and `requireMaterialDrawsAnything()` exist but are NOT yet wired into `fillAt` / `createFillLoop` call sites.
+
+B-features NOT yet implemented (data model + EditorState API exist where noted; renderer/UI/tests missing):
+
+| Feature | Data model | EditorState API | Renderer | UI | Tests |
+|---------|-----------|-----------------|----------|----|-------|
+| B1 Material blending mode | ✅ `MaterialBlend`, `blend` field | N/A (field edit via `updateActiveMaterial`) | ❌ per-material blend state / ERASE destination-out | ❌ Blend dropdown in MaterialTab / MaterialPopup | ❌ pixel composite test |
+| B2 Material opacity | ✅ `strokeAlpha`, `fillAlpha` | N/A (field edit via `updateActiveMaterialColor`) | ❌ effective alpha multiplication in fill/outline passes | ❌ alpha sliders in MaterialTab Stroke/Fill sections | ❌ alpha clamping test |
+| B3 Line type parameters | ✅ `LineTypeParams` | N/A (field edit via `updateActiveMaterial`) | ❌ DOTS/SQUARES spacing/dotSize/squareRotation honored | ❌ params shown only when `lineType != LINE` | ❌ parameter-change rebuild test |
+| B4 Material groups/folders | ✅ `MaterialGroup`, `groupId` | ✅ add/rename/delete/setMaterialGroup | ❌ N/A | ❌ collapsible groups in MaterialPopup/MaterialTab | ❌ group-delete ungroups test |
+| B5 Material tags & search | ✅ `tags: Set<String>` | ✅ `setMaterialTags` | ❌ N/A | ❌ search field in MaterialPopup/MaterialTab | ❌ tag normalization test |
+| B6 Library import/export | ❌ `MaterialLibraryIO` not created | ❌ `importMaterials`/`exportMaterials` | ❌ N/A | ❌ SAF file picker + Import/Export overflow menu | ❌ round-trip / id-collision tests |
+| B7 Material presets | ❌ `MaterialPresets` not created | ✅ `addMaterialFromPreset` | ❌ N/A | ❌ "New ▾" split button with presets submenu | ❌ preset-add-slot / undo test |
+| B8 Per-slot overrides | ✅ `MaterialOverride`, `slotOverrides` | ✅ `setSlotOverride`/`clearSlotOverride` | ❌ override applied in `resolveStrokeStyle`; cache key | ❌ context menu on MaterialSlotRow + override badge | ❌ per-object override test |
+| B9 Usage inspector | ✅ `MaterialUsage` | ✅ `materialUsage`/`selectStrokesUsingMaterial`/`reassignStrokesUsingMaterial` | ❌ N/A | ❌ usage-count badge + context menu dialog | ❊ counts-match-fixture test |
+| B10 Drag-and-drop assign | N/A | ✅ `assignMaterialToSelected` | ❌ N/A | ❌ canvas drag target + drag handle on rows | ❊ drag-assign / locked-guard tests |
+| B11 Fill tool guards | N/A | ✅ `requireFillEnabled`/`requireMaterialDrawsAnything` | ❌ N/A | ❌ N/A | ❊ refusal-notice tests |
+| B12 Material eyedropper | N/A | ✅ `sampleMaterialAt` | ❌ N/A | ❌ canvas Alt-click / stroke-select-mode sampling | ❊ topmost-visible-sample test |
+| B13 Inline rename | N/A | N/A (uses `renameMaterial`) | ❌ N/A | ❊ pencil icon → RenameDialog done; inline BasicTextField missing | ❊ Enter-commits / Esc-restores test |
+| B14 Multi-select slot ops | N/A | N/A (single-slot ops done) | ❌ N/A | ❊ bulk remove/move/assign in MaterialTab slots | ❊ bulk-remove-refused test |
+| B15 Recently used | ✅ `recentMaterialIds` | ✅ `recordRecentMaterial` | ❌ N/A | ❊ "Recent" section in MaterialPopup | ❊ recents-cap / load-restores test |
+| B16 Accessibility | N/A | N/A | ❌ N/A | ❊ contentDescription/tooltips on all icon toggles | ❊ semantics / keyboard tests |
+| B17 Performance batching | ✅ `materialMeshInvalidation` | N/A | ❌ renderer does not consume invalidation set | N/A | ❊ 10k-stroke benchmark test |
+| B18 glTF color metadata | ❌ not created | N/A | ❌ N/A | ❊ export-log for unsupported fields | ❊ export-includes-colors test |
+
+Key: ✅ done / ❊ partial / ❌ not done.
+
+No shortcut keys were added anywhere; all material interactions go through `CosmosDropdown` / `MenuRow` / property rows per project policy.
