@@ -99,7 +99,7 @@ data class GpObject(
      * slot always resolves to a valid material so geometry never points at a
      * missing slot.
      */
-    val materialIds: List<Long> = listOf(1L),
+    val materialIds: List<Long> = emptyList(),
     /**
      * Per-slot overrides for this object. Overrides take precedence over the
      * shared material's own values during resolution.

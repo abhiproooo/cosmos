@@ -34,6 +34,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.text.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
@@ -878,6 +879,94 @@ private fun MaterialTab(state: EditorState) {
         color = Blender.textFaint,
     )
 
+    Spacer(modifier = Modifier.height(8.dp))
+    SectionHeader("Preview")
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .size(48.dp)
+                .background(Color(material.strokeColorArgb), CircleShape)
+                .border(1.dp, Blender.border, CircleShape),
+        )
+        Column(
+            modifier = Modifier.weight(1f),
+        ) {
+            Text(
+                text = "Stroke",
+                fontSize = 10.sp,
+                color = Blender.textFaint,
+            )
+            Text(
+                text = material.strokeColorArgb.toInt().toString(16).padStart(6, '0').uppercase(),
+                fontSize = 11.sp,
+                color = Blender.textDim,
+                fontFamily = FontFamily.Monospace,
+            )
+        }
+        Box(
+            modifier = Modifier
+                .size(48.dp)
+                .background(Color(material.fillColorArgb), CircleShape)
+                .border(1.dp, Blender.border, CircleShape),
+        )
+        Column(
+            modifier = Modifier.weight(1f),
+        ) {
+            Text(
+                text = "Fill",
+                fontSize = 10.sp,
+                color = Blender.textFaint,
+            )
+            Text(
+                text = material.fillColorArgb.toInt().toString(16).padStart(6, '0').uppercase(),
+                fontSize = 11.sp,
+                color = Blender.textDim,
+                fontFamily = FontFamily.Monospace,
+            )
+        }
+    }
+
+    Spacer(modifier = Modifier.height(8.dp))
+    SectionHeader("Opacity")
+    NumberField(
+        value = material.strokeAlpha,
+        onChange = { c ->
+            state.updateActiveMaterial { it.copy(strokeAlpha = c) }
+        },
+        modifier = Modifier.fillMaxWidth(),
+        min = 0f,
+        max = 1f,
+        step = 0.05f,
+        decimals = 2,
+        suffix = "",
+    )
+    Text(
+        text = "Stroke opacity (applies to outline)",
+        fontSize = 9.sp,
+        color = Blender.textFaint,
+    )
+    Spacer(modifier = Modifier.height(4.dp))
+    NumberField(
+        value = material.fillAlpha,
+        onChange = { c ->
+            state.updateActiveMaterial { it.copy(fillAlpha = c) }
+        },
+        modifier = Modifier.fillMaxWidth(),
+        min = 0f,
+        max = 1f,
+        step = 0.05f,
+        decimals = 2,
+        suffix = "",
+    )
+    Text(
+        text = "Fill opacity (applies to filled area)",
+        fontSize = 9.sp,
+        color = Blender.textFaint,
+    )
+
     renameTarget?.let { target ->
         RenameDialog(
             title = target.title,
@@ -1165,6 +1254,40 @@ private fun ToolTab(state: EditorState) {
             Spacer(modifier = Modifier.height(4.dp))
             Text(
                 text = "Drag to preview the region under the cursor; release to fill it. Gap Close bridges small breaks in open outlines; closed shapes still fill straight from their outline.",
+                fontSize = 10.sp,
+                color = Blender.textFaint,
+            )
+        }
+
+        Tool.AIRBRUSH -> {
+            CheckRow("Pressure Size", false) { }
+            PropertyRow("Flow") {
+                NumberField(
+                    value = state.airbrushFlow,
+                    onChange = { state.airbrushFlow = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    min = 0f,
+                    max = 100f,
+                    step = 1f,
+                    decimals = 0,
+                    suffix = " particles/sec",
+                )
+            }
+            PropertyRow("Radius") {
+                NumberField(
+                    value = state.airbrushRadius,
+                    onChange = { state.airbrushRadius = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    min = 1f,
+                    max = 100f,
+                    step = 1f,
+                    decimals = 1,
+                    suffix = " px",
+                )
+            }
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = "Sprays fill-colour dots around the cursor. Flow controls particles per second; Radius controls the spray area.",
                 fontSize = 10.sp,
                 color = Blender.textFaint,
             )

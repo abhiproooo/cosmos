@@ -171,6 +171,12 @@ class EditorState {
     /** 0..1 feathered ink spill outside the stroke core. */
     var brushBleed by mutableFloatStateOf(0f)
 
+    /** Airbrush: particles sprayed per second (0 = off, 100 = dense). */
+    var airbrushFlow by mutableFloatStateOf(30f)
+
+    /** Airbrush: spray radius in world units. */
+    var airbrushRadius by mutableFloatStateOf(20f)
+
     var pressureEnabled by mutableStateOf(true)
 
     /** Which part of the material the brush affects when drawing: Stroke / Fill / Both. */
@@ -289,7 +295,7 @@ class EditorState {
     private var nextStrokeId = 1L
     private var nextLayerId = 2L
     private var nextObjectId = 2L
-    private var nextMaterialId = 5L
+    private var nextMaterialId = 1L
 
     private data class InterpolationPlan(
         val layerId: Long,
@@ -1718,7 +1724,7 @@ class EditorState {
         mutate { Document() }
         activeLayerId = 1L
         activeObjectId = 1L
-        activeMaterialId = 1L
+        activeMaterialId = document.materials.firstOrNull()?.id ?: 0L
         selectedStrokeIds = emptySet()
         currentFrame = 1
         startFrame = 1
@@ -1729,7 +1735,7 @@ class EditorState {
         nextStrokeId = 1L
         nextLayerId = 2L
         nextObjectId = 2L
-        nextMaterialId = 5L
+        nextMaterialId = document.materials.maxOfOrNull { it.id }.coerceAtLeast(0L) + 1L
         projectName = "Untitled"
         projectId = null
         undoStack.clear()
@@ -1782,7 +1788,7 @@ class EditorState {
         val topObject = loaded.objects.lastOrNull()
         activeObjectId = topObject?.id ?: 1L
         activeLayerId = topObject?.layers?.lastOrNull()?.id ?: 0L
-        activeMaterialId = loaded.materials.firstOrNull()?.id ?: 1L
+        activeMaterialId = loaded.materials.firstOrNull()?.id ?: 0L
         currentFrame = 1
         startFrame = 1
         endFrame = 250
@@ -1957,7 +1963,15 @@ class EditorState {
     }
 
     fun addMaterial() {
-        val base = activeMaterial() ?: return
+        val base = activeMaterial() ?: Material(
+            id = 0L,
+            name = "Material",
+            strokeColorArgb = 0xFF141414.toInt(),
+            fillColorArgb = 0xFFFFFFFF.toInt(),
+            strokeEnabled = true,
+            fillEnabled = false,
+            lineType = LineType.LINE,
+        )
         val targetObject = activeObject()
         val id = nextMaterialId++
         val copy = base.copy(id = id, name = "Material $id")

@@ -30,6 +30,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
@@ -641,6 +642,90 @@ private fun MaterialPopup(
                 )
                 Spacer(modifier = Modifier.height(8.dp))
                 Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(32.dp)
+                            .background(Color(material.strokeColorArgb), CircleShape)
+                            .border(1.dp, Blender.border, CircleShape),
+                    )
+                    Column(
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Text(
+                            text = "Stroke",
+                            fontSize = 9.sp,
+                            color = Blender.textFaint,
+                        )
+                        Text(
+                            text = material.strokeColorArgb.toInt().toString(16).padStart(6, '0').uppercase(),
+                            fontSize = 10.sp,
+                            color = Blender.textDim,
+                            fontFamily = FontFamily.Monospace,
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .size(32.dp)
+                            .background(Color(material.fillColorArgb), CircleShape)
+                            .border(1.dp, Blender.border, CircleShape),
+                    )
+                    Column(
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Text(
+                            text = "Fill",
+                            fontSize = 9.sp,
+                            color = Blender.textFaint,
+                        )
+                        Text(
+                            text = material.fillColorArgb.toInt().toString(16).padStart(6, '0').uppercase(),
+                            fontSize = 10.sp,
+                            color = Blender.textDim,
+                            fontFamily = FontFamily.Monospace,
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+                NumberField(
+                    value = material.strokeAlpha,
+                    onChange = { c ->
+                        state.updateActiveMaterialColor { it.copy(strokeAlpha = c) }
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    min = 0f,
+                    max = 1f,
+                    step = 0.05f,
+                    decimals = 2,
+                    suffix = "",
+                )
+                Text(
+                    text = "Stroke opacity",
+                    fontSize = 9.sp,
+                    color = Blender.textFaint,
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                NumberField(
+                    value = material.fillAlpha,
+                    onChange = { c ->
+                        state.updateActiveMaterialColor { it.copy(fillAlpha = c) }
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    min = 0f,
+                    max = 1f,
+                    step = 0.05f,
+                    decimals = 2,
+                    suffix = "",
+                )
+                Text(
+                    text = "Fill opacity",
+                    fontSize = 9.sp,
+                    color = Blender.textFaint,
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                Row(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -688,7 +773,7 @@ fun MaterialRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(30.dp)
+            .height(32.dp)
             .background(if (selected) Blender.accent else Color.Transparent, RoundedCornerShape(3.dp))
             .clickable(onClick = onSelect)
             .padding(start = (5 + indentDp).dp, end = 5.dp),
@@ -697,7 +782,7 @@ fun MaterialRow(
     ) {
         Box(
             modifier = Modifier
-                .size(18.dp)
+                .size(22.dp)
                 .background(Color(preview), CircleShape)
                 .border(1.dp, Blender.border, CircleShape),
         )

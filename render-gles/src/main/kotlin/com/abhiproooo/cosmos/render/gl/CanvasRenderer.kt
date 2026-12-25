@@ -18,6 +18,7 @@ import com.abhiproooo.cosmos.core.drawsFill
 import com.abhiproooo.cosmos.core.drawsOutline
 import com.abhiproooo.cosmos.core.expandedPoints
 import com.abhiproooo.cosmos.core.onionSkins
+import com.abhiproooo.cosmos.core.resolveStrokeStyle
 import kotlin.math.abs
 import kotlin.math.max
 
@@ -172,11 +173,14 @@ class CanvasRenderer {
                 GLES30.glUniform1i(uUseMask, 1)
             }
             for (stroke in layer.drawingAt(frame)) {
-                val material = document.materialFor(layer, stroke) ?: document.materials.firstOrNull()
-                if (material == null || !material.visible) continue
+                val obj = document.gpObjectOf(layer)
+                if (obj == null) continue
+                val style = resolveStrokeStyle(document, obj, stroke, layer)
+                val material = style.material ?: continue
+                if (!style.drawsAnything) continue
 
                 if (stroke.drawsFill(material)) {
-                    drawFill(stroke, material.fillColorArgb, layerAlpha * layer.fillOpacity)
+                    drawFill(stroke, style.fillColorArgb, layerAlpha * layer.fillOpacity)
                 }
                 if (!stroke.fillOnly && material.strokeEnabled) {
                     val width = max(stroke.settings.width, minWorldWidth)
@@ -194,7 +198,7 @@ class CanvasRenderer {
                         drawStroke(
                             stroke = stroke,
                             material = material,
-                            color = material.strokeColorArgb,
+                            color = style.strokeColorArgb,
                             width = width,
                             highlight = false,
                             alpha = layerAlpha * layer.lineOpacity * stroke.settings.opacity,
@@ -212,49 +216,50 @@ class CanvasRenderer {
         // its own dynamic mesh and honour Stroke Mode exactly like committed
         // strokes.
         if (activeStroke != null && activeStroke.points.isNotEmpty()) {
-            val material = activeLayer?.let { document.materialFor(it, activeStroke) }
-                ?: document.materials.firstOrNull()
-            if (material != null) {
-                val width = max(activeStroke.settings.width, minWorldWidth)
-                val preview = activeStroke.copy(
-                    settings = activeStroke.settings.copy(
-                        width = width,
-                        colorArgb = material.strokeColorArgb,
-                    ),
-                )
-                val layerAlpha = activeLayer?.opacityAt(frame)?.coerceIn(0f, 1f) ?: 1f
-                val strokeAlpha = activeStroke.settings.opacity.coerceIn(0f, 1f)
+            val layerObj = activeLayer?.let { document.gpObjectOf(it) } ?: return
+            val style = resolveStrokeStyle(document, layerObj, activeStroke, activeLayer)
+            val material = style.material ?: return
+            if (!style.drawsAnything) return
 
-                if (preview.drawsFill(material)) {
-                    val fillAlpha = layerAlpha * (activeLayer?.fillOpacity ?: 1f)
-                    if (fillAlpha > 0.001f) {
-                        val fill = activeFillMesh ?: StrokeMesh().also { activeFillMesh = it }
-                        fill.upload(
-                            FillTessellator.tessellate(
-                                preview.expandedPoints(),
-                                material.fillColorArgb,
-                                holes = preview.holes,
-                            ),
-                            dynamic = true,
-                        )
-                        GLES30.glUniform1f(uAlpha, fillAlpha)
-                        setInk(roughness = 0f, bleed = 0f, seed = 0f)
-                        fill.draw()
-                    }
+            val width = max(activeStroke.settings.width, minWorldWidth)
+            val preview = activeStroke.copy(
+                settings = activeStroke.settings.copy(
+                    width = width,
+                    colorArgb = material.strokeColorArgb,
+                ),
+            )
+            val layerAlpha = activeLayer?.opacityAt(frame)?.coerceIn(0f, 1f) ?: 1f
+            val strokeAlpha = activeStroke.settings.opacity.coerceIn(0f, 1f)
+
+            if (preview.drawsFill(material)) {
+                val fillAlpha = layerAlpha * (activeLayer?.fillOpacity ?: 1f)
+                if (fillAlpha > 0.001f) {
+                    val fill = activeFillMesh ?: StrokeMesh().also { activeFillMesh = it }
+                    fill.upload(
+                        FillTessellator.tessellate(
+                            preview.expandedPoints(),
+                            style.fillColorArgb,
+                            holes = preview.holes,
+                        ),
+                        dynamic = true,
+                    )
+                    GLES30.glUniform1f(uAlpha, fillAlpha)
+                    setInk(roughness = 0f, bleed = 0f, seed = 0f)
+                    fill.draw()
                 }
-                if (preview.drawsOutline(material)) {
-                    val outlineAlpha = layerAlpha * (activeLayer?.lineOpacity ?: 1f) * strokeAlpha
-                    if (outlineAlpha > 0.001f) {
-                        val mesh = activeMesh ?: StrokeMesh().also { activeMesh = it }
-                        mesh.upload(tessellate(preview, material), dynamic = true)
-                        GLES30.glUniform1f(uAlpha, outlineAlpha)
-                        setInk(
-                            roughness = if (material.lineType == LineType.LINE) preview.settings.roughness else 0f,
-                            bleed = if (material.lineType == LineType.LINE) preview.settings.bleed else 0f,
-                            seed = seedFor(preview),
-                        )
-                        mesh.draw()
-                    }
+            }
+            if (preview.drawsOutline(material)) {
+                val outlineAlpha = layerAlpha * (activeLayer?.lineOpacity ?: 1f) * strokeAlpha
+                if (outlineAlpha > 0.001f) {
+                    val mesh = activeMesh ?: StrokeMesh().also { activeMesh = it }
+                    mesh.upload(tessellate(preview, material), dynamic = true)
+                    GLES30.glUniform1f(uAlpha, outlineAlpha)
+                    setInk(
+                        roughness = if (material.lineType == LineType.LINE) preview.settings.roughness else 0f,
+                        bleed = if (material.lineType == LineType.LINE) preview.settings.bleed else 0f,
+                        seed = seedFor(preview),
+                    )
+                    mesh.draw()
                 }
             }
         }

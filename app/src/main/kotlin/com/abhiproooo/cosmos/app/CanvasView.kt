@@ -28,6 +28,7 @@ import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sin
+import kotlin.random.Random
 import kotlin.math.sqrt
 
 /**
@@ -85,6 +86,10 @@ class CanvasView(
 
     /** Free loop fill: points captured while dragging with the Fill tool. */
     private var fillLoopPoints = ArrayList<Vec2>()
+
+    // Airbrush state
+    private var airbrushLastSprayTime = 0L
+    private var airbrushActive = false
 
     init {
         setEGLContextClientVersion(3)
@@ -253,6 +258,7 @@ class CanvasView(
                 state.clearFillPreview()
                 lastFillPreview = null
             }
+            Tool.AIRBRUSH -> beginAirbrush(event)
             Tool.EYEDROPPER -> state.pickMaterialAt(world, 14f / camera.zoom)
             Tool.CURSOR -> state.cursorWorld = world
             Tool.SELECT_TWEAK -> {
@@ -333,6 +339,7 @@ class CanvasView(
                 }
                 state.fillLoop = fillLoopPoints.toList()
             }
+            Tool.AIRBRUSH -> updateAirbrush(event, world)
             Tool.CURSOR -> state.cursorWorld = world
             Tool.SELECT_TWEAK -> {
                 if (!state.editMode) {
@@ -409,6 +416,7 @@ class CanvasView(
                 state.clearFillPreview()
                 lastFillPreview = null
             }
+            Tool.AIRBRUSH -> endAirbrush()
             Tool.SELECT_TWEAK -> {
                 if (state.editMode) {
                     if (state.editSelectMode == EditSelectMode.STROKES) {
@@ -696,6 +704,81 @@ class CanvasView(
         activePoints.clear()
     }
 
+    // ------------------------------------------------------------ airbrush
+
+    /** Starts airbrush spraying on finger down. */
+    private fun beginAirbrush(event: MotionEvent) {
+        captureAppearance()
+        airbrushActive = true
+        airbrushLastSprayTime = System.currentTimeMillis()
+        sprayAirbrush(event, System.currentTimeMillis())
+    }
+
+    /** Sprays airbrush particles while dragging. */
+    private fun updateAirbrush(event: MotionEvent, world: Vec2) {
+        if (!airbrushActive) return
+        val now = System.currentTimeMillis()
+        sprayAirbrush(event, now)
+        airbrushLastSprayTime = now
+    }
+
+    /** Stops airbrush spraying on finger up. */
+    private fun endAirbrush() {
+        airbrushActive = false
+        airbrushLastSprayTime = 0L
+    }
+
+    /** Sprays airbrush particles around the cursor based on flow rate. Each particle is its own fill dot stroke. */
+    private fun sprayAirbrush(event: MotionEvent, now: Long) {
+        val flow = state.airbrushFlow.coerceIn(0f, 100f)
+        if (flow <= 0f) return
+
+        val dt = (now - airbrushLastSprayTime).coerceAtLeast(0L)
+        val seconds = dt / 1000f
+        val particleCount = (flow * seconds).toInt()
+        if (particleCount <= 0) return
+
+        val world = camera.screenToWorld(event.x, event.y)
+        val radius = state.airbrushRadius
+        val material = state.activeMaterial() ?: return
+        val layer = state.activeLayer() ?: return
+        val slot = state.prepareActiveMaterialForNewStroke()
+        val strokeSettings = state.strokeSettings()
+
+        val random = Random
+        val strokes = ArrayList<Stroke>(particleCount)
+        for (i in 0 until particleCount) {
+            val angle = random.nextFloat() * 2f * kotlin.math.PI
+            val dist = kotlin.math.sqrt(random.nextFloat()) * radius
+            val px = world.x + kotlin.math.cos(angle) * dist
+            val py = world.y + kotlin.math.sin(angle) * dist
+            val pressure = if (state.pressureEnabled) event.pressure.coerceIn(0f, 1f) else 1f
+            strokes.add(
+                Stroke(
+                    id = state.newStrokeId(),
+                    points = listOf(StrokePoint(Vec3(px, py, 0f), pressure)),
+                    settings = strokeSettings.copy(
+                        width = max(strokeSettings.width * pressure * 0.5f, 1f),
+                        colorArgb = material.fillColorArgb,
+                        opacity = material.fillAlpha,
+                    ),
+                    materialSlot = slot,
+                    closed = false,
+                    fillOnly = true,
+                )
+            )
+        }
+
+        // Batch all airbrush dots into one undo step.
+        state.mutate { doc ->
+            var next = doc
+            for (stroke in strokes) {
+                next = next.addStroke(stroke, layer.id, state.currentFrame)
+            }
+            next
+        }
+    }
+
     // --------------------------------------------------------------- shapes
 
     private fun previewShape(start: Vec2, rawEnd: Vec2): Stroke {
@@ -950,6 +1033,7 @@ class CanvasView(
         state.clearFillPreview()
         lastFillPreview = null
         state.marquee = null
+        endAirbrush()
     }
 
     /** Rebuilds the live Curve-tool preview from the editor state. */

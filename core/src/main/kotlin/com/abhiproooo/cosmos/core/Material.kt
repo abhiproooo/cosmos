@@ -121,47 +121,13 @@ data class MaterialGroup(
 )
 
 /**
- * The four materials the reference 2D Animation template starts with.
- * Colours are Cosmos defaults, not copied assets.
+ * Default materials for a brand-new document.
+ *
+ * By default Cosmos starts with NO materials so the user creates only what
+ * they need. To seed a starter palette, set [DefaultMaterials] to a non-empty
+ * list before creating the document.
  */
-val DefaultMaterials: List<Material> = listOf(
-    Material(
-        id = 1L,
-        name = "Solid Stroke",
-        strokeColorArgb = 0xFF141414.toInt(),
-        fillColorArgb = 0xFFC9CCD2.toInt(),
-        strokeEnabled = true,
-        fillEnabled = false,
-        lineType = LineType.LINE,
-    ),
-    Material(
-        id = 2L,
-        name = "Squares Stroke",
-        strokeColorArgb = 0xFF9E2B2B.toInt(),
-        fillColorArgb = 0xFFC9CCD2.toInt(),
-        strokeEnabled = true,
-        fillEnabled = false,
-        lineType = LineType.SQUARES,
-    ),
-    Material(
-        id = 3L,
-        name = "Solid Fill",
-        strokeColorArgb = 0xFF141414.toInt(),
-        fillColorArgb = 0xFFB9BEC6.toInt(),
-        strokeEnabled = false,
-        fillEnabled = true,
-        lineType = LineType.LINE,
-    ),
-    Material(
-        id = 4L,
-        name = "Dots Stroke",
-        strokeColorArgb = 0xFF141414.toInt(),
-        fillColorArgb = 0xFFC9CCD2.toInt(),
-        strokeEnabled = true,
-        fillEnabled = false,
-        lineType = LineType.DOTS,
-    ),
-)
+val DefaultMaterials: List<Material> = emptyList()
 
 /** Result of validating / applying a material name rename. */
 sealed class RenameResult {

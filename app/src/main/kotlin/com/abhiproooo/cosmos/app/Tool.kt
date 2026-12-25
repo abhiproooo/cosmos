@@ -17,6 +17,7 @@ enum class Tool(val label: String) {
     BRUSH("Brush"),
     ERASE("Erase"),
     FILL("Fill"),
+    AIRBRUSH("Airbrush"),
     TRIM("Trim"),
     CARVER("Carver"),
     SHAPE_BOX("Box"),
@@ -49,8 +50,8 @@ enum class Tool(val label: String) {
         val shapeTools = listOf(
             SHAPE_BOX, SHAPE_CIRCLE, SHAPE_LINE, SHAPE_POLYLINE, SHAPE_CURVE,
         )
-        val drawTools = listOf(BRUSH, ERASE, FILL, TRIM, CARVER)
-        val total = 17
+        val drawTools = listOf(BRUSH, ERASE, FILL, AIRBRUSH, TRIM, CARVER)
+        val total = 18
     }
 }
 
