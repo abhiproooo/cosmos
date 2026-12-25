@@ -593,7 +593,7 @@ data class Document(
         } else {
             remapped
         }
-        return copy(objects = objects.map { if (it.id == objectId) finalObj else obj })
+        return copy(objects = objects.map { if (it.id == objectId) finalObj else it })
     }
 
     /** Adds a material to the document, returning the new Document and the stored copy. */

@@ -698,271 +698,379 @@ private fun LayerTab(state: EditorState) {
 
 @Composable
 private fun MaterialTab(state: EditorState) {
-    val material = state.activeMaterial() ?: return
-    var lineOpen by remember { mutableStateOf(false) }
+    val material = state.activeMaterial()
     var renameTarget by remember { mutableStateOf<RenameTarget?>(null) }
     var addSlotOpen by remember { mutableStateOf(false) }
+    var specialsOpen by remember { mutableStateOf(false) }
 
-    SectionHeader("Materials")
-    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        SmallAction("New") { state.addMaterial() }
-        SmallAction("Delete") { state.removeActiveMaterial() }
-        SmallAction("Up") { state.moveMaterial(-1) }
-        SmallAction("Down") { state.moveMaterial(1) }
-    }
-    Spacer(modifier = Modifier.height(4.dp))
-
-    Spacer(modifier = Modifier.height(4.dp))
-
-    for (m in state.document.materials) {
-        MaterialRow(
-            name = m.name,
-            preview = if (m.strokeEnabled) m.strokeColorArgb else m.fillColorArgb,
-            selected = m.id == state.activeMaterialId,
-            visible = m.visible,
-            locked = m.locked,
-            onSelect = { state.setActiveMaterial(m.id) },
-            onToggleVisible = {
-                state.setActiveMaterial(m.id)
-                state.updateActiveMaterial { it.copy(visible = !it.visible) }
-            },
-            onToggleLock = {
-                state.setActiveMaterial(m.id)
-                state.updateActiveMaterial { it.copy(locked = !it.locked) }
-            },
-            onRename = {
-                renameTarget = RenameTarget("Rename Material", m.name) {
-                    state.renameMaterial(m.id, it)
-                }
-            },
-        )
-    }
-    Text(
-        text = "One shared material data-block per row. Edit it once and every stroke using it updates.",
-        fontSize = 9.sp,
-        color = Blender.textFaint,
-        modifier = Modifier.padding(horizontal = 2.dp, vertical = 2.dp),
-    )
-
-    Spacer(modifier = Modifier.height(8.dp))
-    SectionHeader("Slots · ${state.activeMaterialObjectName()}")
-    val slots = state.activeMaterialSlots()
-    Box {
-        SmallAction("Add Slot") { addSlotOpen = true }
-        CosmosDropdown(addSlotOpen, { addSlotOpen = false }, width = 200) {
+    // Blender's Material Properties: materials data-blocks list first, then the
+    // Grease Pencil object's Material Slots, then Surface (Stroke / Fill) and
+    // Settings. The panel is always drawn, even with zero materials, so New is
+    // always reachable.
+    MaterialPanel(title = "Materials") {
+        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            SmallAction("New") { state.addMaterial() }
+            if (material != null) {
+                SmallAction("Duplicate") { state.duplicateActiveMaterial() }
+                SmallAction("Delete") { state.removeActiveMaterial() }
+                SmallAction("Up") { state.moveMaterial(-1) }
+                SmallAction("Down") { state.moveMaterial(1) }
+            }
+        }
+        Spacer(modifier = Modifier.height(4.dp))
+        if (material == null) {
+            Text(
+                text = "No materials yet. New creates a shared material data-block and adds it to the active object's slots.",
+                fontSize = 10.sp,
+                color = Blender.textFaint,
+            )
+        } else {
             for (m in state.document.materials) {
-                val present = m.id in slots
-                MenuRow(
-                    label = m.name,
-                    preview = m.strokeColorArgb,
-                    checked = present,
-                    enabled = !present,
-                    onClick = {
-                        addSlotOpen = false
-                        state.addActiveMaterialSlot(m.id)
+                MaterialRow(
+                    name = m.name,
+                    preview = if (m.strokeEnabled) m.strokeColorArgb else m.fillColorArgb,
+                    selected = m.id == state.activeMaterialId,
+                    visible = m.visible,
+                    locked = m.locked,
+                    onSelect = { state.setActiveMaterial(m.id) },
+                    onToggleVisible = { state.setMaterialVisible(m.id, !m.visible) },
+                    onToggleLock = { state.setMaterialLocked(m.id, !m.locked) },
+                    onRename = {
+                        renameTarget = RenameTarget("Rename Material", m.name) {
+                            state.renameMaterial(m.id, it)
+                        }
                     },
                 )
             }
         }
+        if (material != null) {
+            Spacer(modifier = Modifier.height(4.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                SmallAction("Assign to Selection") { state.assignActiveMaterialToSelected() }
+            }
+            Text(
+                text = "Select strokes in Edit Mode, then assign this material to give them their own colour.",
+                fontSize = 9.sp,
+                color = Blender.textFaint,
+                modifier = Modifier.padding(top = 2.dp),
+            )
+        }
     }
-    Spacer(modifier = Modifier.height(3.dp))
-    if (slots.isEmpty()) {
+
+    // ------------------------------------------------- Blender Material Slots
+    val slots = state.activeMaterialSlots()
+    val activeSlot = state.activeMaterialSlot()
+    val objectName = state.activeMaterialObjectName().ifBlank { "No Object" }
+    MaterialPanel(
+        title = "Material Slots · $objectName",
+        trailing = {
+            SlotIconButton(
+                glyph = Glyph.LOCK,
+                enabled = slots.size > 1,
+                tint = if (state.isActiveMaterialLockIsolated()) Blender.accentText else Blender.textDim,
+                background = if (state.isActiveMaterialLockIsolated()) Blender.accent else Color.Transparent,
+                onClick = { state.toggleMaterialLockIsolation() },
+            )
+            SlotIconButton(
+                glyph = Glyph.EYE,
+                enabled = slots.size > 1,
+                tint = if (state.isActiveMaterialVisibilityIsolated()) Blender.accentText else Blender.textDim,
+                background = if (state.isActiveMaterialVisibilityIsolated()) Blender.accent else Color.Transparent,
+                onClick = { state.toggleMaterialVisibilityIsolation() },
+            )
+        },
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(3.dp),
+        ) {
+            Box {
+                SlotIconButton(
+                    glyph = Glyph.PLUS,
+                    tint = Blender.text,
+                    background = Blender.field,
+                    onClick = { addSlotOpen = true },
+                )
+                CosmosDropdown(addSlotOpen, { addSlotOpen = false }, width = 220) {
+                    MenuRow(label = "New Material", onClick = {
+                        addSlotOpen = false
+                        state.addMaterial()
+                    })
+                    if (state.document.materials.isNotEmpty()) MenuSeparator()
+                    for (m in state.document.materials) {
+                        val present = m.id in slots
+                        MenuRow(
+                            label = m.name,
+                            preview = if (m.strokeEnabled) m.strokeColorArgb else m.fillColorArgb,
+                            checked = present,
+                            enabled = !present,
+                            onClick = {
+                                addSlotOpen = false
+                                state.addActiveMaterialSlot(m.id)
+                            },
+                        )
+                    }
+                }
+            }
+            SlotIconButton(
+                glyph = Glyph.MINUS,
+                enabled = activeSlot >= 0,
+                tint = Blender.text,
+                background = Blender.field,
+                onClick = { state.removeActiveSlot() },
+            )
+            SlotIconButton(
+                glyph = Glyph.ARROW_UP,
+                enabled = activeSlot > 0,
+                tint = Blender.text,
+                background = Blender.field,
+                onClick = { state.moveActiveSlot(-1) },
+            )
+            SlotIconButton(
+                glyph = Glyph.ARROW_DOWN,
+                enabled = activeSlot >= 0 && activeSlot < slots.lastIndex,
+                tint = Blender.text,
+                background = Blender.field,
+                onClick = { state.moveActiveSlot(1) },
+            )
+            Spacer(modifier = Modifier.weight(1f))
+            Box {
+                SmallAction("Specials") { specialsOpen = true }
+                CosmosDropdown(specialsOpen, { specialsOpen = false }, width = 210) {
+                    MenuRow("Show All", onClick = { specialsOpen = false; state.showAllMaterials() })
+                    MenuRow("Hide Others", onClick = { specialsOpen = false; state.hideOtherMaterials() })
+                    MenuSeparator()
+                    MenuRow("Lock All", onClick = { specialsOpen = false; state.lockAllMaterials() })
+                    MenuRow("Unlock All", onClick = { specialsOpen = false; state.unlockAllMaterials() })
+                    MenuRow("Lock Unselected", onClick = { specialsOpen = false; state.lockUnselectedMaterials() })
+                    MenuRow("Lock Unused", onClick = { specialsOpen = false; state.lockUnusedMaterials() })
+                    MenuSeparator()
+                    MenuRow("Remove Unused Slots", onClick = { specialsOpen = false; state.removeUnusedMaterialSlots() })
+                }
+            }
+        }
+        Spacer(modifier = Modifier.height(4.dp))
+        if (slots.isEmpty()) {
+            Text(
+                text = "No slots on ${state.activeMaterialObjectName().ifBlank { "this object" }}. + adds a shared material to this object's palette; new strokes use the active slot.",
+                fontSize = 10.sp,
+                color = Blender.textFaint,
+            )
+        } else {
+            for (materialId in slots) {
+                val slotMaterial = state.document.material(materialId) ?: continue
+                MaterialSlotRow(
+                    material = slotMaterial,
+                    selected = materialId == state.activeMaterialId,
+                    onSelect = { state.selectMaterial(materialId) },
+                    onToggleOnion = { state.setMaterialShowInOnion(materialId, !slotMaterial.showInOnion) },
+                    onToggleVisible = { state.setMaterialVisible(materialId, !slotMaterial.visible) },
+                    onToggleLock = { state.setMaterialLocked(materialId, !slotMaterial.locked) },
+                )
+            }
+        }
         Text(
-            text = "No material slots yet. Add Slot puts a shared material on this object's palette.",
+            text = "Each stroke stores a slot index. Editing a shared material updates every object using this slot.",
+            fontSize = 9.sp,
+            color = Blender.textFaint,
+            modifier = Modifier.padding(top = 3.dp),
+        )
+    }
+
+    if (material == null) {
+        Text(
+            text = "Create a material above to edit its Stroke and Fill Surface.",
             fontSize = 10.sp,
             color = Blender.textFaint,
-            modifier = Modifier.padding(horizontal = 2.dp),
+            modifier = Modifier.padding(horizontal = 2.dp, vertical = 4.dp),
         )
     } else {
-        for ((index, materialId) in slots.withIndex()) {
-            val slotMaterial = state.document.material(materialId) ?: continue
-            MaterialSlotRow(
-                material = slotMaterial,
-                selected = materialId == state.activeMaterialId,
-                first = index == 0,
-                last = index == slots.lastIndex,
-                onSelect = { state.setActiveMaterial(materialId) },
-                onUp = { state.moveActiveMaterialSlot(materialId, -1) },
-                onDown = { state.moveActiveMaterialSlot(materialId, 1) },
-                onRemove = { state.removeActiveMaterialSlot(materialId) },
-            )
-        }
-    }
-    Text(
-        text = "Slots only order this object's palette. Strokes use the same shared material, so a colour or visibility change affects every object that uses it.",
-        fontSize = 9.sp,
-        color = Blender.textFaint,
-        modifier = Modifier.padding(horizontal = 2.dp, vertical = 2.dp),
-    )
-
-    Spacer(modifier = Modifier.height(4.dp))
-    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        SmallAction("Assign to Selection") { state.assignActiveMaterialToSelected() }
-    }
-    Text(
-        text = "Select strokes in Edit Mode, then assign this material to give them their own colour.",
-        fontSize = 10.sp,
-        color = Blender.textFaint,
-        modifier = Modifier.padding(top = 2.dp),
-    )
-
-    Spacer(modifier = Modifier.height(8.dp))
-    SectionHeader("Stroke")
-    CheckRow("Enable stroke", material.strokeEnabled) {
-        state.updateActiveMaterial { it.copy(strokeEnabled = !it.strokeEnabled) }
-    }
-    PropertyRow("Line Type") {
-        Box {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(24.dp)
-                    .background(Blender.field, RoundedCornerShape(3.dp))
-                    .clickable { lineOpen = true }
-                    .padding(horizontal = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
+        // -------------------------------------------------- Blender Surface
+        MaterialPanel(title = "Surface") {
+            MaterialPanel(
+                title = "Stroke",
+                checked = material.strokeEnabled,
+                onToggle = { state.setActiveMaterialStrokeEnabled(!material.strokeEnabled) },
             ) {
-                Text(
-                    text = when (material.lineType) {
-                        LineType.LINE -> "Line"
-                        LineType.DOTS -> "Dots"
-                        LineType.SQUARES -> "Squares"
-                    },
-                    fontSize = 12.sp,
-                    color = Blender.text,
-                    modifier = Modifier.weight(1f),
+                PropertyRow("Line Type") {
+                    ChoiceField(
+                        value = when (material.lineType) {
+                            LineType.LINE -> "Line"
+                            LineType.DOTS -> "Dots"
+                            LineType.SQUARES -> "Squares"
+                        },
+                        options = listOf("Line", "Dots", "Squares"),
+                        onPick = { index ->
+                            state.updateActiveMaterial {
+                                it.copy(lineType = LineType.values()[index])
+                            }
+                        },
+                    )
+                }
+                if (material.lineType != LineType.LINE) {
+                    PropertyRow("Dot Size") {
+                        NumberField(
+                            value = material.lineTypeParams.dotSize,
+                            onChange = { value ->
+                                state.updateActiveMaterial {
+                                    it.copy(lineTypeParams = it.lineTypeParams.withDotSize(value))
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                            min = 0.1f,
+                            max = 4f,
+                            step = 0.05f,
+                            decimals = 2,
+                        )
+                    }
+                    PropertyRow("Spacing") {
+                        NumberField(
+                            value = material.lineTypeParams.spacing,
+                            onChange = { value ->
+                                state.updateActiveMaterial {
+                                    it.copy(lineTypeParams = it.lineTypeParams.withSpacing(value))
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                            min = 0.5f,
+                            max = 10f,
+                            step = 0.1f,
+                            decimals = 2,
+                        )
+                    }
+                    if (material.lineType == LineType.SQUARES) {
+                        PropertyRow("Rotation") {
+                            NumberField(
+                                value = material.lineTypeParams.squareRotationDeg,
+                                onChange = { value ->
+                                    state.updateActiveMaterial {
+                                        it.copy(lineTypeParams = it.lineTypeParams.withSquareRotationDeg(value))
+                                    }
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                                min = -90f,
+                                max = 90f,
+                                step = 5f,
+                                decimals = 0,
+                                suffix = "°",
+                            )
+                        }
+                    }
+                }
+                Spacer(modifier = Modifier.height(3.dp))
+                ColorField(
+                    label = "Base Color",
+                    color = material.strokeColorArgb,
+                    onChange = { c -> state.updateActiveMaterialColor { it.copy(strokeColorArgb = c) } },
+                    modifier = Modifier.fillMaxWidth(),
+                    onChangeEnd = { state.endColorEdit() },
                 )
-                CosmosIcon(Glyph.CHEVRON_DOWN, modifier = Modifier.size(10.dp), tint = Blender.textDim)
+                Spacer(modifier = Modifier.height(4.dp))
+                PropertyRow("Opacity") {
+                    NumberField(
+                        value = material.strokeAlpha,
+                        onChange = { value ->
+                            state.updateActiveMaterial { it.copy(strokeAlpha = value.coerceIn(0f, 1f)) }
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        min = 0f,
+                        max = 1f,
+                        step = 0.05f,
+                        decimals = 2,
+                    )
+                }
             }
-            CosmosDropdown(lineOpen, { lineOpen = false }, width = 150) {
-                LineMenuItem("Line", material.lineType == LineType.LINE) {
-                    state.updateActiveMaterial { it.copy(lineType = LineType.LINE) }
-                    lineOpen = false
+            Spacer(modifier = Modifier.height(4.dp))
+            MaterialPanel(
+                title = "Fill",
+                checked = material.fillEnabled,
+                onToggle = { state.setActiveMaterialFillEnabled(!material.fillEnabled) },
+            ) {
+                ColorField(
+                    label = "Base Color",
+                    color = material.fillColorArgb,
+                    onChange = { c -> state.updateActiveMaterialColor { it.copy(fillColorArgb = c) } },
+                    modifier = Modifier.fillMaxWidth(),
+                    onChangeEnd = { state.endColorEdit() },
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                PropertyRow("Opacity") {
+                    NumberField(
+                        value = material.fillAlpha,
+                        onChange = { value ->
+                            state.updateActiveMaterial { it.copy(fillAlpha = value.coerceIn(0f, 1f)) }
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        min = 0f,
+                        max = 1f,
+                        step = 0.05f,
+                        decimals = 2,
+                    )
                 }
-                LineMenuItem("Dots", material.lineType == LineType.DOTS) {
-                    state.updateActiveMaterial { it.copy(lineType = LineType.DOTS) }
-                    lineOpen = false
+                Text(
+                    text = "Fill only affects regions defined by closed strokes.",
+                    fontSize = 9.sp,
+                    color = Blender.textFaint,
+                )
+            }
+        }
+
+        // ------------------------------------------------- Blender Settings
+        MaterialPanel(title = "Settings") {
+            PropertyRow("Pass Index") {
+                NumberField(
+                    value = material.passIndex.toFloat(),
+                    onChange = { value ->
+                        state.updateActiveMaterial {
+                            it.copy(passIndex = value.toInt().coerceIn(0, 1000))
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    min = 0f,
+                    max = 1000f,
+                    step = 1f,
+                    decimals = 0,
+                )
+            }
+        }
+
+        // -------------------------------------------------- Preview
+        MaterialPanel(title = "Preview") {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .background(Color(material.strokeColorArgb), CircleShape)
+                        .border(1.dp, Blender.border, CircleShape),
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(text = "Stroke", fontSize = 10.sp, color = Blender.textFaint)
+                    Text(
+                        text = material.strokeColorArgb.toInt().toString(16).padStart(6, '0').uppercase(),
+                        fontSize = 11.sp,
+                        color = Blender.textDim,
+                    )
                 }
-                LineMenuItem("Squares", material.lineType == LineType.SQUARES) {
-                    state.updateActiveMaterial { it.copy(lineType = LineType.SQUARES) }
-                    lineOpen = false
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .background(Color(material.fillColorArgb), CircleShape)
+                        .border(1.dp, Blender.border, CircleShape),
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(text = "Fill", fontSize = 10.sp, color = Blender.textFaint)
+                    Text(
+                        text = material.fillColorArgb.toInt().toString(16).padStart(6, '0').uppercase(),
+                        fontSize = 11.sp,
+                        color = Blender.textDim,
+                    )
                 }
             }
         }
     }
-    Spacer(modifier = Modifier.height(4.dp))
-    ColorField(
-        label = "Stroke Color:",
-        color = material.strokeColorArgb,
-        onChange = { c -> state.updateActiveMaterialColor { it.copy(strokeColorArgb = c) } },
-        modifier = Modifier.fillMaxWidth(),
-        onChangeEnd = { state.endColorEdit() },
-    )
-
-    Spacer(modifier = Modifier.height(8.dp))
-    SectionHeader("Fill")
-    CheckRow("Enable fill", material.fillEnabled) {
-        state.updateActiveMaterial { it.copy(fillEnabled = !it.fillEnabled) }
-    }
-    ColorField(
-        label = "Fill Color:",
-        color = material.fillColorArgb,
-        onChange = { c -> state.updateActiveMaterialColor { it.copy(fillColorArgb = c) } },
-        modifier = Modifier.fillMaxWidth(),
-        onChangeEnd = { state.endColorEdit() },
-    )
-    Spacer(modifier = Modifier.height(4.dp))
-    Text(
-        text = "Closed loops fill automatically when fill is enabled.",
-        fontSize = 10.sp,
-        color = Blender.textFaint,
-    )
-
-    Spacer(modifier = Modifier.height(8.dp))
-    SectionHeader("Preview")
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Box(
-            modifier = Modifier
-                .size(48.dp)
-                .background(Color(material.strokeColorArgb), CircleShape)
-                .border(1.dp, Blender.border, CircleShape),
-        )
-        Column(
-            modifier = Modifier.weight(1f),
-        ) {
-            Text(
-                text = "Stroke",
-                fontSize = 10.sp,
-                color = Blender.textFaint,
-            )
-            Text(
-                text = material.strokeColorArgb.toInt().toString(16).padStart(6, '0').uppercase(),
-                fontSize = 11.sp,
-                color = Blender.textDim,
-            )
-        }
-        Box(
-            modifier = Modifier
-                .size(48.dp)
-                .background(Color(material.fillColorArgb), CircleShape)
-                .border(1.dp, Blender.border, CircleShape),
-        )
-        Column(
-            modifier = Modifier.weight(1f),
-        ) {
-            Text(
-                text = "Fill",
-                fontSize = 10.sp,
-                color = Blender.textFaint,
-            )
-            Text(
-                text = material.fillColorArgb.toInt().toString(16).padStart(6, '0').uppercase(),
-                fontSize = 11.sp,
-                color = Blender.textDim,
-            )
-        }
-    }
-
-    Spacer(modifier = Modifier.height(8.dp))
-    SectionHeader("Opacity")
-    NumberField(
-        value = material.strokeAlpha,
-        onChange = { c ->
-            state.updateActiveMaterial { it.copy(strokeAlpha = c) }
-        },
-        modifier = Modifier.fillMaxWidth(),
-        min = 0f,
-        max = 1f,
-        step = 0.05f,
-        decimals = 2,
-        suffix = "",
-    )
-    Text(
-        text = "Stroke opacity (applies to outline)",
-        fontSize = 9.sp,
-        color = Blender.textFaint,
-    )
-    Spacer(modifier = Modifier.height(4.dp))
-    NumberField(
-        value = material.fillAlpha,
-        onChange = { c ->
-            state.updateActiveMaterial { it.copy(fillAlpha = c) }
-        },
-        modifier = Modifier.fillMaxWidth(),
-        min = 0f,
-        max = 1f,
-        step = 0.05f,
-        decimals = 2,
-        suffix = "",
-    )
-    Text(
-        text = "Fill opacity (applies to filled area)",
-        fontSize = 9.sp,
-        color = Blender.textFaint,
-    )
 
     renameTarget?.let { target ->
         RenameDialog(
@@ -978,26 +1086,110 @@ private fun MaterialTab(state: EditorState) {
 }
 
 @Composable
+private fun MaterialPanel(
+    title: String,
+    checked: Boolean? = null,
+    onToggle: (() -> Unit)? = null,
+    trailing: @Composable () -> Unit = {},
+    content: @Composable () -> Unit,
+) {
+    var expanded by remember { mutableStateOf(true) }
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(bottom = 6.dp),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(24.dp)
+                .background(Blender.headerLight, RoundedCornerShape(3.dp))
+                .clickable { expanded = !expanded }
+                .padding(horizontal = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            CosmosIcon(
+                glyph = if (expanded) Glyph.CHEVRON_DOWN else Glyph.CHEVRON_RIGHT,
+                modifier = Modifier.size(9.dp),
+                tint = Blender.textDim,
+            )
+            if (checked != null && onToggle != null) {
+                Box(
+                    modifier = Modifier
+                        .size(14.dp)
+                        .background(if (checked) Blender.accent else Blender.field, RoundedCornerShape(2.dp))
+                        .border(1.dp, Blender.border, RoundedCornerShape(2.dp))
+                        .clickable(onClick = onToggle),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (checked) CosmosIcon(Glyph.CHECK, modifier = Modifier.size(10.dp), tint = Blender.accentText)
+                }
+            }
+            Text(
+                text = title,
+                fontSize = 11.sp,
+                color = Blender.text,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            trailing()
+        }
+        if (expanded) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 4.dp, top = 4.dp, end = 2.dp),
+            ) {
+                content()
+            }
+        }
+    }
+}
+
+@Composable
+private fun SlotIconButton(
+    glyph: Glyph,
+    onClick: () -> Unit,
+    enabled: Boolean = true,
+    tint: Color = Blender.textDim,
+    background: Color = Color.Transparent,
+) {
+    Box(
+        modifier = Modifier
+            .size(20.dp)
+            .background(background, RoundedCornerShape(3.dp))
+            .clickable(enabled = enabled, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        CosmosIcon(
+            glyph = glyph,
+            modifier = Modifier.size(12.dp),
+            tint = if (enabled) tint else Blender.textFaint.copy(alpha = 0.35f),
+        )
+    }
+}
+
+@Composable
 private fun MaterialSlotRow(
     material: Material,
     selected: Boolean,
-    first: Boolean,
-    last: Boolean,
     onSelect: () -> Unit,
-    onUp: () -> Unit,
-    onDown: () -> Unit,
-    onRemove: () -> Unit,
+    onToggleOnion: () -> Unit,
+    onToggleVisible: () -> Unit,
+    onToggleLock: () -> Unit,
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(25.dp)
+            .height(26.dp)
             .padding(vertical = 1.dp)
             .background(if (selected) Blender.accent else Blender.field, RoundedCornerShape(3.dp))
             .clickable(onClick = onSelect)
             .padding(start = 6.dp, end = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(3.dp),
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         Box(
             modifier = Modifier
@@ -1016,48 +1208,33 @@ private fun MaterialSlotRow(
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
         )
-        Box(
-            modifier = Modifier
-                .size(20.dp)
-                .clickable(enabled = !first, onClick = onUp),
-            contentAlignment = Alignment.Center,
-        ) {
-            CosmosIcon(
-                glyph = Glyph.ARROW_UP,
-                modifier = Modifier.size(10.dp),
-                tint = when {
-                    selected -> Blender.accentText
-                    first -> Blender.textFaint.copy(alpha = 0.35f)
-                    else -> Blender.textDim
-                },
-            )
-        }
-        Box(
-            modifier = Modifier
-                .size(20.dp)
-                .clickable(enabled = !last, onClick = onDown),
-            contentAlignment = Alignment.Center,
-        ) {
-            CosmosIcon(
-                glyph = Glyph.ARROW_DOWN,
-                modifier = Modifier.size(10.dp),
-                tint = when {
-                    selected -> Blender.accentText
-                    last -> Blender.textFaint.copy(alpha = 0.35f)
-                    else -> Blender.textDim
-                },
-            )
-        }
-        Box(
-            modifier = Modifier.size(20.dp).clickable(onClick = onRemove),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text(
-                text = "×",
-                fontSize = 14.sp,
-                color = if (selected) Blender.accentText else Blender.textDim,
-            )
-        }
+        SlotIconButton(
+            glyph = Glyph.ONION,
+            tint = when {
+                selected -> Blender.accentText.copy(alpha = if (material.showInOnion) 1f else 0.4f)
+                material.showInOnion -> Blender.textDim
+                else -> Blender.textFaint.copy(alpha = 0.4f)
+            },
+            onClick = onToggleOnion,
+        )
+        SlotIconButton(
+            glyph = if (material.visible) Glyph.EYE else Glyph.EYE_OFF,
+            tint = when {
+                selected -> if (material.visible) Blender.accentText else Blender.accentText.copy(alpha = 0.4f)
+                material.visible -> Blender.textDim
+                else -> Blender.textFaint.copy(alpha = 0.4f)
+            },
+            onClick = onToggleVisible,
+        )
+        SlotIconButton(
+            glyph = if (material.locked) Glyph.LOCK else Glyph.UNLOCK,
+            tint = when {
+                selected -> if (material.locked) Blender.accentText else Blender.accentText.copy(alpha = 0.55f)
+                material.locked -> Blender.textDim
+                else -> Blender.textFaint
+            },
+            onClick = onToggleLock,
+        )
     }
 }
 

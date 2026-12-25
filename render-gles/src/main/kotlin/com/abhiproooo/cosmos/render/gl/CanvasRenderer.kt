@@ -7,6 +7,7 @@ import com.abhiproooo.cosmos.core.Layer
 import com.abhiproooo.cosmos.core.LayerBlendMode
 import com.abhiproooo.cosmos.core.LayerMask
 import com.abhiproooo.cosmos.core.LineType
+import com.abhiproooo.cosmos.core.LineTypeParams
 import com.abhiproooo.cosmos.core.Mat4
 import com.abhiproooo.cosmos.core.MAX_LAYER_MASKS
 import com.abhiproooo.cosmos.core.Material
@@ -323,7 +324,7 @@ class CanvasRenderer {
             for (source in ghost.key.strokes) {
                 val material = document.materialFor(layer, source)
                     ?: document.materials.firstOrNull() ?: continue
-                if (!material.visible) continue
+                if (!material.visible || !material.showInOnion) continue
                 val stroke = source.copy(id = onionGhostId(source.id, ghost.offset < 0))
                 if (stroke.drawsFill(material)) {
                     drawFill(stroke, tint, alpha * layer.fillOpacity)
@@ -507,7 +508,9 @@ class CanvasRenderer {
         highlight: Boolean,
         alpha: Float,
     ) {
-        val key = StrokeKey(geometryHash(stroke, width, color, material.lineType, highlight))
+        val key = StrokeKey(
+            geometryHash(stroke, width, color, material.lineType, material.lineTypeParams, highlight),
+        )
         val cached = strokeMeshes[stroke.id]
         val cachedMesh: StrokeMesh
         if (cached == null) {
@@ -590,12 +593,16 @@ class CanvasRenderer {
         width: Float,
         color: Int,
         lineType: LineType,
+        params: LineTypeParams,
         highlight: Boolean,
     ): Int {
         var h = 17
         h = 31 * h + width.toRawBits()
         h = 31 * h + color
         h = 31 * h + lineType.ordinal
+        h = 31 * h + params.dotSize.toRawBits()
+        h = 31 * h + params.spacing.toRawBits()
+        h = 31 * h + params.squareRotationDeg.toRawBits()
         h = 31 * h + if (highlight) 1 else 0
         h = 31 * h + if (stroke.closed) 1 else 0
         h = 31 * h + if (stroke.smooth) 1 else 0
@@ -643,6 +650,7 @@ class CanvasRenderer {
                 colorArgb = stroke.settings.colorArgb,
                 width = stroke.settings.width,
                 lineType = material.lineType,
+                params = material.lineTypeParams,
             )
         }
 

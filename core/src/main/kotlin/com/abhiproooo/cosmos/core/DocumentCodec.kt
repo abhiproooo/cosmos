@@ -464,8 +464,20 @@ object ProjectCodec {
         "strokeEnabled" to Json.Bool(material.strokeEnabled),
         "fillEnabled" to Json.Bool(material.fillEnabled),
         "lineType" to Json.Str(material.lineType.name),
+        "lineTypeParams" to obj(
+            "dotSize" to num(material.lineTypeParams.dotSize),
+            "spacing" to num(material.lineTypeParams.spacing),
+            "squareRotationDeg" to num(material.lineTypeParams.squareRotationDeg),
+        ),
         "visible" to Json.Bool(material.visible),
         "locked" to Json.Bool(material.locked),
+        "showInOnion" to Json.Bool(material.showInOnion),
+        "blend" to Json.Str(material.blend.name),
+        "strokeAlpha" to num(material.strokeAlpha),
+        "fillAlpha" to num(material.fillAlpha),
+        "passIndex" to num(material.passIndex),
+        "groupId" to material.groupId?.let(::num),
+        "tags" to Json.Arr(material.tags.sorted().map { Json.Str(it) }),
     )
 
     private fun decodeMaterial(map: Map<String, Json>): Material = Material(
@@ -476,8 +488,22 @@ object ProjectCodec {
         strokeEnabled = map.bool("strokeEnabled", true),
         fillEnabled = map.bool("fillEnabled", false),
         lineType = enumValue(map.strOrNull("lineType"), LineType.LINE),
+        lineTypeParams = map.objOrNull("lineTypeParams")?.let { p ->
+            LineTypeParams(
+                dotSize = p.float("dotSize", 1f),
+                spacing = p.float("spacing", 1.5f),
+                squareRotationDeg = p.float("squareRotationDeg", 0f),
+            )
+        } ?: LineTypeParams(),
         visible = map.bool("visible", true),
         locked = map.bool("locked", false),
+        showInOnion = map.bool("showInOnion", true),
+        blend = enumValue(map.strOrNull("blend"), MaterialBlend.NORMAL),
+        strokeAlpha = map.float("strokeAlpha", 1f),
+        fillAlpha = map.float("fillAlpha", 1f),
+        passIndex = map.int("passIndex", 0),
+        groupId = map.longOrNull("groupId"),
+        tags = map.strList("tags").toSet(),
     )
 
     // ------------------------------------------------------------- collections
@@ -752,6 +778,9 @@ private fun Map<String, Json>.arrOrNull(key: String): List<Json>? = when (val va
     is Json.Arr -> value.items
     else -> error("Field '$key' must be an array")
 }
+
+private fun Map<String, Json>.strList(key: String): List<String> =
+    arrOrNull(key)?.mapNotNull { (it as? Json.Str)?.value } ?: emptyList()
 
 private fun Map<String, Json>.objOrNull(key: String): Map<String, Json>? = when (val value = this[key]) {
     null, Json.Null -> null

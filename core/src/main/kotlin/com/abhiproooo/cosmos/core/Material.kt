@@ -32,7 +32,8 @@ data class LineTypeParams(
 ) {
     fun withDotSize(dotSize: Float) = copy(dotSize = dotSize.coerceIn(0.1f, 4f))
     fun withSpacing(spacing: Float) = copy(spacing = spacing.coerceIn(0.5f, 10f))
-    fun withSquareRotationDeg(squareRotationDeg: Float) = copy(squareRotationDeg = squareRotationDeg % 360f)
+    fun withSquareRotationDeg(squareRotationDeg: Float) =
+        copy(squareRotationDeg = squareRotationDeg.coerceIn(-90f, 90f))
 }
 
 /**
@@ -70,9 +71,13 @@ data class Material(
     val lineTypeParams: LineTypeParams = LineTypeParams(),
     val visible: Boolean = true,
     val locked: Boolean = false,
+    /** Blender's "Show/Hide in Ghosts": whether onion-skin ghosts use this material. */
+    val showInOnion: Boolean = true,
     val blend: MaterialBlend = MaterialBlend.NORMAL,
     val strokeAlpha: Float = 1f,
     val fillAlpha: Float = 1f,
+    /** Blender's Grease Pencil "Pass Index" under Settings. */
+    val passIndex: Int = 0,
     val groupId: Long? = null,
     val tags: Set<String> = emptySet(),
 ) {
@@ -87,9 +92,11 @@ data class Material(
         lineTypeParams: LineTypeParams? = null,
         visible: Boolean? = null,
         locked: Boolean? = null,
+        showInOnion: Boolean? = null,
         blend: MaterialBlend? = null,
         strokeAlpha: Float? = null,
         fillAlpha: Float? = null,
+        passIndex: Int? = null,
         groupId: Long? = null,
         tags: Set<String>? = null,
     ): Material =
@@ -103,10 +110,12 @@ data class Material(
             lineTypeParams = lineTypeParams ?: this.lineTypeParams,
             visible = visible ?: this.visible,
             locked = locked ?: this.locked,
+            showInOnion = showInOnion ?: this.showInOnion,
             blend = blend ?: this.blend,
             strokeAlpha = strokeAlpha ?: this.strokeAlpha,
             fillAlpha = fillAlpha ?: this.fillAlpha,
-            groupId = groupId,
+            passIndex = passIndex ?: this.passIndex,
+            groupId = groupId ?: this.groupId,
             tags = tags ?: this.tags,
         )
 }

@@ -221,11 +221,16 @@ object StampTessellator {
         colorArgb: Int,
         width: Float,
         lineType: LineType,
+        params: LineTypeParams = LineTypeParams(),
     ): RibbonTessellator.MeshData {
         if (points.isEmpty()) return RibbonTessellator.MeshData(FloatArray(0), IntArray(0))
 
         val w = width.coerceAtLeast(0.5f)
-        val step = (w * 1.35f).coerceAtLeast(1.5f)
+        // Blender's Dots/Squares placement: spacing is expressed as a multiple
+        // of the stroke diameter (default 1.5 in LineTypeParams), and size
+        // scales each stamp relative to the stroke width.
+        val spacing = params.spacing.coerceIn(0.5f, 10f)
+        val step = (w * spacing).coerceAtLeast(0.5f)
         val stamps = stampPositions(points, step)
         if (stamps.isEmpty()) return RibbonTessellator.MeshData(FloatArray(0), IntArray(0))
 
@@ -233,6 +238,11 @@ object StampTessellator {
         val g = ((colorArgb shr 8) and 0xFF) / 255f
         val b = (colorArgb and 0xFF) / 255f
         val a = ((colorArgb ushr 24) and 0xFF) / 255f
+
+        val dotScale = params.dotSize.coerceIn(0.1f, 4f)
+        val rotation = Math.toRadians(params.squareRotationDeg.coerceIn(-90f, 90f).toDouble()).toFloat()
+        val rc = cos(rotation)
+        val rs = sin(rotation)
 
         val vertsPerStamp = if (lineType == LineType.SQUARES) 4 else 10
         val trisPerStamp = if (lineType == LineType.SQUARES) 2 else 8
@@ -242,12 +252,20 @@ object StampTessellator {
         var vBase = 0
         var iBase = 0
         for (s in stamps) {
-            val half = w * 0.5f * (0.35f + 0.65f * s.pressure.coerceIn(0f, 1f))
+            val half = w * 0.5f * dotScale * (0.35f + 0.65f * s.pressure.coerceIn(0f, 1f))
             if (lineType == LineType.SQUARES) {
-                writeVertex(vertices, vBase, s.x - half, s.y - half, s.z, r, g, b, a)
-                writeVertex(vertices, vBase + 1, s.x + half, s.y - half, s.z, r, g, b, a)
-                writeVertex(vertices, vBase + 2, s.x - half, s.y + half, s.z, r, g, b, a)
-                writeVertex(vertices, vBase + 3, s.x + half, s.y + half, s.z, r, g, b, a)
+                // Rotated corners around the stamp centre.
+                val corners = arrayOf(
+                    -half to -half,
+                    half to -half,
+                    -half to half,
+                    half to half,
+                )
+                for ((ci, c) in corners.withIndex()) {
+                    val dx = c.first * rc - c.second * rs
+                    val dy = c.first * rs + c.second * rc
+                    writeVertex(vertices, vBase + ci, s.x + dx, s.y + dy, s.z, r, g, b, a)
+                }
                 indices[iBase] = vBase
                 indices[iBase + 1] = vBase + 1
                 indices[iBase + 2] = vBase + 2

@@ -174,6 +174,73 @@ class MaterialSlotsTest {
     }
 
     @Test
+    fun `removeMaterialSlot leaves other objects untouched`() {
+        val first = GpObject(
+            id = 10L,
+            name = "First",
+            materialIds = listOf(1L, 2L, 3L),
+            layers = listOf(
+                Layer(id = 1L, name = "A", strokes = listOf(stroke(1L, 2))),
+            ),
+        )
+        val second = GpObject(
+            id = 11L,
+            name = "Second",
+            materialIds = listOf(2L, 3L),
+            layers = listOf(
+                Layer(id = 2L, name = "B", strokes = listOf(stroke(2L, 1))),
+            ),
+        )
+        val document = Document(objects = listOf(first, second), materials = materials)
+        val next = document.removeMaterialSlot(10L, 1)
+        assertEquals(listOf(1L, 3L), next.gpObject(10L)!!.materialIds)
+        assertEquals(1, next.gpObject(10L)!!.layers.single().strokes.single().materialSlot)
+        assertEquals(listOf(2L, 3L), next.gpObject(11L)!!.materialIds)
+        assertEquals(second, next.gpObject(11L))
+    }
+
+    @Test
+    fun `resolved stroke style carries per-material opacity and Blender fields`() {
+        val mat = material(1L, "Ink").copy(
+            strokeColorArgb = 0xFF112233.toInt(),
+            fillColorArgb = 0xFF445566.toInt(),
+            strokeAlpha = 0.5f,
+            fillAlpha = 0.25f,
+            showInOnion = false,
+            passIndex = 7,
+            groupId = 3L,
+        )
+        val doc = Document(
+            objects = listOf(
+                GpObject(
+                    id = 10L,
+                    name = "Obj",
+                    materialIds = listOf(1L),
+                    layers = listOf(Layer(id = 1L, name = "L", strokes = listOf(stroke(1L, 0)))),
+                ),
+            ),
+            materials = listOf(mat),
+        )
+        val obj = doc.gpObject(10L)!!
+        val layer = doc.layer(1L)!!
+        val style = resolveStrokeStyle(doc, obj, layer.strokes.single(), layer)
+        assertEquals(0x80, style.strokeColorArgb ushr 24)
+        assertEquals(0x40, style.fillColorArgb ushr 24)
+        assertEquals(0xFF112233.toInt() and 0xFFFFFF, style.strokeColorArgb and 0xFFFFFF)
+        assertFalse(style.material!!.showInOnion)
+        assertEquals(7, style.material!!.passIndex)
+        assertEquals(3L, style.material!!.groupId)
+
+        // Alpha is clamped into [0, 1] before packing.
+        val hot = doc.copy(
+            materials = listOf(mat.copy(strokeAlpha = 2f, fillAlpha = -1f)),
+        )
+        val clamped = resolveStrokeStyle(hot, obj, layer.strokes.single(), layer)
+        assertEquals(0xFF, clamped.strokeColorArgb ushr 24)
+        assertEquals(0x00, clamped.fillColorArgb ushr 24)
+    }
+
+    @Test
     fun `codec round-trips object slots, multi-collection, and live transforms`() {
         val original = Document(
             objects = listOf(

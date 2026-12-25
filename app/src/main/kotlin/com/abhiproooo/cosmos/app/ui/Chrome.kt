@@ -560,6 +560,14 @@ private fun MaterialPopup(
         ) {
             Row {
                 Column(modifier = Modifier.weight(1f)) {
+                    if (state.document.materials.isEmpty()) {
+                        Text(
+                            text = "No materials yet",
+                            fontSize = 11.sp,
+                            color = Blender.textFaint,
+                            modifier = Modifier.padding(vertical = 6.dp),
+                        )
+                    }
                     for (m in state.document.materials) {
                         MaterialRow(
                             name = m.name,
@@ -568,14 +576,8 @@ private fun MaterialPopup(
                             visible = m.visible,
                             locked = m.locked,
                             onSelect = { state.setActiveMaterial(m.id) },
-                            onToggleVisible = {
-                                state.setActiveMaterial(m.id)
-                                state.updateActiveMaterial { it.copy(visible = !it.visible) }
-                            },
-                            onToggleLock = {
-                                state.setActiveMaterial(m.id)
-                                state.updateActiveMaterial { it.copy(locked = !it.locked) }
-                            },
+                            onToggleVisible = { state.setMaterialVisible(m.id, !m.visible) },
+                            onToggleLock = { state.setMaterialLocked(m.id, !m.locked) },
                             onRename = { renameTarget = m },
                         )
                     }
@@ -689,7 +691,7 @@ private fun MaterialPopup(
                 NumberField(
                     value = material.strokeAlpha,
                     onChange = { c ->
-                        state.updateActiveMaterialColor { it.copy(strokeAlpha = c) }
+                        state.updateActiveMaterial { it.copy(strokeAlpha = c.coerceIn(0f, 1f)) }
                     },
                     modifier = Modifier.fillMaxWidth(),
                     min = 0f,
@@ -707,7 +709,7 @@ private fun MaterialPopup(
                 NumberField(
                     value = material.fillAlpha,
                     onChange = { c ->
-                        state.updateActiveMaterialColor { it.copy(fillAlpha = c) }
+                        state.updateActiveMaterial { it.copy(fillAlpha = c.coerceIn(0f, 1f)) }
                     },
                     modifier = Modifier.fillMaxWidth(),
                     min = 0f,
@@ -727,7 +729,7 @@ private fun MaterialPopup(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     ChromeTextButton("New", active = true) { state.addMaterial() }
-                    ChromeTextButton("Duplicate") { state.addMaterial() }
+                    ChromeTextButton("Duplicate") { state.duplicateActiveMaterial() }
                     ChromeTextButton("Delete") { state.removeActiveMaterial() }
                     Spacer(modifier = Modifier.weight(1f))
                     Text(
@@ -736,6 +738,8 @@ private fun MaterialPopup(
                         color = Blender.textFaint,
                     )
                 }
+            } else {
+                ChromeTextButton("New Material", active = true) { state.addMaterial() }
             }
         }
     }

@@ -324,6 +324,37 @@ class ProjectCodecTest {
     }
 
     @Test
+    fun roundTripsExtendedMaterialProperties() {
+        val material = Material(
+            id = 5L,
+            name = "Ink",
+            strokeColorArgb = 0xFF112233.toInt(),
+            fillColorArgb = 0xFF445566.toInt(),
+            strokeEnabled = true,
+            fillEnabled = true,
+            lineType = LineType.DOTS,
+            lineTypeParams = LineTypeParams(
+                dotSize = 1.75f,
+                spacing = 2.25f,
+                squareRotationDeg = -30f,
+            ),
+            visible = false,
+            locked = true,
+            showInOnion = false,
+            blend = MaterialBlend.ERASE,
+            strokeAlpha = 0.35f,
+            fillAlpha = 0.6f,
+            passIndex = 42,
+            groupId = 9L,
+            tags = setOf("ink", "warm"),
+        )
+        val original = ProjectFile("Extended", 1L, Document(materials = listOf(material)))
+        val decoded = ProjectCodec.decode(ProjectCodec.encode(original))
+        assertEquals(material, decoded.document.materials.single())
+        assertEquals(original, decoded)
+    }
+
+    @Test
     fun rejectsWrongFormatAndBrokenJson() {
         assertFailsWith<IllegalArgumentException> {
             ProjectCodec.decode("{\"format\":\"something-else\",\"version\":1}")

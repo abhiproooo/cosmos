@@ -34,6 +34,7 @@ enum class Glyph {
     INTERPOLATE,
     EYE,
     EYE_OFF,
+    ONION,
     LOCK,
     UNLOCK,
     PLUS,
@@ -280,6 +281,24 @@ private fun DrawScope.drawGlyph(glyph: Glyph, tint: Color, s: Float, w: Float) {
             })
             circle(0.50f, 0.50f, 0.13f)
             if (glyph == Glyph.EYE_OFF) line(0.16f, 0.84f, 0.84f, 0.16f, w * 1.2f)
+        }
+
+        Glyph.ONION -> {
+            // A small ghost: onion-skin visibility control on material slots.
+            path({
+                moveTo(0.30f * s, 0.86f * s)
+                cubicTo(0.18f * s, 0.74f * s, 0.24f * s, 0.58f * s, 0.24f * s, 0.42f * s)
+                cubicTo(0.24f * s, 0.22f * s, 0.36f * s, 0.14f * s, 0.50f * s, 0.14f * s)
+                cubicTo(0.64f * s, 0.14f * s, 0.76f * s, 0.22f * s, 0.76f * s, 0.42f * s)
+                cubicTo(0.76f * s, 0.58f * s, 0.82f * s, 0.74f * s, 0.70f * s, 0.86f * s)
+                lineTo(0.62f * s, 0.80f * s)
+                lineTo(0.52f * s, 0.88f * s)
+                lineTo(0.42f * s, 0.80f * s)
+                lineTo(0.34f * s, 0.88f * s)
+                close()
+            })
+            circle(0.40f, 0.44f, 0.045f, filled = true)
+            circle(0.60f, 0.44f, 0.045f, filled = true)
         }
 
         Glyph.LOCK, Glyph.UNLOCK -> {

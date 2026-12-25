@@ -385,8 +385,13 @@ F. Remaining Work (not yet implemented)
 
 The following items from Sections A and B have data-model / EditorState foundations in place but are missing renderer integration, UI surfaces, or acceptance tests. They are tracked here so nothing is lost.
 
+Blender 5.3 Material Properties alignment (latest manual):
+- `Material.showInOnion` (Show/Hide in Ghosts) and `Material.passIndex` (Settings → Pass Index) are persisted in the project codec and wired into onion-skin rendering / the Material tab.
+- The Material tab is always rendered, even with zero materials, with Blender-style Materials, Material Slots (ghost / eye / lock, Specials, isolate), Surface (Stroke / Fill headers with enable checkboxes), Settings and Preview. `New` creates a shared data-block and adds it to the active object's slots; drawing on an empty document also creates the first material on demand.
+- `MaterialTab` Surface supports Line Type Line/Dots/Squares, dot size, spacing, square rotation, Base Color and per-material opacity; Settings supports Pass Index.
+- `LineTypeParams` now drives `StampTessellator` (spacing, dot size, square rotation), and `ProjectCodec` round-trips `lineTypeParams`, `showInOnion`, `blend`, `strokeAlpha`, `fillAlpha`, `passIndex`, `groupId` and `tags`.
+
 Partially done A-corrections:
-- A13 lineType rendering contract: `LineTypeParams` data class exists; DOTS/SQUARES spacing, size, width interpretation, roughness/bleed interaction, and square rotation are NOT yet implemented in the renderer.
 - B11 fill guards: `requireFillEnabled()` and `requireMaterialDrawsAnything()` exist but are NOT yet wired into `fillAt` / `createFillLoop` call sites.
 
 B-features NOT yet implemented (data model + EditorState API exist where noted; renderer/UI/tests missing):
@@ -394,8 +399,8 @@ B-features NOT yet implemented (data model + EditorState API exist where noted; 
 | Feature | Data model | EditorState API | Renderer | UI | Tests |
 |---------|-----------|-----------------|----------|----|-------|
 | B1 Material blending mode | ✅ `MaterialBlend`, `blend` field | N/A (field edit via `updateActiveMaterial`) | ❌ per-material blend state / ERASE destination-out | ❌ Blend dropdown in MaterialTab / MaterialPopup | ❌ pixel composite test |
-| B2 Material opacity | ✅ `strokeAlpha`, `fillAlpha` | N/A (field edit via `updateActiveMaterialColor`) | ❌ effective alpha multiplication in fill/outline passes | ❌ alpha sliders in MaterialTab Stroke/Fill sections | ❌ alpha clamping test |
-| B3 Line type parameters | ✅ `LineTypeParams` | N/A (field edit via `updateActiveMaterial`) | ❌ DOTS/SQUARES spacing/dotSize/squareRotation honored | ❌ params shown only when `lineType != LINE` | ❌ parameter-change rebuild test |
+| B2 Material opacity | ✅ `strokeAlpha`, `fillAlpha` | N/A (field edit via `updateActiveMaterialColor`) | ✅ effective alpha packed by `resolveStrokeStyle` | ✅ opacity fields in MaterialTab Stroke/Fill sections | ✅ alpha packing / clamping test |
+| B3 Line type parameters | ✅ `LineTypeParams` | N/A (field edit via `updateActiveMaterial`) | ✅ DOTS/SQUARES spacing/dotSize/squareRotation honored in `StampTessellator` | ✅ params shown only when `lineType != LINE` | ✅ parameter / clamp / codec tests |
 | B4 Material groups/folders | ✅ `MaterialGroup`, `groupId` | ✅ add/rename/delete/setMaterialGroup | ❌ N/A | ❌ collapsible groups in MaterialPopup/MaterialTab | ❌ group-delete ungroups test |
 | B5 Material tags & search | ✅ `tags: Set<String>` | ✅ `setMaterialTags` | ❌ N/A | ❌ search field in MaterialPopup/MaterialTab | ❌ tag normalization test |
 | B6 Library import/export | ❌ `MaterialLibraryIO` not created | ❌ `importMaterials`/`exportMaterials` | ❌ N/A | ❌ SAF file picker + Import/Export overflow menu | ❌ round-trip / id-collision tests |

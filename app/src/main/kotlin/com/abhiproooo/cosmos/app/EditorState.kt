@@ -1887,7 +1887,16 @@ class EditorState {
      * new strokes always resolve to the active material (A2).
      */
     fun prepareActiveMaterialForNewStroke(): Int {
-        val id = activeMaterialId
+        var material = activeMaterial()
+        if (material == null) {
+            // Blender creates the first material for a Grease Pencil stroke on
+            // demand when the object has none yet; do the same so an empty
+            // document can still be drawn on immediately.
+            addMaterial()
+            material = activeMaterial()
+        }
+        val id = material?.id ?: return 0
+        if (activeMaterialId != id) activeMaterialId = id
         val obj = activeObject() ?: return 0
         if (id !in obj.materialIds) {
             ensureSlotOnActiveObject(id)
@@ -1963,58 +1972,76 @@ class EditorState {
         revision++
     }
 
+    /** Blender-style unique data-block name: "Material", "Material.001", … */
+    private fun uniqueMaterialName(base: String): String {
+        val clean = base.trim().ifEmpty { "Material" }
+        val names = document.materials.map { it.name.lowercase() }.toSet()
+        if (clean.lowercase() !in names) return clean
+        var suffix = 1
+        while (true) {
+            val candidate = "$clean.${suffix.toString().padStart(3, '0')}"
+            if (candidate.lowercase() !in names) return candidate
+            suffix++
+        }
+    }
+
+    /**
+     * Creates a material data-block and appends it to the active object's
+     * ordered slots in one undo step, then makes it active.
+     */
+    private fun addStoredMaterial(template: Material): Material {
+        val id = nextMaterialId++
+        val named = template.copy(
+            id = id,
+            name = uniqueMaterialName(template.name.ifBlank { "Material" }),
+        )
+        val ownerId = activeObject()?.id
+        val (withMaterial, stored) = document.addMaterial(named)
+        nextMaterialId = maxOf(nextMaterialId, stored.id + 1L)
+        val next = if (ownerId != null) {
+            withMaterial.copy(
+                objects = withMaterial.objects.map { obj ->
+                    if (obj.id == ownerId && stored.id !in obj.materialIds) {
+                        obj.copy(materialIds = obj.materialIds + stored.id)
+                    } else {
+                        obj
+                    }
+                },
+            )
+        } else {
+            withMaterial
+        }
+        mutate { next }
+        activeMaterialId = stored.id
+        return stored
+    }
+
+    /** "New": creates a fresh default Grease Pencil material, as in Blender. */
     fun addMaterial() {
-        val base = activeMaterial() ?: Material(
+        val base = Material(
             id = 0L,
             name = "Material",
             strokeColorArgb = 0xFF141414.toInt(),
-            fillColorArgb = 0xFFFFFFFF.toInt(),
+            fillColorArgb = 0xFFC9CCD2.toInt(),
             strokeEnabled = true,
             fillEnabled = false,
             lineType = LineType.LINE,
         )
-        val targetObject = activeObject()
-        val id = nextMaterialId++
-        val copy = base.copy(id = id, name = "Material $id")
-        mutate { doc ->
-            val (nextDoc, stored) = doc.addMaterial(copy)
-            // The new material must live in the active object's slots so new
-            // strokes resolve to it; write both changes as one undo step.
-            val owner = targetObject?.let { nextDoc.gpObject(it.id) }
-            var next = nextDoc
-            if (owner != null && stored.id !in owner.materialIds) {
-                next = next.copy(
-                    objects = next.objects.map {
-                        if (it.id == owner.id) it.copy(materialIds = it.materialIds + stored.id) else it
-                    },
-                )
-            }
-            next
-        }
-        activeMaterialId = copy.id
-        notice = "Created ${copy.name}"
+        val stored = addStoredMaterial(base)
+        notice = "Created ${stored.name}"
+    }
+
+    /** "Duplicate": copies the active material data-block under a unique name. */
+    fun duplicateActiveMaterial() {
+        val active = activeMaterial() ?: return
+        val stored = addStoredMaterial(active.copy(id = 0L))
+        notice = "Duplicated ${active.name} as ${stored.name}"
     }
 
     /** Creates a material from a preset and appends it to the active object's slots in one undo step (B7). */
     fun addMaterialFromPreset(preset: Material) {
-        val targetObject = activeObject()
-        mutate { doc ->
-            val (nextDoc, stored) = doc.addMaterial(preset)
-            val owner = targetObject?.let { nextDoc.gpObject(it.id) }
-            var next = nextDoc
-            if (owner != null && stored.id !in owner.materialIds) {
-                next = next.copy(
-                    objects = next.objects.map {
-                        if (it.id == owner.id) it.copy(materialIds = it.materialIds + stored.id) else it
-                    },
-                )
-            }
-            next
-        }
-        // Re-resolve the active material to the stored copy (id may have been reassigned).
-        val storedId = document.materials.firstOrNull { it.name == preset.name && it.strokeColorArgb == preset.strokeColorArgb }?.id
-        if (storedId != null) activeMaterialId = storedId
-        notice = "Added ${preset.name} preset"
+        val stored = addStoredMaterial(preset.copy(id = 0L))
+        notice = "Added ${stored.name} preset"
     }
 
     fun removeActiveMaterial() {
@@ -2064,6 +2091,239 @@ class EditorState {
             is RenameResult.Empty -> notice = result.reason
             is RenameResult.Duplicate -> notice = "A material named ${result.existingName} already exists"
         }
+    }
+
+    /** Updates one material data-block (undoable), without changing the active selection. */
+    fun updateMaterialById(id: Long, block: (Material) -> Material) {
+        val (next, changed) = document.updateMaterialDoc(id, block)
+        if (changed) mutate { next }
+    }
+
+    /** Blender's slot row eye icon: toggle a material's viewport visibility. */
+    fun setMaterialVisible(id: Long, visible: Boolean) {
+        updateMaterialById(id) { it.copy(visible = visible) }
+    }
+
+    /** Blender's slot row lock icon: toggle whether strokes using it can be edited. */
+    fun setMaterialLocked(id: Long, locked: Boolean) {
+        updateMaterialById(id) { it.copy(locked = locked) }
+    }
+
+    /** Blender's slot row onion icon: use this material in onion-skin ghosts. */
+    fun setMaterialShowInOnion(id: Long, show: Boolean) {
+        updateMaterialById(id) { it.copy(showInOnion = show) }
+    }
+
+    /** Splits the active material's stroke and fill halves like Blender's panel checkboxes. */
+    fun setActiveMaterialStrokeEnabled(enabled: Boolean) {
+        updateActiveMaterial { it.copy(strokeEnabled = enabled) }
+    }
+
+    fun setActiveMaterialFillEnabled(enabled: Boolean) {
+        updateActiveMaterial { it.copy(fillEnabled = enabled) }
+    }
+
+    // ------------------------------------------------- Blender material specials
+
+    private fun replaceMaterials(
+        transform: (Material) -> Material,
+        changedMessage: String,
+        unchangedMessage: String? = null,
+    ) {
+        val nextMaterials = document.materials.map(transform)
+        if (nextMaterials == document.materials) {
+            if (unchangedMessage != null) notice = unchangedMessage
+            return
+        }
+        mutate { document.copy(materials = nextMaterials) }
+        notice = changedMessage
+    }
+
+    /** Specials → Show All: enable visibility for every material. */
+    fun showAllMaterials() {
+        replaceMaterials(
+            transform = { it.copy(visible = true) },
+            changedMessage = "All materials visible",
+            unchangedMessage = "All materials already visible",
+        )
+    }
+
+    /** Specials → Hide Others: hide every material except the active one. */
+    fun hideOtherMaterials() {
+        val active = activeMaterial() ?: return
+        replaceMaterials(
+            transform = { if (it.id == active.id) it else it.copy(visible = false) },
+            changedMessage = "Hid all other materials",
+            unchangedMessage = "No other materials to hide",
+        )
+    }
+
+    /** Specials → Lock All: lock every material. */
+    fun lockAllMaterials() {
+        replaceMaterials(
+            transform = { it.copy(locked = true) },
+            changedMessage = "Locked all materials",
+            unchangedMessage = "All materials already locked",
+        )
+    }
+
+    /** Specials → Unlock All: unlock every material. */
+    fun unlockAllMaterials() {
+        replaceMaterials(
+            transform = { it.copy(locked = false) },
+            changedMessage = "Unlocked all materials",
+            unchangedMessage = "All materials already unlocked",
+        )
+    }
+
+    /** Specials → Lock Unselected: lock materials not used by selected strokes. */
+    fun lockUnselectedMaterials() {
+        val layer = activeLayer()
+        val targets = selectedStrokeIds + setOfNotNull(editStrokeId)
+        val used = if (layer != null && targets.isNotEmpty()) {
+            strokesOf(layer)
+                .filter { it.id in targets }
+                .mapNotNull { document.materialFor(layer, it)?.id }
+                .toSet()
+        } else {
+            emptySet()
+        }
+        val pending = document.materials.count { it.id !in used && !it.locked }
+        if (pending == 0) {
+            notice = if (used.isEmpty()) "Select strokes first" else "All unselected materials are already locked"
+            return
+        }
+        val nextMaterials = document.materials.map {
+            if (it.id in used) it else it.copy(locked = true)
+        }
+        mutate { document.copy(materials = nextMaterials) }
+        notice = "Locked $pending material(s) not used by the selection"
+    }
+
+    /** Specials → Lock Unused: lock and hide materials with no strokes. */
+    fun lockUnusedMaterials() {
+        val unused = document.materials
+            .filter { document.materialUsage(it.id).strokeCount == 0 }
+            .map { it.id }
+            .toSet()
+        if (unused.isEmpty()) {
+            notice = "Every material has strokes"
+            return
+        }
+        val nextMaterials = document.materials.map {
+            if (it.id in unused) it.copy(locked = true, visible = false) else it
+        }
+        mutate { document.copy(materials = nextMaterials) }
+        notice = "Locked and hid ${unused.size} unused material(s)"
+    }
+
+    /** Blender's "+" / "-" buttons: removes the selected slot from the active object. */
+    fun removeActiveSlot(): Boolean {
+        val slot = activeMaterialSlot()
+        if (slot < 0) {
+            notice = "Select a material slot first"
+            return false
+        }
+        return removeActiveMaterialSlot(activeMaterialId)
+    }
+
+    /** Blender's slot up/down buttons. */
+    fun moveActiveSlot(delta: Int): Boolean {
+        if (activeMaterialSlot() < 0) {
+            notice = "Select a material slot first"
+            return false
+        }
+        return moveActiveMaterialSlot(activeMaterialId, delta)
+    }
+
+    /** Specials → Remove Unused Slots: drop active object slots not referenced by strokes. */
+    fun removeUnusedMaterialSlots() {
+        val obj = activeObject() ?: return
+        val slots = obj.materialIds
+        if (slots.isEmpty()) {
+            notice = "No material slots to remove"
+            return
+        }
+        val usedSlots = mutableSetOf<Int>()
+        for (layer in obj.layers) {
+            for (stroke in document.allStrokesOf(layer)) {
+                val index = if (stroke.materialSlot < 0 || stroke.materialSlot >= slots.size) {
+                    0
+                } else {
+                    stroke.materialSlot
+                }
+                usedSlots.add(index)
+            }
+        }
+        val unused = slots.indices.filter { it !in usedSlots }.sortedDescending()
+        if (unused.isEmpty()) {
+            notice = "Every slot is used by a stroke"
+            return
+        }
+        mutate { doc ->
+            var next = doc
+            for (index in unused) {
+                next = next.removeMaterialSlot(obj.id, index)
+            }
+            next
+        }
+        notice = "Removed ${unused.size} unused slot(s) from ${obj.name}"
+    }
+
+    // ---------------------------------------------- Blender isolate controls
+
+    private fun activeSlotMaterials(): List<Material> =
+        activeMaterialSlots().distinct().mapNotNull { document.material(it) }
+
+    private fun otherActiveSlotMaterials(): List<Material> {
+        val activeId = activeMaterial()?.id ?: activeMaterialId
+        return activeSlotMaterials().filter { it.id != activeId }
+    }
+
+    /** True when every other material in the active object's slots is locked. */
+    fun isActiveMaterialLockIsolated(): Boolean {
+        val others = otherActiveSlotMaterials()
+        return others.isNotEmpty() && others.all { it.locked }
+    }
+
+    /** True when every other material in the active object's slots is hidden. */
+    fun isActiveMaterialVisibilityIsolated(): Boolean {
+        val others = otherActiveSlotMaterials()
+        return others.isNotEmpty() && others.all { !it.visible }
+    }
+
+    /** Blender's isolate-lock button: lock all other slot materials, or unlock them again. */
+    fun toggleMaterialLockIsolation() {
+        val active = activeMaterial() ?: return
+        val others = otherActiveSlotMaterials()
+        if (others.isEmpty()) {
+            notice = "No other material slots to isolate from"
+            return
+        }
+        val isolate = others.any { !it.locked }
+        val ids = others.map { it.id }.toSet()
+        val nextMaterials = document.materials.map {
+            if (it.id in ids) it.copy(locked = isolate) else it
+        }
+        mutate { document.copy(materials = nextMaterials) }
+        notice = if (isolate) "Isolated ${active.name} — other materials locked" else "Unlocked other materials"
+    }
+
+    /** Blender's isolate-visibility button: hide all other slot materials, or show them again. */
+    fun toggleMaterialVisibilityIsolation() {
+        val active = activeMaterial() ?: return
+        val others = otherActiveSlotMaterials()
+        if (others.isEmpty()) {
+            notice = "No other material slots to isolate from"
+            return
+        }
+        val isolate = others.any { it.visible }
+        val ids = others.map { it.id }.toSet()
+        val nextMaterials = document.materials.map {
+            if (it.id in ids) it.copy(visible = !isolate) else it
+        }
+        mutate { document.copy(materials = nextMaterials) }
+        notice = if (isolate) "Isolated ${active.name} — other materials hidden" else "Showed other materials"
     }
 
     // ---------------------------------------------------- object material slots
