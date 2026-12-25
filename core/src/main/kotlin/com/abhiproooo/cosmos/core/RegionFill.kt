@@ -49,7 +49,10 @@ object RegionFill {
         val paths: List<Path>,
         val segments: List<Segment>,
         val endpoints: List<Vec2>,
+        val openEnds: List<OpenEnd> = emptyList(),
     )
+
+    private data class OpenEnd(val point: Vec2, val dir: Vec2)
 
     fun findRegions(
         strokes: List<Stroke>,
@@ -57,12 +60,49 @@ object RegionFill {
         precision: Int = 320,
         gap: Float = 0f,
         inverted: Boolean = false,
+    ): List<Region> = findRegions(
+        strokes,
+        listOf(seed),
+        RegionFillOptions(
+            precision = precision,
+            gap = gap,
+            inverted = inverted,
+            borderFloodForInverted = true,
+            solver = FillSolver.PIXEL,
+        ),
+    )
+
+    /**
+     * Multi-seed region detection. All regions reached by [seeds] are returned;
+     * adjacent selected regions have their internal boundaries removed so a
+     * drag path across them produces one combined fill without internal borders.
+     */
+    fun findRegions(
+        strokes: List<Stroke>,
+        seeds: List<Vec2>,
+        options: RegionFillOptions = RegionFillOptions(),
     ): List<Region> {
+        if (seeds.isEmpty()) return emptyList()
         val centerlines = buildCenterlines(strokes)
         if (centerlines.segments.isEmpty()) return emptyList()
-        val bridges = buildGapBridges(centerlines.segments, centerlines.endpoints, gap)
+        val effectiveGap = options.gap * options.detectionFactor
+        val bridges = buildGapBridges(
+            centerlines,
+            effectiveGap,
+            options.gapMode,
+            options.strokesCollision,
+            options.internalGaps,
+        )
         val walls = centerlines.segments + bridges
         if (walls.isEmpty()) return emptyList()
+
+        if (options.solver == FillSolver.DELAUNAY) {
+            return GeometricFill.findRegions(
+                walls.map { it.a to it.b },
+                seeds,
+                options,
+            )
+        }
 
         var minX = Float.MAX_VALUE
         var minY = Float.MAX_VALUE
@@ -77,15 +117,16 @@ object RegionFill {
         if (minX > maxX) return emptyList()
 
         val extent = max(maxX - minX, maxY - minY).coerceAtLeast(1f)
-        var cell = (extent / precision.toFloat().coerceIn(64f, 512f)).coerceAtLeast(0.08f)
-        var pad = max(1f, cell * 3f)
+        val extraPad = abs(options.dilateContract.coerceIn(-20, 20))
+        var cell = (extent / options.precision.toFloat().coerceIn(64f, 1024f)).coerceAtLeast(0.08f)
+        var pad = max(1f, cell * (3f + extraPad))
         var cols = (ceil((maxX - minX + pad * 2f) / cell).toInt() + 1).coerceAtLeast(3)
         var rows = (ceil((maxY - minY + pad * 2f) / cell).toInt() + 1).coerceAtLeast(3)
 
         // Keep the mask bounded even for a very large drawing.
         while (cols.toLong() * rows.toLong() > 400_000L) {
             cell *= 1.6f
-            pad = max(1f, cell * 3f)
+            pad = max(1f, cell * (3f + extraPad))
             cols = (ceil((maxX - minX + pad * 2f) / cell).toInt() + 1).coerceAtLeast(3)
             rows = (ceil((maxY - minY + pad * 2f) / cell).toInt() + 1).coerceAtLeast(3)
         }
@@ -93,26 +134,24 @@ object RegionFill {
         val originX = minX - pad
         val originY = minY - pad
         val blocked = BooleanArray(cols * rows)
-        rasterise(walls, originX, originY, cell, cols, rows, blocked)
+        rasterise(walls, originX, originY, cell, cols, rows, blocked, options.thickness)
 
-        val sx = ((seed.x - originX) / cell).toInt().coerceIn(0, cols - 1)
-        val sy = ((seed.y - originY) / cell).toInt().coerceIn(0, rows - 1)
-        if (!inverted && blocked[sy * cols + sx]) return emptyList()
+        val corners = cornerCandidates(centerlines.paths, bridges)
+        val snapRadius = cell * 2.2f
+        val simplifyEpsilon = cell * (0.35f + options.simplify.coerceIn(0f, 1f) * 3f)
 
-        val mask = BooleanArray(cols * rows)
-        val queue = IntArray(cols * rows)
-        var head = 0
-        var tail = 0
-
-        fun push(x: Int, y: Int) {
-            if (x < 0 || y < 0 || x >= cols || y >= rows) return
-            val index = y * cols + x
-            if (mask[index] || blocked[index]) return
-            mask[index] = true
-            queue[tail++] = index
-        }
-
-        if (inverted) {
+        if (options.inverted) {
+            val mask = BooleanArray(cols * rows)
+            val queue = IntArray(cols * rows)
+            var head = 0
+            var tail = 0
+            fun push(x: Int, y: Int) {
+                if (x < 0 || y < 0 || x >= cols || y >= rows) return
+                val index = y * cols + x
+                if (mask[index] || blocked[index]) return
+                mask[index] = true
+                queue[tail++] = index
+            }
             for (x in 0 until cols) {
                 push(x, 0)
                 push(x, rows - 1)
@@ -121,55 +160,276 @@ object RegionFill {
                 push(0, y)
                 push(cols - 1, y)
             }
-        } else {
-            push(sx, sy)
+            while (head < tail) {
+                val index = queue[head++]
+                val x = index % cols
+                val y = index / cols
+                push(x - 1, y)
+                push(x + 1, y)
+                push(x, y - 1)
+                push(x, y + 1)
+            }
+            if (mask.none { it }) return emptyList()
+            val rawLoops = traceLoops(mask, cols, rows, originX, originY, cell)
+            val interiorLoops = rawLoops.filter {
+                !loopTouchesBorder(it, originX, originY, cell, cols, rows)
+            }
+            val holes = interiorLoops.mapNotNull { raw ->
+                val snapped = snapLoop(raw, walls, corners, cell, snapRadius, simplifyEpsilon)
+                if (snapped.size >= 3 && abs(Polygons.signedArea(snapped)) > cell * cell * 0.5f) snapped else null
+            }
+            val rect = listOf(
+                Vec2(originX, originY),
+                Vec2(originX + cols * cell, originY),
+                Vec2(originX + cols * cell, originY + rows * cell),
+                Vec2(originX, originY + rows * cell),
+            )
+            return listOf(Region(outer = rect, holes = holes, touchesBorder = true))
         }
+
+        // Multi-source flood fill. Each seed carries a label; fronts that meet
+        // union their labels. Components that reach the padded raster border
+        // are unbounded exterior and are discarded.
+        val count = cols * rows
+        val owner = IntArray(count) { -1 }
+        val queue = IntArray(count)
+        var head = 0
+        var tail = 0
+        val labels = seeds.size
+        val uf = IntArray(labels) { it }
+        fun find(a: Int): Int {
+            var x = a
+            while (uf[x] != x) {
+                uf[x] = uf[uf[x]]
+                x = uf[x]
+            }
+            return x
+        }
+        fun union(a: Int, b: Int) {
+            val ra = find(a)
+            val rb = find(b)
+            if (ra != rb) uf[rb] = ra
+        }
+        val seedCells = IntArray(labels) { -1 }
+        for (i in seeds.indices) {
+            val seed = seeds[i]
+            val sx = ((seed.x - originX) / cell).toInt().coerceIn(0, cols - 1)
+            val sy = ((seed.y - originY) / cell).toInt().coerceIn(0, rows - 1)
+            val index = sy * cols + sx
+            if (blocked[index]) continue
+            seedCells[i] = index
+            if (owner[index] == -1) {
+                owner[index] = i
+                queue[tail++] = index
+            } else {
+                union(i, owner[index])
+            }
+        }
+        if (tail == 0) return emptyList()
 
         while (head < tail) {
             val index = queue[head++]
+            val label = owner[index]
             val x = index % cols
             val y = index / cols
-            push(x - 1, y)
-            push(x + 1, y)
-            push(x, y - 1)
-            push(x, y + 1)
+            fun visit(nx: Int, ny: Int) {
+                if (nx < 0 || ny < 0 || nx >= cols || ny >= rows) return
+                val ni = ny * cols + nx
+                if (blocked[ni]) return
+                if (owner[ni] == -1) {
+                    owner[ni] = label
+                    queue[tail++] = ni
+                } else {
+                    union(label, owner[ni])
+                }
+            }
+            visit(x - 1, y)
+            visit(x + 1, y)
+            visit(x, y - 1)
+            visit(x, y + 1)
         }
-
-        // For a normal fill, reaching the padded raster edge means the seed
-        // lies in the unbounded exterior rather than an enclosed region. The
-        // exterior can have inner boundary loops around the artwork too, so
-        // it is not enough to discard the border-touching loop alone.
-        if (!inverted) {
+        val rootExterior = BooleanArray(labels)
+        for (y in 0 until rows) {
             for (x in 0 until cols) {
-                if (mask[x] || mask[(rows - 1) * cols + x]) return emptyList()
+                val idx = y * cols + x
+                val own = owner[idx]
+                if (own < 0) continue
+                val onBorder = x == 0 || y == 0 || x == cols - 1 || y == rows - 1
+                if (onBorder) rootExterior[find(own)] = true
             }
+        }
+        val selectedRoots = HashSet<Int>()
+        for (i in seedCells.indices) {
+            if (seedCells[i] < 0) continue
+            val root = find(i)
+            if (!rootExterior[root]) selectedRoots.add(root)
+        }
+        if (selectedRoots.isEmpty()) return emptyList()
+
+        val unionMask = BooleanArray(count)
+        val rootOf = IntArray(count) { -1 }
+        for (idx in 0 until count) {
+            val own = owner[idx]
+            if (own < 0) continue
+            val root = find(own)
+            if (root in selectedRoots) {
+                unionMask[idx] = true
+                rootOf[idx] = root
+            }
+        }
+        if (unionMask.none { it }) return emptyList()
+
+        // Remove internal walls that separate two selected regions so a dragged
+        // path across adjacent regions becomes a single merged fill shape.
+        if (options.mergeSeeds && selectedRoots.size > 1) {
+            val merged = BooleanArray(count)
+            val scanLeft = IntArray(cols)
             for (y in 0 until rows) {
-                if (mask[y * cols] || mask[y * cols + cols - 1]) return emptyList()
+                var last = -1
+                for (x in 0 until cols) {
+                    val idx = y * cols + x
+                    if (unionMask[idx]) {
+                        last = rootOf[idx]
+                    } else if (blocked[idx]) {
+                        scanLeft[x] = last
+                    } else {
+                        last = -1
+                    }
+                }
+                last = -1
+                for (x in cols - 1 downTo 0) {
+                    val idx = y * cols + x
+                    if (unionMask[idx]) {
+                        last = rootOf[idx]
+                    } else if (blocked[idx]) {
+                        val left = scanLeft[x]
+                        if (left >= 0 && last >= 0 && left != last) merged[idx] = true
+                    } else {
+                        last = -1
+                    }
+                }
+            }
+            val scanTop = IntArray(rows)
+            for (x in 0 until cols) {
+                var last = -1
+                for (y in 0 until rows) {
+                    val idx = y * cols + x
+                    if (unionMask[idx]) {
+                        last = rootOf[idx]
+                    } else if (blocked[idx]) {
+                        scanTop[y] = last
+                    } else {
+                        last = -1
+                    }
+                }
+                last = -1
+                for (y in rows - 1 downTo 0) {
+                    val idx = y * cols + x
+                    if (unionMask[idx]) {
+                        last = rootOf[idx]
+                    } else if (blocked[idx]) {
+                        val top = scanTop[y]
+                        if (top >= 0 && last >= 0 && top != last) merged[idx] = true
+                    } else {
+                        last = -1
+                    }
+                }
+            }
+            var anyMerged = false
+            for (idx in 0 until count) {
+                if (merged[idx]) {
+                    unionMask[idx] = true
+                    anyMerged = true
+                }
+            }
+            if (!anyMerged && selectedRoots.size > 1) {
+                // Regions were not adjacent; they are still filled together.
             }
         }
 
-        val rawLoops = traceLoops(mask, cols, rows, originX, originY, cell)
+        // Dilate (positive) or contract (negative) the detected mask.
+        val dc = options.dilateContract.coerceIn(-20, 20)
+        if (dc != 0) {
+            val steps = abs(dc)
+            repeat(steps) {
+                val next = unionMask.copyOf()
+                if (dc > 0) {
+                    for (y in 0 until rows) {
+                        for (x in 0 until cols) {
+                            val idx = y * cols + x
+                            if (unionMask[idx]) continue
+                            if ((x > 0 && unionMask[idx - 1]) ||
+                                (x < cols - 1 && unionMask[idx + 1]) ||
+                                (y > 0 && unionMask[idx - cols]) ||
+                                (y < rows - 1 && unionMask[idx + cols])
+                            ) {
+                                next[idx] = true
+                            }
+                        }
+                    }
+                } else {
+                    for (y in 0 until rows) {
+                        for (x in 0 until cols) {
+                            val idx = y * cols + x
+                            if (!unionMask[idx]) continue
+                            if (x == 0 || y == 0 || x == cols - 1 || y == rows - 1 ||
+                                !unionMask[idx - 1] || !unionMask[idx + 1] ||
+                                !unionMask[idx - cols] || !unionMask[idx + cols]
+                            ) {
+                                next[idx] = false
+                            }
+                        }
+                    }
+                }
+                unionMask.indices.forEach { unionMask[it] = next[it] }
+            }
+            if (unionMask.none { it }) return emptyList()
+        }
 
-        // The flood that reaches the raster border is the unbounded exterior,
-        // not a fillable region enclosed by strokes, so drop border-touching
-        // loops before snapping them to the artwork.
+        val rawLoops = traceLoops(unionMask, cols, rows, originX, originY, cell)
         val interiorLoops = rawLoops.filter {
             !loopTouchesBorder(it, originX, originY, cell, cols, rows)
         }
         if (interiorLoops.isEmpty()) return emptyList()
 
-        val corners = cornerCandidates(centerlines.paths, bridges)
-        val snapRadius = cell * 2.2f
         val loops = interiorLoops.mapNotNull { raw ->
-            val snapped = snapLoop(raw, walls, corners, cell, snapRadius)
-            if (snapped.size >= 3 && abs(Polygons.signedArea(snapped)) > cell * cell * 0.5f) {
-                snapped
+            // Dilation/contraction intentionally moves the boundary away from
+            // the authored walls, so do not snap those loops back.
+            val ring = if (dc != 0) {
+                Polygons.cleanRing(raw)
+            } else {
+                snapLoop(raw, walls, corners, cell, snapRadius, simplifyEpsilon)
+            }
+            if (ring.size >= 3 && abs(Polygons.signedArea(ring)) > cell * cell * 0.5f) {
+                ring
             } else {
                 null
             }
         }
         if (loops.isEmpty()) return emptyList()
         return buildRegions(loops)
+    }
+
+    /**
+     * Returns the temporary gap-closure helper lines for the current boundary
+     * strokes and settings, for the Fill tool's Visual Aids overlay.
+     */
+    fun gapBridges(
+        strokes: List<Stroke>,
+        gap: Float,
+        options: RegionFillOptions = RegionFillOptions(),
+    ): List<Pair<Vec2, Vec2>> {
+        if (gap <= 0f) return emptyList()
+        val centerlines = buildCenterlines(strokes)
+        if (centerlines.segments.isEmpty()) return emptyList()
+        val effective = gap * options.detectionFactor
+        return buildGapBridges(
+            centerlines,
+            effective,
+            options.gapMode,
+            options.strokesCollision,
+            options.internalGaps,
+        ).map { it.a to it.b }
     }
 
     private fun loopTouchesBorder(
@@ -206,6 +466,7 @@ object RegionFill {
 
         val segments = ArrayList<Segment>()
         val endpoints = ArrayList<Vec2>()
+        val openEnds = ArrayList<OpenEnd>()
         for (path in paths) {
             var pts = path.points
             if (pts.isEmpty()) continue
@@ -226,9 +487,23 @@ object RegionFill {
             if (!path.closed && !path.hole) {
                 endpoints.add(pts.first())
                 endpoints.add(pts.last())
+                val first = pts.first()
+                val next = pts[1]
+                val startDx = first.x - next.x
+                val startDy = first.y - next.y
+                if (startDx * startDx + startDy * startDy > 1e-8f) {
+                    openEnds.add(OpenEnd(first, Vec2(startDx, startDy)))
+                }
+                val last = pts.last()
+                val prev = pts[pts.size - 2]
+                val endDx = last.x - prev.x
+                val endDy = last.y - prev.y
+                if (endDx * endDx + endDy * endDy > 1e-8f) {
+                    openEnds.add(OpenEnd(last, Vec2(endDx, endDy)))
+                }
             }
         }
-        return Centerlines(paths, segments, endpoints)
+        return Centerlines(paths, segments, endpoints, openEnds)
     }
 
     /**
@@ -268,6 +543,62 @@ object RegionFill {
                     (samePoint(s.a, target) && samePoint(s.b, end))
             }
             if (!duplicate) out.add(Segment(end, target))
+        }
+        return out
+    }
+
+    private fun buildGapBridges(
+        centerlines: Centerlines,
+        gap: Float,
+        mode: GapClosureMode,
+        strokesCollision: Boolean,
+        internalGaps: Boolean,
+    ): List<Segment> {
+        if (gap <= 0f) return emptyList()
+        if (mode == GapClosureMode.RADIUS) {
+            return buildGapBridges(centerlines.segments, centerlines.endpoints, gap)
+        }
+        val segments = centerlines.segments
+        if (segments.isEmpty() || centerlines.openEnds.isEmpty()) return emptyList()
+        val out = ArrayList<Segment>()
+        for (end in centerlines.openEnds) {
+            val len = sqrt(end.dir.x * end.dir.x + end.dir.y * end.dir.y)
+            if (len < 1e-6f) continue
+            val ux = end.dir.x / len
+            val uy = end.dir.y / len
+            val endPoint = Vec2(end.point.x + ux * gap, end.point.y + uy * gap)
+            var bestT = Float.MAX_VALUE
+            var bestPoint: Vec2? = null
+            for (s in segments) {
+                if (samePoint(end.point, s.a) || samePoint(end.point, s.b)) continue
+                // Quick reject far segments.
+                val minX = min(end.point.x, endPoint.x) - 1e-3f
+                val maxX = max(end.point.x, endPoint.x) + 1e-3f
+                val minY = min(end.point.y, endPoint.y) - 1e-3f
+                val maxY = max(end.point.y, endPoint.y) + 1e-3f
+                if (max(s.a.x, s.b.x) < minX || min(s.a.x, s.b.x) > maxX ||
+                    max(s.a.y, s.b.y) < minY || min(s.a.y, s.b.y) > maxY
+                ) continue
+                val hit = Polygons.segmentIntersection(end.point, endPoint, s.a, s.b) ?: continue
+                if (hit.t <= 1e-4f) continue
+                if (hit.t < bestT) {
+                    bestT = hit.t
+                    bestPoint = hit.point
+                }
+            }
+            val target = when {
+                bestPoint != null && strokesCollision -> bestPoint
+                strokesCollision -> null
+                else -> endPoint
+            } ?: continue
+            val dx = target.x - end.point.x
+            val dy = target.y - end.point.y
+            if (dx * dx + dy * dy <= 1e-6f) continue
+            val duplicate = out.any { s ->
+                (samePoint(s.a, end.point) && samePoint(s.b, target)) ||
+                    (samePoint(s.a, target) && samePoint(s.b, end.point))
+            }
+            if (!duplicate) out.add(Segment(end.point, target))
         }
         return out
     }
@@ -331,8 +662,9 @@ object RegionFill {
         cols: Int,
         rows: Int,
         blocked: BooleanArray,
+        thickness: Float = 1f,
     ) {
-        val radius = cell * 0.8f
+        val radius = (cell * 0.8f * thickness.coerceIn(0.1f, 5f)).coerceAtLeast(cell * 0.25f)
         val radius2 = radius * radius
         val step = (cell * 0.35f).coerceAtLeast(1e-4f)
         for (segment in segments) {
@@ -450,6 +782,7 @@ object RegionFill {
         corners: List<Vec2>,
         cell: Float,
         snapRadius: Float,
+        simplifyEpsilon: Float = -1f,
     ): List<Vec2> {
         val snapped = ArrayList<Vec2>(raw.size)
         val cornerRadius2 = snapRadius * snapRadius
@@ -483,7 +816,8 @@ object RegionFill {
             }
             snapped.add(best)
         }
-        val simplified = Polygons.simplify(Polygons.cleanRing(snapped), cell * 0.35f)
+        val epsilon = if (simplifyEpsilon >= 0f) simplifyEpsilon else cell * 0.35f
+        val simplified = Polygons.simplify(Polygons.cleanRing(snapped), epsilon)
         return dropCollinear(Polygons.cleanRing(simplified), cell * 0.05f)
     }
 
@@ -532,7 +866,7 @@ object RegionFill {
 
     // ------------------------------------------------------------- regions
 
-    private fun buildRegions(loops: List<List<Vec2>>): List<Region> {
+    internal fun buildRegions(loops: List<List<Vec2>>): List<Region> {
         if (loops.size == 1) return listOf(Region(loops[0], touchesBorder = false))
         val areas = loops.map { abs(Polygons.signedArea(it)) }
         val parent = IntArray(loops.size) { -1 }

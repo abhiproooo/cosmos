@@ -113,6 +113,10 @@ class CanvasView(
                 lastScreenX = event.x
                 lastScreenY = event.y
                 downWorld = camera.screenToWorld(event.x, event.y)
+                state.updateFillViewport(
+                    camera.screenToWorld(0f, 0f),
+                    camera.screenToWorld(surfaceWidth.toFloat(), surfaceHeight.toFloat()),
+                )
                 beginTool(event)
             }
 
@@ -216,7 +220,7 @@ class CanvasView(
         Vec2(box.center.x, box.minY - 26f * resources.displayMetrics.density / camera.zoom)
 
     /** Updates the Fill preview, throttled to a few pixels of finger travel. */
-    private fun previewFill(world: Vec2) {
+    private fun previewFill(world: Vec2, path: List<Vec2>? = null) {
         val last = lastFillPreview
         if (last != null) {
             val reach = 4f / camera.zoom
@@ -225,7 +229,11 @@ class CanvasView(
             if (dx * dx + dy * dy < reach * reach) return
         }
         lastFillPreview = world
-        state.previewFillAt(world)
+        if (path != null && path.size > 1) {
+            state.previewFillPath(path)
+        } else {
+            state.previewFillAt(world)
+        }
     }
 
     private fun beginTool(event: MotionEvent) {
@@ -251,12 +259,14 @@ class CanvasView(
             Tool.SHAPE_CURVE -> beginCurveInput(event, world)
             Tool.ERASE -> state.eraseAt(world, eraseRadius())
             Tool.FILL -> {
-                // Free loop fill: start capturing the loop the user draws.
+                // Blender click-drag fill: the gesture path supplies one seed
+                // per region crossed; a tap supplies a single seed.
                 fillLoopPoints.clear()
                 fillLoopPoints.add(world)
                 state.fillLoop = listOf(world)
                 state.clearFillPreview()
                 lastFillPreview = null
+                previewFill(world)
             }
             Tool.AIRBRUSH -> beginAirbrush(event)
             Tool.EYEDROPPER -> state.pickMaterialAt(world, 14f / camera.zoom)
@@ -323,10 +333,9 @@ class CanvasView(
             Tool.SHAPE_CURVE -> updateCurveInput(event, world)
             Tool.ERASE -> state.eraseAt(world, eraseRadius())
             Tool.FILL -> {
-                // Record the loop the user is drawing; only add a point if
-                // the finger moved far enough to avoid jitter. Publish a
-                // snapshot: assigning the mutated ArrayList would compare equal
-                // to the previous state value and freeze the dotted preview.
+                // Record the drag path; add points only when the finger moved
+                // far enough to avoid jitter. Publish a snapshot: assigning the
+                // mutated ArrayList would compare equal and freeze the preview.
                 val last = fillLoopPoints.lastOrNull()
                 if (last == null) {
                     fillLoopPoints.add(world)
@@ -338,6 +347,7 @@ class CanvasView(
                     }
                 }
                 state.fillLoop = fillLoopPoints.toList()
+                previewFill(world, fillLoopPoints)
             }
             Tool.AIRBRUSH -> updateAirbrush(event, world)
             Tool.CURSOR -> state.cursorWorld = world
@@ -397,19 +407,16 @@ class CanvasView(
             Tool.CARVER -> commitCutLasso(trim = false)
             Tool.INTERPOLATE -> state.commitInterpolation()
             Tool.FILL -> {
-                // If the user dragged a loop, fill it directly; otherwise do
-                // the classic tap-to-fill region under the cursor.
-                if (fillLoopPoints.size >= 3) {
-                    val dx = fillLoopPoints.first().x - fillLoopPoints.last().x
-                    val dy = fillLoopPoints.first().y - fillLoopPoints.last().y
-                    val dragged = dx * dx + dy * dy > 64f || fillLoopPoints.size > 3
-                    if (dragged) {
-                        state.createFillLoop(fillLoopPoints.toList())
-                    } else {
-                        state.fillAt(world)
-                    }
-                } else {
+                // A tap or drag fills every enclosed region crossed by the
+                // path (adjacent regions merge without internal borders). In
+                // Fill Guide mode the same gesture adds an auxiliary guide.
+                if (fillLoopPoints.isEmpty()) {
                     state.fillAt(world)
+                } else {
+                    val dx = world.x - fillLoopPoints.last().x
+                    val dy = world.y - fillLoopPoints.last().y
+                    if (dx * dx + dy * dy > 0.25f) fillLoopPoints.add(world)
+                    state.fillAtPath(fillLoopPoints.toList())
                 }
                 state.fillLoop = emptyList()
                 fillLoopPoints.clear()

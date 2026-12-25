@@ -97,6 +97,13 @@ data class Stroke(
      * straight polyline behaviour for every other stroke.
      */
     val smooth: Boolean = false,
+    /**
+     * True for an auxiliary Fill tool guide stroke (Blender's Fill Guides).
+     * Guides participate in boundary detection but are never rendered as
+     * regular artwork and are removed by "Auto-Remove Fill Guides" after a
+     * successful fill.
+     */
+    val fillGuide: Boolean = false,
 ) {
     val isCurve: Boolean get() = curve != null
 

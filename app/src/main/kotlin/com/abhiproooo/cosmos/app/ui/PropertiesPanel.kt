@@ -54,10 +54,30 @@ import com.abhiproooo.cosmos.core.LayerCollection
 import com.abhiproooo.cosmos.core.GpObject
 import com.abhiproooo.cosmos.core.LineType
 import com.abhiproooo.cosmos.core.Material
+import com.abhiproooo.cosmos.core.MaterialBlend
+import com.abhiproooo.cosmos.core.FillBoundary
+import com.abhiproooo.cosmos.core.FillDirection
+import com.abhiproooo.cosmos.core.FillLayers
+import com.abhiproooo.cosmos.core.FillSolver
+import com.abhiproooo.cosmos.core.FillStyle
+import com.abhiproooo.cosmos.core.FillUnit
+import com.abhiproooo.cosmos.core.GapClosureMode
+import com.abhiproooo.cosmos.core.GradientStop
+import com.abhiproooo.cosmos.core.GradientType
+import com.abhiproooo.cosmos.core.LineAlignment
+import com.abhiproooo.cosmos.core.LinePlacement
+import com.abhiproooo.cosmos.core.StrokeSurfaceStyle
+import com.abhiproooo.cosmos.core.StrokeRandomize
+import com.abhiproooo.cosmos.core.FillMapping
+import com.abhiproooo.cosmos.core.flippedGradientStops
 import com.abhiproooo.cosmos.core.StrokeMode
 
 @Composable
-fun PropertiesPanel(state: EditorState, modifier: Modifier = Modifier) {
+fun PropertiesPanel(
+    state: EditorState,
+    modifier: Modifier = Modifier,
+    onPickTexture: (Boolean) -> Unit = {},
+) {
     val density = LocalDensity.current
 
     Row(
@@ -119,7 +139,7 @@ fun PropertiesPanel(state: EditorState, modifier: Modifier = Modifier) {
                 when (state.propertiesTab) {
                     PropertiesTab.OBJECT -> ObjectTab(state)
                     PropertiesTab.LAYER -> LayerTab(state)
-                    PropertiesTab.MATERIAL -> MaterialTab(state)
+                    PropertiesTab.MATERIAL -> MaterialTab(state, onPickTexture)
                     PropertiesTab.BRUSH -> BrushTab(state)
                     PropertiesTab.TOOL -> ToolTab(state)
                 }
@@ -218,8 +238,10 @@ private fun ObjectTab(state: EditorState) {
                     visible = obj.visible,
                     locked = obj.locked,
                     selected = obj.id == activeObject?.id,
+                    multiSelected = state.isObjectSelected(obj.id),
                     depth = row.depth,
                     onSelect = { state.selectObject(obj.id) },
+                    onToggleMultiSelect = { state.toggleObjectSelected(obj.id) },
                     onToggle = { state.toggleObjectCollapsed(obj.id) },
                     onToggleVisible = { state.toggleObjectVisible(obj.id) },
                     onToggleLocked = { state.toggleObjectLocked(obj.id) },
@@ -697,7 +719,7 @@ private fun LayerTab(state: EditorState) {
 }
 
 @Composable
-private fun MaterialTab(state: EditorState) {
+private fun MaterialTab(state: EditorState, onPickTexture: (Boolean) -> Unit) {
     val material = state.activeMaterial()
     var renameTarget by remember { mutableStateOf<RenameTarget?>(null) }
     var addSlotOpen by remember { mutableStateOf(false) }
@@ -836,7 +858,7 @@ private fun MaterialTab(state: EditorState) {
             Spacer(modifier = Modifier.weight(1f))
             Box {
                 SmallAction("Specials") { specialsOpen = true }
-                CosmosDropdown(specialsOpen, { specialsOpen = false }, width = 210) {
+                CosmosDropdown(specialsOpen, { specialsOpen = false }, width = 240) {
                     MenuRow("Show All", onClick = { specialsOpen = false; state.showAllMaterials() })
                     MenuRow("Hide Others", onClick = { specialsOpen = false; state.hideOtherMaterials() })
                     MenuSeparator()
@@ -844,6 +866,15 @@ private fun MaterialTab(state: EditorState) {
                     MenuRow("Unlock All", onClick = { specialsOpen = false; state.unlockAllMaterials() })
                     MenuRow("Lock Unselected", onClick = { specialsOpen = false; state.lockUnselectedMaterials() })
                     MenuRow("Lock Unused", onClick = { specialsOpen = false; state.lockUnusedMaterials() })
+                    MenuSeparator()
+                    MenuRow(
+                        label = "Copy Material to Selected",
+                        onClick = { specialsOpen = false; state.copyActiveMaterialToSelected() },
+                    )
+                    MenuRow(
+                        label = "Copy All Materials to Selected",
+                        onClick = { specialsOpen = false; state.copyAllMaterialsToSelected() },
+                    )
                     MenuSeparator()
                     MenuRow("Remove Unused Slots", onClick = { specialsOpen = false; state.removeUnusedMaterialSlots() })
                 }
@@ -857,20 +888,32 @@ private fun MaterialTab(state: EditorState) {
                 color = Blender.textFaint,
             )
         } else {
-            for (materialId in slots) {
-                val slotMaterial = state.document.material(materialId) ?: continue
+            for ((slotIndex, materialId) in slots.withIndex()) {
+                val slotMaterial = state.activeSlotMaterial(slotIndex) ?: continue
                 MaterialSlotRow(
                     material = slotMaterial,
-                    selected = materialId == state.activeMaterialId,
+                    selected = materialId == state.activeMaterialId && slotIndex == activeSlot,
                     onSelect = { state.selectMaterial(materialId) },
-                    onToggleOnion = { state.setMaterialShowInOnion(materialId, !slotMaterial.showInOnion) },
-                    onToggleVisible = { state.setMaterialVisible(materialId, !slotMaterial.visible) },
-                    onToggleLock = { state.setMaterialLocked(materialId, !slotMaterial.locked) },
+                    onToggleOnion = { state.setSlotShowInOnion(slotIndex, !slotMaterial.showInOnion) },
+                    onToggleVisible = { state.setSlotVisible(slotIndex, !slotMaterial.visible) },
+                    onToggleLock = { state.setSlotLocked(slotIndex, !slotMaterial.locked) },
                 )
+            }
+            val effective = state.activeEffectiveMaterial()
+            if (activeSlot >= 0 && effective != null) {
+                PropertyRow("Slot Blend") {
+                    ChoiceField(
+                        value = effective.blend.name.lowercase().replaceFirstChar { it.uppercase() },
+                        options = MaterialBlend.values().map { it.name.lowercase().replaceFirstChar { c -> c.uppercase() } },
+                        onPick = { index ->
+                            state.setSlotBlend(activeSlot, MaterialBlend.values()[index])
+                        },
+                    )
+                }
             }
         }
         Text(
-            text = "Each stroke stores a slot index. Editing a shared material updates every object using this slot.",
+            text = "Slot eye/lock/ghost overrides apply only to ${state.activeMaterialObjectName().ifBlank { "this object" }}; shared material data stays untouched. Selected objects: ${state.selectedObjectIds.size}. Use the object checkbox in the Outliner to multi-select for Copy to Selected.",
             fontSize = 9.sp,
             color = Blender.textFaint,
             modifier = Modifier.padding(top = 3.dp),
@@ -908,6 +951,17 @@ private fun MaterialTab(state: EditorState) {
                     )
                 }
                 if (material.lineType != LineType.LINE) {
+                    PropertyRow("Placement") {
+                        ChoiceField(
+                            value = material.lineTypeParams.placement.label,
+                            options = LinePlacement.values().map { it.label },
+                            onPick = { index ->
+                                state.updateActiveMaterial {
+                                    it.copy(lineTypeParams = it.lineTypeParams.copy(placement = LinePlacement.values()[index]))
+                                }
+                            },
+                        )
+                    }
                     PropertyRow("Dot Size") {
                         NumberField(
                             value = material.lineTypeParams.dotSize,
@@ -923,19 +977,64 @@ private fun MaterialTab(state: EditorState) {
                             decimals = 2,
                         )
                     }
-                    PropertyRow("Spacing") {
-                        NumberField(
-                            value = material.lineTypeParams.spacing,
-                            onChange = { value ->
+                    if (material.lineTypeParams.placement == LinePlacement.RADIUS) {
+                        PropertyRow("Spacing") {
+                            NumberField(
+                                value = material.lineTypeParams.spacing,
+                                onChange = { value ->
+                                    state.updateActiveMaterial {
+                                        it.copy(lineTypeParams = it.lineTypeParams.withSpacing(value))
+                                    }
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                                min = 0.5f,
+                                max = 10f,
+                                step = 0.1f,
+                                decimals = 2,
+                            )
+                        }
+                    } else if (material.lineTypeParams.placement == LinePlacement.COUNT) {
+                        PropertyRow("Count") {
+                            NumberField(
+                                value = material.lineTypeParams.count.toFloat(),
+                                onChange = { value ->
+                                    state.updateActiveMaterial {
+                                        it.copy(lineTypeParams = it.lineTypeParams.withCount(value.toInt()))
+                                    }
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                                min = 1f,
+                                max = 200f,
+                                step = 1f,
+                                decimals = 0,
+                            )
+                        }
+                    } else {
+                        PropertyRow("Density") {
+                            NumberField(
+                                value = material.lineTypeParams.density,
+                                onChange = { value ->
+                                    state.updateActiveMaterial {
+                                        it.copy(lineTypeParams = it.lineTypeParams.withDensity(value))
+                                    }
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                                min = 0.1f,
+                                max = 200f,
+                                step = 1f,
+                                decimals = 1,
+                            )
+                        }
+                    }
+                    PropertyRow("Alignment") {
+                        ChoiceField(
+                            value = material.strokeAlignment.label,
+                            options = LineAlignment.values().map { it.label },
+                            onPick = { index ->
                                 state.updateActiveMaterial {
-                                    it.copy(lineTypeParams = it.lineTypeParams.withSpacing(value))
+                                    it.copy(strokeAlignment = LineAlignment.values()[index])
                                 }
                             },
-                            modifier = Modifier.fillMaxWidth(),
-                            min = 0.5f,
-                            max = 10f,
-                            step = 0.1f,
-                            decimals = 2,
                         )
                     }
                     if (material.lineType == LineType.SQUARES) {
@@ -958,6 +1057,49 @@ private fun MaterialTab(state: EditorState) {
                     }
                 }
                 Spacer(modifier = Modifier.height(3.dp))
+                PropertyRow("Style") {
+                    ChoiceField(
+                        value = material.strokeStyle.label,
+                        options = StrokeSurfaceStyle.values().map { it.label },
+                        onPick = { index ->
+                            state.updateActiveMaterial { it.copy(strokeStyle = StrokeSurfaceStyle.values()[index]) }
+                        },
+                    )
+                }
+                if (material.strokeStyle == StrokeSurfaceStyle.TEXTURE) {
+                    TexturePathRow(
+                        label = "Image",
+                        path = material.strokeTexturePath,
+                        onPick = { onPickTexture(false) },
+                        onClear = { state.setStrokeTexture(null) },
+                    )
+                    PropertyRow("Blend") {
+                        NumberField(
+                            value = material.strokeTextureBlend,
+                            onChange = { value ->
+                                state.updateActiveMaterial { it.copy(strokeTextureBlend = value.coerceIn(0f, 1f)) }
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                            min = 0f,
+                            max = 1f,
+                            step = 0.05f,
+                            decimals = 2,
+                        )
+                    }
+                    PropertyRow("UV Factor") {
+                        NumberField(
+                            value = material.strokeUvFactor,
+                            onChange = { value ->
+                                state.updateActiveMaterial { it.copy(strokeUvFactor = value.coerceIn(0.01f, 20f)) }
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                            min = 0.01f,
+                            max = 20f,
+                            step = 0.1f,
+                            decimals = 2,
+                        )
+                    }
+                }
                 ColorField(
                     label = "Base Color",
                     color = material.strokeColorArgb,
@@ -979,6 +1121,26 @@ private fun MaterialTab(state: EditorState) {
                         decimals = 2,
                     )
                 }
+                PropertyRow("Blend") {
+                    ChoiceField(
+                        value = material.blend.name.lowercase().replaceFirstChar { it.uppercase() },
+                        options = MaterialBlend.values().map { it.name.lowercase().replaceFirstChar { c -> c.uppercase() } },
+                        onPick = { index ->
+                            state.updateActiveMaterial { it.copy(blend = MaterialBlend.values()[index]) }
+                        },
+                    )
+                }
+                CheckRow("Holdout", material.strokeHoldout) {
+                    state.updateActiveMaterial { it.copy(strokeHoldout = !it.strokeHoldout) }
+                }
+                CheckRow("Self Overlap", material.selfOverlap) {
+                    state.updateActiveMaterial { it.copy(selfOverlap = !it.selfOverlap) }
+                }
+                Spacer(modifier = Modifier.height(4.dp))
+                SectionHeader("Randomize")
+                RandomizeFields(material.strokeRandomize) { updated ->
+                    state.updateActiveMaterial { it.copy(strokeRandomize = updated) }
+                }
             }
             Spacer(modifier = Modifier.height(4.dp))
             MaterialPanel(
@@ -986,14 +1148,128 @@ private fun MaterialTab(state: EditorState) {
                 checked = material.fillEnabled,
                 onToggle = { state.setActiveMaterialFillEnabled(!material.fillEnabled) },
             ) {
-                ColorField(
-                    label = "Base Color",
-                    color = material.fillColorArgb,
-                    onChange = { c -> state.updateActiveMaterialColor { it.copy(fillColorArgb = c) } },
-                    modifier = Modifier.fillMaxWidth(),
-                    onChangeEnd = { state.endColorEdit() },
-                )
-                Spacer(modifier = Modifier.height(4.dp))
+                PropertyRow("Style") {
+                    ChoiceField(
+                        value = material.fillStyle.label,
+                        options = FillStyle.values().map { it.label },
+                        onPick = { index ->
+                            state.updateActiveMaterial { it.copy(fillStyle = FillStyle.values()[index]) }
+                        },
+                    )
+                }
+                when (material.fillStyle) {
+                    FillStyle.SOLID -> {
+                        ColorField(
+                            label = "Base Color",
+                            color = material.fillColorArgb,
+                            onChange = { c -> state.updateActiveMaterialColor { it.copy(fillColorArgb = c) } },
+                            modifier = Modifier.fillMaxWidth(),
+                            onChangeEnd = { state.endColorEdit() },
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                    }
+                    FillStyle.GRADIENT -> {
+                        PropertyRow("Gradient Type") {
+                            ChoiceField(
+                                value = material.fillGradientType.label,
+                                options = GradientType.values().map { it.label },
+                                onPick = { index ->
+                                    state.updateActiveMaterial { it.copy(fillGradientType = GradientType.values()[index]) }
+                                },
+                            )
+                        }
+                        SectionHeader("Color Ramp")
+                        val stops = material.fillGradientStops
+                        for ((i, stop) in stops.withIndex()) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                            ) {
+                                Text(
+                                    text = "#${i + 1}",
+                                    fontSize = 10.sp,
+                                    color = Blender.textDim,
+                                    modifier = Modifier.width(20.dp),
+                                )
+                                NumberField(
+                                    value = stop.position,
+                                    onChange = { pos ->
+                                        state.setFillGradientStops(
+                                            stops.mapIndexed { idx, item ->
+                                                if (idx == i) GradientStop(pos.coerceIn(0f, 1f), item.colorArgb) else item
+                                            },
+                                        )
+                                    },
+                                    modifier = Modifier.weight(0.6f),
+                                    min = 0f,
+                                    max = 1f,
+                                    step = 0.05f,
+                                    decimals = 2,
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .size(width = 52.dp, height = 22.dp)
+                                        .background(Color(stop.colorArgb), RoundedCornerShape(3.dp))
+                                        .border(1.dp, Blender.border, RoundedCornerShape(3.dp)),
+                                )
+                                if (stops.size > 2) {
+                                    SmallAction("×") {
+                                        state.setFillGradientStops(stops.filterIndexed { idx, _ -> idx != i })
+                                    }
+                                }
+                            }
+                            ColorField(
+                                label = "Stop ${i + 1} Color",
+                                color = stop.colorArgb,
+                                onChange = { c ->
+                                    state.setFillGradientStops(
+                                        stops.mapIndexed { idx, item ->
+                                            if (idx == i) GradientStop(item.position, c) else item
+                                        },
+                                    )
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            Spacer(modifier = Modifier.height(3.dp))
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            SmallAction("Add Stop") {
+                                val last = stops.lastOrNull()
+                                val prev = stops.dropLast(1).lastOrNull()
+                                val pos = if (last != null && prev != null) (last.position + prev.position) * 0.5f else 0.5f
+                                state.setFillGradientStops((stops + GradientStop(pos.coerceIn(0f, 1f), last?.colorArgb ?: 0xFFFFFFFF.toInt())).sortedBy { it.position })
+                            }
+                            SmallAction("Flip Color Ramp") {
+                                state.setFillGradientStops(flippedGradientStops(stops))
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(4.dp))
+                    }
+                    FillStyle.TEXTURE -> {
+                        TexturePathRow(
+                            label = "Image",
+                            path = material.fillTexturePath,
+                            onPick = { onPickTexture(true) },
+                            onClear = { state.setFillTexture(null) },
+                        )
+                        PropertyRow("Blend") {
+                            NumberField(
+                                value = material.fillTextureBlend,
+                                onChange = { value ->
+                                    state.updateActiveMaterial { it.copy(fillTextureBlend = value.coerceIn(0f, 1f)) }
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                                min = 0f,
+                                max = 1f,
+                                step = 0.05f,
+                                decimals = 2,
+                            )
+                        }
+                        CheckRow("Clip Image Texture", material.fillClipTexture) {
+                            state.updateActiveMaterial { it.copy(fillClipTexture = !it.fillClipTexture) }
+                        }
+                    }
+                }
                 PropertyRow("Opacity") {
                     NumberField(
                         value = material.fillAlpha,
@@ -1007,8 +1283,57 @@ private fun MaterialTab(state: EditorState) {
                         decimals = 2,
                     )
                 }
+                CheckRow("Holdout", material.fillHoldout) {
+                    state.updateActiveMaterial { it.copy(fillHoldout = !it.fillHoldout) }
+                }
+                SectionHeader("Mapping")
+                val mapping = material.fillMapping
+                fun setMapping(m: FillMapping) {
+                    state.updateActiveMaterial { it.copy(fillMapping = m) }
+                }
+                PropertyRow("Location X") {
+                    NumberField(
+                        value = mapping.locationX,
+                        onChange = { setMapping(mapping.copy(locationX = it)) },
+                        modifier = Modifier.fillMaxWidth(),
+                        min = -10f, max = 10f, step = 0.05f, decimals = 2,
+                    )
+                }
+                PropertyRow("Location Y") {
+                    NumberField(
+                        value = mapping.locationY,
+                        onChange = { setMapping(mapping.copy(locationY = it)) },
+                        modifier = Modifier.fillMaxWidth(),
+                        min = -10f, max = 10f, step = 0.05f, decimals = 2,
+                    )
+                }
+                PropertyRow("Rotation") {
+                    NumberField(
+                        value = mapping.rotationDeg,
+                        onChange = { setMapping(mapping.copy(rotationDeg = it)) },
+                        modifier = Modifier.fillMaxWidth(),
+                        min = -360f, max = 360f, step = 5f, decimals = 0,
+                        suffix = "°",
+                    )
+                }
+                PropertyRow("Scale X") {
+                    NumberField(
+                        value = mapping.scaleX,
+                        onChange = { setMapping(mapping.copy(scaleX = it.coerceIn(0.01f, 20f))) },
+                        modifier = Modifier.fillMaxWidth(),
+                        min = 0.01f, max = 20f, step = 0.1f, decimals = 2,
+                    )
+                }
+                PropertyRow("Scale Y") {
+                    NumberField(
+                        value = mapping.scaleY,
+                        onChange = { setMapping(mapping.copy(scaleY = it.coerceIn(0.01f, 20f))) },
+                        modifier = Modifier.fillMaxWidth(),
+                        min = 0.01f, max = 20f, step = 0.1f, decimals = 2,
+                    )
+                }
                 Text(
-                    text = "Fill only affects regions defined by closed strokes.",
+                    text = "Fill only affects regions defined by closed strokes. Gradient/Texture mapping is centered on the fill bounds.",
                     fontSize = 9.sp,
                     color = Blender.textFaint,
                 )
@@ -1081,6 +1406,96 @@ private fun MaterialTab(state: EditorState) {
                 target.apply(name)
                 renameTarget = null
             },
+        )
+    }
+}
+
+@Composable
+private fun TexturePathRow(
+    label: String,
+    path: String?,
+    onPick: () -> Unit,
+    onClear: () -> Unit,
+) {
+    Column(modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth().height(24.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Text(text = label, fontSize = 12.sp, color = Blender.text, modifier = Modifier.weight(1f))
+            SmallAction(if (path == null) "Pick Image" else "Replace", onClick = onPick)
+            if (path != null) SmallAction("Clear", onClick = onClear)
+        }
+        Text(
+            text = path?.substringAfterLast('/') ?: "No image selected",
+            fontSize = 9.sp,
+            color = Blender.textFaint,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
+private fun RandomizeFields(
+    randomize: StrokeRandomize,
+    onChange: (StrokeRandomize) -> Unit,
+) {
+    PropertyRow("Size") {
+        NumberField(
+            value = randomize.size,
+            onChange = { onChange(randomize.withSize(it)) },
+            modifier = Modifier.fillMaxWidth(),
+            min = 0f, max = 1f, step = 0.05f, decimals = 2,
+        )
+    }
+    PropertyRow("Strength") {
+        NumberField(
+            value = randomize.strength,
+            onChange = { onChange(randomize.withStrength(it)) },
+            modifier = Modifier.fillMaxWidth(),
+            min = 0f, max = 1f, step = 0.05f, decimals = 2,
+        )
+    }
+    PropertyRow("Rotation") {
+        NumberField(
+            value = randomize.rotation,
+            onChange = { onChange(randomize.withRotation(it)) },
+            modifier = Modifier.fillMaxWidth(),
+            min = 0f, max = 1f, step = 0.05f, decimals = 2,
+        )
+    }
+    PropertyRow("Hue") {
+        NumberField(
+            value = randomize.hue,
+            onChange = { onChange(randomize.withHue(it)) },
+            modifier = Modifier.fillMaxWidth(),
+            min = 0f, max = 1f, step = 0.05f, decimals = 2,
+        )
+    }
+    PropertyRow("Saturation") {
+        NumberField(
+            value = randomize.saturation,
+            onChange = { onChange(randomize.withSaturation(it)) },
+            modifier = Modifier.fillMaxWidth(),
+            min = 0f, max = 1f, step = 0.05f, decimals = 2,
+        )
+    }
+    PropertyRow("Value") {
+        NumberField(
+            value = randomize.value,
+            onChange = { onChange(randomize.withValue(it)) },
+            modifier = Modifier.fillMaxWidth(),
+            min = 0f, max = 1f, step = 0.05f, decimals = 2,
+        )
+    }
+    PropertyRow("Noise Scale") {
+        NumberField(
+            value = randomize.noiseScale,
+            onChange = { onChange(randomize.withNoiseScale(it)) },
+            modifier = Modifier.fillMaxWidth(),
+            min = 0.01f, max = 50f, step = 0.1f, decimals = 2,
         )
     }
 }
@@ -1413,21 +1828,167 @@ private fun ToolTab(state: EditorState) {
         }
 
         Tool.FILL -> {
+            val settings = state.fillSettings
+            SectionHeader("Brush")
+            PropertyRow("Direction") {
+                ChoiceField(
+                    value = settings.direction.label,
+                    options = FillDirection.values().map { it.label },
+                    onPick = { index ->
+                        state.updateFillSettings { it.withDirection(FillDirection.values()[index]) }
+                    },
+                )
+            }
+            PropertyRow("Solver") {
+                ChoiceField(
+                    value = settings.solver.label,
+                    options = FillSolver.values().map { it.label },
+                    onPick = { index ->
+                        state.updateFillSettings { it.withSolver(FillSolver.values()[index]) }
+                    },
+                )
+            }
+            PropertyRow("Size") {
+                NumberField(
+                    value = settings.size,
+                    onChange = { value -> state.updateFillSettings { it.withSize(value) } },
+                    modifier = Modifier.fillMaxWidth(),
+                    min = 1f, max = 2000f, step = 1f, decimals = 1,
+                )
+            }
+            PropertyRow("Size Unit") {
+                ChoiceField(
+                    value = settings.sizeUnit.label,
+                    options = FillUnit.values().map { it.label },
+                    onPick = { index ->
+                        state.updateFillSettings { it.copy(sizeUnit = FillUnit.values()[index]) }
+                    },
+                )
+            }
+            PropertyRow("Precision") {
+                NumberField(
+                    value = settings.precision.toFloat(),
+                    onChange = { value -> state.updateFillSettings { it.withPrecision(value.toInt()) } },
+                    modifier = Modifier.fillMaxWidth(),
+                    min = 64f, max = 1024f, step = 16f, decimals = 0,
+                    suffix = " px",
+                )
+            }
+            PropertyRow("Dilate / Contract") {
+                NumberField(
+                    value = settings.dilateContract.toFloat(),
+                    onChange = { value -> state.updateFillSettings { it.withDilateContract(value.toInt()) } },
+                    modifier = Modifier.fillMaxWidth(),
+                    min = -20f, max = 20f, step = 1f, decimals = 0,
+                    suffix = " px",
+                )
+            }
+            PropertyRow("Thickness") {
+                NumberField(
+                    value = settings.thickness,
+                    onChange = { value -> state.updateFillSettings { it.withThickness(value) } },
+                    modifier = Modifier.fillMaxWidth(),
+                    min = 0.1f, max = 10f, step = 0.1f, decimals = 2,
+                    suffix = " px",
+                )
+            }
+            PropertyRow("Simplify") {
+                NumberField(
+                    value = settings.simplify,
+                    onChange = { value -> state.updateFillSettings { it.withSimplify(value) } },
+                    modifier = Modifier.fillMaxWidth(),
+                    min = 0f, max = 1f, step = 0.05f, decimals = 2,
+                    suffix = " px",
+                )
+            }
+
+            SectionHeader("Boundary")
+            PropertyRow("Boundary") {
+                ChoiceField(
+                    value = settings.boundary.label,
+                    options = FillBoundary.values().map { it.label },
+                    onPick = { index ->
+                        state.updateFillSettings { it.copy(boundary = FillBoundary.values()[index]) }
+                    },
+                )
+            }
+            CheckRow("Show Lines", settings.showLines) {
+                state.updateFillSettings { it.copy(showLines = !it.showLines) }
+            }
+            PropertyRow("Layers") {
+                ChoiceField(
+                    value = settings.layers.label,
+                    options = FillLayers.values().map { it.label },
+                    onPick = { index ->
+                        state.updateFillSettings { it.copy(layers = FillLayers.values()[index]) }
+                    },
+                )
+            }
+            CheckRow("Ignore Transparent", settings.ignoreTransparent) {
+                state.updateFillSettings { it.copy(ignoreTransparent = !it.ignoreTransparent) }
+            }
+            PropertyRow("Opacity Threshold") {
+                NumberField(
+                    value = settings.ignoreTransparentThreshold,
+                    onChange = { value -> state.updateFillSettings { it.withIgnoreTransparentThreshold(value) } },
+                    modifier = Modifier.fillMaxWidth(),
+                    min = 0f, max = 1f, step = 0.05f, decimals = 2,
+                )
+            }
+            CheckRow("Limit to Viewport", settings.limitToViewport) {
+                state.updateFillSettings { it.copy(limitToViewport = !it.limitToViewport) }
+            }
+            CheckRow("Auto-Remove Fill Guides", settings.autoRemoveFillGuides) {
+                state.updateFillSettings { it.copy(autoRemoveFillGuides = !it.autoRemoveFillGuides) }
+            }
+
+            SectionHeader("Gaps")
+            CheckRow("Internal Gaps", settings.internalGaps) {
+                state.updateFillSettings { it.copy(internalGaps = !it.internalGaps) }
+            }
+            PropertyRow("Detection Factor") {
+                NumberField(
+                    value = settings.detectionFactor,
+                    onChange = { value -> state.updateFillSettings { it.withDetectionFactor(value) } },
+                    modifier = Modifier.fillMaxWidth(),
+                    min = 0.1f, max = 4f, step = 0.05f, decimals = 2,
+                )
+            }
             PropertyRow("Gap Close") {
                 NumberField(
                     value = state.fillGap,
                     onChange = { state.fillGap = it },
                     modifier = Modifier.fillMaxWidth(),
-                    min = 0f,
-                    max = 40f,
-                    step = 1f,
-                    decimals = 1,
+                    min = 0f, max = 500f, step = 1f, decimals = 1,
                     suffix = " px",
                 )
             }
+            PropertyRow("Mode") {
+                ChoiceField(
+                    value = settings.gapMode.label,
+                    options = GapClosureMode.values().map { it.label },
+                    onPick = { index ->
+                        state.updateFillSettings { it.copy(gapMode = GapClosureMode.values()[index]) }
+                    },
+                )
+            }
+            CheckRow("Visual Aids", settings.showGapAids) {
+                state.updateFillSettings { it.copy(showGapAids = !it.showGapAids) }
+            }
+            CheckRow("Strokes Collision", settings.strokesCollision) {
+                state.updateFillSettings { it.copy(strokesCollision = !it.strokesCollision) }
+            }
+
+            SectionHeader("Fill Guides")
+            CheckRow("Add Guide on Drag", state.fillGuideMode) {
+                state.fillGuideMode = !state.fillGuideMode
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                SmallAction("Remove Guides") { state.removeFillGuides() }
+            }
             Spacer(modifier = Modifier.height(4.dp))
             Text(
-                text = "Drag to preview the region under the cursor; release to fill it. Gap Close bridges small breaks in open outlines; closed shapes still fill straight from their outline.",
+                text = "Tap a closed region to fill it, or drag across several enclosed regions to fill them together without internal borders. Fill Guide mode replaces Alt+LMB: drag with it enabled to add an auxiliary boundary line. Gap Close bridges breaks; Detection Factor controls how small a gap is accepted; Radius connects nearest open ends and Extend extends ends along their direction. Visual Aids draws the temporary bridge lines. Direction Inverted fills outside boundaries.",
                 fontSize = 10.sp,
                 color = Blender.textFaint,
             )
@@ -1893,8 +2454,10 @@ private fun GpObjectRow(
     visible: Boolean,
     locked: Boolean,
     selected: Boolean,
+    multiSelected: Boolean,
     depth: Int,
     onSelect: () -> Unit,
+    onToggleMultiSelect: () -> Unit,
     onToggle: () -> Unit,
     onToggleVisible: () -> Unit,
     onToggleLocked: () -> Unit,
@@ -1922,6 +2485,21 @@ private fun GpObjectRow(
                 modifier = Modifier.size(11.dp).rotate(if (collapsed) -90f else 0f),
                 tint = if (selected) Blender.accentText else Blender.textDim,
             )
+        }
+        Box(
+            modifier = Modifier
+                .size(14.dp)
+                .background(
+                    if (multiSelected) Blender.accent else Blender.field,
+                    RoundedCornerShape(2.dp),
+                )
+                .border(1.dp, Blender.border, RoundedCornerShape(2.dp))
+                .clickable(onClick = onToggleMultiSelect),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (multiSelected) {
+                CosmosIcon(Glyph.CHECK, modifier = Modifier.size(9.dp), tint = Blender.accentText)
+            }
         }
         Text(
             text = name,

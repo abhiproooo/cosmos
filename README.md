@@ -40,9 +40,9 @@ gradle :app:assembleDebug
 - [x] Stroke model, ribbon tessellation, skinning maths (unit tested)
 - [x] GLES 3.0 renderer with cached meshes and analytic edge antialiasing
 - [x] Pressure-aware stylus drawing, pan/zoom, undo/redo
-- [x] Materials with independent stroke/fill, line types, visibility and lock
+- [x] Blender 5.3 Material Surface: Stroke/Fill Solid/Gradient/Texture, Color Ramp, mapping, holdout, clipping, randomize, pass index, per-slot overrides, Specials and isolate
 - [x] Shared materials with per-object ordered slots and collection Materials roll-up
-- [x] Closed-loop fills and Fill tool
+- [x] Closed-loop fills and Blender 5.3 Fill tool (click/drag multi-region, Delaunay/Pixel, inverted, gaps, guides, dilate/contract, viewport limit)
 - [x] Blender-style chrome, tool rail, properties panel and dope sheet
 - [x] 17 canvas tools: Cursor, Select (4), Brush, Erase, Fill, Trim, Carver, Shape (5), Eyedropper, Interpolate
 - [x] Layer drawing keys and dope-sheet keys (filled diamonds, breakdowns as outlines)

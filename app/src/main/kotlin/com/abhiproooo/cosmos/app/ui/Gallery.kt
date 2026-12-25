@@ -395,6 +395,7 @@ private fun buildThumbnail(document: Document): ThumbnailData? {
     layers@ for (layer in document.layers) {
         if (layer.isReference || !document.isLayerVisible(layer)) continue
         for (stroke in layer.drawingAt(1)) {
+            if (stroke.fillGuide) continue
             if (out.size >= 300) break@layers
             val material = document.materialFor(layer, stroke) ?: continue
             if (!material.visible) continue

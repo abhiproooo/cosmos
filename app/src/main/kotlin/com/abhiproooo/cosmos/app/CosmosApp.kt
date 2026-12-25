@@ -168,6 +168,9 @@ fun CosmosApp(state: EditorState) {
         }
     }
 
+    // Texture picker: true = Fill texture, false = Stroke texture.
+    var pendingTextureIsFill by remember { mutableStateOf<Boolean?>(null) }
+
     val importImage = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) {
             scope.launch {
@@ -177,6 +180,21 @@ fun CosmosApp(state: EditorState) {
                     state.addImageLayer(copied.first, rect[0], rect[1], rect[2], rect[3])
                 } else {
                     state.notice = "Could not read that image"
+                }
+            }
+        }
+    }
+
+    val pickTexture = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        val isFill = pendingTextureIsFill ?: false
+        pendingTextureIsFill = null
+        if (uri != null) {
+            scope.launch {
+                val copied = withContext(Dispatchers.IO) { copyReference(context, uri) }
+                if (copied != null) {
+                    if (isFill) state.setFillTexture(copied.first) else state.setStrokeTexture(copied.first)
+                } else {
+                    state.notice = "Could not read that texture image"
                 }
             }
         }
@@ -243,7 +261,13 @@ fun CosmosApp(state: EditorState) {
             }
 
             if (!state.fullCanvas && state.propertiesVisible) {
-                PropertiesPanel(state)
+                PropertiesPanel(
+                    state = state,
+                    onPickTexture = { isFill ->
+                        pendingTextureIsFill = isFill
+                        pickTexture.launch("image/*")
+                    },
+                )
             }
         }
 
@@ -310,30 +334,48 @@ fun CosmosApp(state: EditorState) {
 @Composable
 private fun SelectionOverlay(state: EditorState, worldToScreen: (Vec2) -> Vec2) {
     val polygon = state.marquee
+    val previewRegions = state.fillPreviewRegions
     val fillPreview = state.fillPreview
     val fillLoop = state.fillLoop
-    if (polygon == null && fillPreview == null && fillLoop.isEmpty()) return
+    val gapAids = state.fillGapAids
+    val guides = state.activeLayer()?.let { layer ->
+        state.strokesOf(layer).filter { it.fillGuide }
+    } ?: emptyList()
+    if (polygon == null && previewRegions.isEmpty() && fillPreview == null &&
+        fillLoop.isEmpty() && gapAids.isEmpty() && guides.isEmpty()
+    ) return
     val cutting = state.activeTool == Tool.TRIM || state.activeTool == Tool.CARVER
     Canvas(modifier = Modifier.fillMaxSize()) {
-        if (fillPreview != null && fillPreview.size >= 2) {
+        fun drawWorldLoop(points: List<Vec2>, color: Color, dash: Boolean = true) {
+            if (points.size < 2) return
             val path = Path()
-            val first = worldToScreen(fillPreview[0])
+            val first = worldToScreen(points[0])
             path.moveTo(first.x, first.y)
-            for (i in 1 until fillPreview.size) {
-                val p = worldToScreen(fillPreview[i])
+            for (i in 1 until points.size) {
+                val p = worldToScreen(points[i])
                 path.lineTo(p.x, p.y)
             }
             path.close()
             drawPath(
                 path = path,
-                color = Blender.accentLight,
+                color = color,
                 style = Stroke(
                     width = 1.4.dp.toPx(),
-                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(5f, 4f)),
+                    pathEffect = if (dash) PathEffect.dashPathEffect(floatArrayOf(5f, 4f)) else null,
                 ),
             )
         }
-        // Free loop fill preview: the loop the user is drawing with Fill.
+        if (previewRegions.isNotEmpty()) {
+            for (region in previewRegions) {
+                drawWorldLoop(region.outer, Blender.accentLight)
+                for (hole in region.holes) {
+                    drawWorldLoop(hole, Blender.warning)
+                }
+            }
+        } else if (fillPreview != null && fillPreview.size >= 2) {
+            drawWorldLoop(fillPreview, Blender.accentLight)
+        }
+        // Drag path being traced with the Fill tool (one seed per region).
         if (fillLoop.size >= 2) {
             val path = Path()
             val first = worldToScreen(fillLoop[0])
@@ -348,6 +390,37 @@ private fun SelectionOverlay(state: EditorState, worldToScreen: (Vec2) -> Vec2) 
                 style = Stroke(
                     width = 1.4.dp.toPx(),
                     pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 4f)),
+                ),
+            )
+        }
+        // Gap closure visual aids (temporary bridges/extension lines).
+        for ((a, b) in gapAids) {
+            val sa = worldToScreen(a)
+            val sb = worldToScreen(b)
+            drawLine(
+                color = Color(0xFF4FC3F7),
+                start = sa,
+                end = sb,
+                strokeWidth = 1.6.dp.toPx(),
+                pathEffect = PathEffect.dashPathEffect(floatArrayOf(4f, 3f)),
+            )
+        }
+        // Fill Guide auxiliary strokes.
+        for (stroke in guides) {
+            val points = stroke.expandedPoints().map {
+                worldToScreen(Vec2(it.position.x, it.position.y))
+            }
+            if (points.size < 2) continue
+            val path = Path()
+            path.moveTo(points[0].x, points[0].y)
+            for (i in 1 until points.size) path.lineTo(points[i].x, points[i].y)
+            if (stroke.closed) path.close()
+            drawPath(
+                path = path,
+                color = Color(0xFF6A9FD8),
+                style = Stroke(
+                    width = 1.6.dp.toPx(),
+                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 4f)),
                 ),
             )
         }

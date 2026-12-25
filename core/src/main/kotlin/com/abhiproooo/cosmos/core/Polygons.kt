@@ -124,6 +124,54 @@ object Polygons {
         val center: Vec2 get() = Vec2((minX + maxX) * 0.5f, (minY + maxY) * 0.5f)
     }
 
+    /** Clips a ring to an axis-aligned rectangle (Sutherland–Hodgman). */
+    fun clipToRect(
+        ring: List<Vec2>,
+        minX: Float,
+        minY: Float,
+        maxX: Float,
+        maxY: Float,
+    ): List<Vec2> {
+        if (ring.size < 3 || minX >= maxX || minY >= maxY) return emptyList()
+        var poly = ring
+        fun clip(
+            inside: (Vec2) -> Boolean,
+            intersect: (Vec2, Vec2) -> Vec2,
+        ): List<Vec2> {
+            if (poly.isEmpty()) return poly
+            val out = ArrayList<Vec2>(poly.size + 2)
+            var prev = poly.last()
+            var prevIn = inside(prev)
+            for (cur in poly) {
+                val curIn = inside(cur)
+                if (curIn) {
+                    if (!prevIn) out.add(intersect(prev, cur))
+                    out.add(cur)
+                } else if (prevIn) {
+                    out.add(intersect(prev, cur))
+                }
+                prev = cur
+                prevIn = curIn
+            }
+            return cleanRing(out)
+        }
+        fun xAt(a: Vec2, b: Vec2, x: Float): Float =
+            if (abs(b.x - a.x) < 1e-9f) x else {
+                val t = ((x - a.x) / (b.x - a.x)).coerceIn(0f, 1f)
+                a.y + (b.y - a.y) * t
+            }
+        fun yAt(a: Vec2, b: Vec2, y: Float): Float =
+            if (abs(b.y - a.y) < 1e-9f) y else {
+                val t = ((y - a.y) / (b.y - a.y)).coerceIn(0f, 1f)
+                a.x + (b.x - a.x) * t
+            }
+        poly = clip({ it.x >= minX }) { a, b -> Vec2(minX, xAt(a, b, minX)) }
+        poly = clip({ it.x <= maxX }) { a, b -> Vec2(maxX, xAt(a, b, maxX)) }
+        poly = clip({ it.y >= minY }) { a, b -> Vec2(yAt(a, b, minY), minY) }
+        poly = clip({ it.y <= maxY }) { a, b -> Vec2(yAt(a, b, maxY), maxY) }
+        return if (poly.size >= 3 && abs(signedArea(poly)) > 1e-4f) poly else emptyList()
+    }
+
     /** Ramer–Douglas–Peucker polyline simplification (closed ring aware). */
     fun simplify(points: List<Vec2>, epsilon: Float): List<Vec2> {
         if (points.size < 3 || epsilon <= 0f) return points

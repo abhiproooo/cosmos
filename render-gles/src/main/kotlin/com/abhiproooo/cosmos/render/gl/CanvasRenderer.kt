@@ -1,8 +1,15 @@
 package com.abhiproooo.cosmos.render.gl
 
+import android.graphics.BitmapFactory
 import android.opengl.GLES30
+import android.opengl.GLUtils
 import com.abhiproooo.cosmos.core.Document
 import com.abhiproooo.cosmos.core.FillTessellator
+import com.abhiproooo.cosmos.core.FillStyle
+import com.abhiproooo.cosmos.core.StrokeSurfaceStyle
+import com.abhiproooo.cosmos.core.MaterialBlend
+import com.abhiproooo.cosmos.core.Polygons
+import com.abhiproooo.cosmos.core.fillVertexColor
 import com.abhiproooo.cosmos.core.Layer
 import com.abhiproooo.cosmos.core.LayerBlendMode
 import com.abhiproooo.cosmos.core.LayerMask
@@ -44,6 +51,17 @@ class CanvasRenderer {
     private var uUseMask = -1
     private var uViewport = -1
     private var uModel = -1
+    private var uUseTex = -1
+    private var uTex = -1
+    private var uTexBlend = -1
+    private var uTexClip = -1
+    private var uTexMode = -1
+    private var uTexU = -1
+    private var uTexV = -1
+    private var uTexUvFactor = -1
+
+    /** Material texture images keyed by file path; unit 1, separate from the mask on unit 0. */
+    private val materialTextures = HashMap<String, Int>()
 
     private data class StrokeKey(val hash: Int)
 
@@ -89,6 +107,14 @@ class CanvasRenderer {
         uUseMask = GLES30.glGetUniformLocation(program, "uUseMask")
         uViewport = GLES30.glGetUniformLocation(program, "uViewport")
         uModel = GLES30.glGetUniformLocation(program, "uModel")
+        uUseTex = GLES30.glGetUniformLocation(program, "uUseTex")
+        uTex = GLES30.glGetUniformLocation(program, "uTex")
+        uTexBlend = GLES30.glGetUniformLocation(program, "uTexBlend")
+        uTexClip = GLES30.glGetUniformLocation(program, "uTexClip")
+        uTexMode = GLES30.glGetUniformLocation(program, "uTexMode")
+        uTexU = GLES30.glGetUniformLocation(program, "uTexRowU")
+        uTexV = GLES30.glGetUniformLocation(program, "uTexRowV")
+        uTexUvFactor = GLES30.glGetUniformLocation(program, "uTexUvFactor")
         imageRenderer.onSurfaceCreated()
     }
 
@@ -120,6 +146,8 @@ class CanvasRenderer {
         GLES30.glUniformMatrix4fv(uViewProj, 1, false, viewProj, 0)
         GLES30.glUniformMatrix4fv(uBones, 1, false, identityBones, 0)
         GLES30.glUniform1i(uUseMask, 0)
+        GLES30.glUniform1i(uUseTex, 0)
+        GLES30.glUniform1i(uTexMode, 0)
         GLES30.glUniform2f(
             uViewport,
             viewportWidth.coerceAtLeast(1).toFloat(),
@@ -152,6 +180,7 @@ class CanvasRenderer {
                 GLES30.glUniform1f(uAlpha, 1f)
                 GLES30.glUniformMatrix4fv(uViewProj, 1, false, viewProj, 0)
                 GLES30.glUniformMatrix4fv(uBones, 1, false, identityBones, 0)
+                GLES30.glUniform1i(uUseTex, 0)
                 setInk(roughness = 0f, bleed = 0f, seed = 0f)
                 continue
             }
@@ -174,6 +203,7 @@ class CanvasRenderer {
                 GLES30.glUniform1i(uUseMask, 1)
             }
             for (stroke in layer.drawingAt(frame)) {
+                if (stroke.fillGuide) continue
                 val obj = document.gpObjectOf(layer)
                 if (obj == null) continue
                 val style = resolveStrokeStyle(document, obj, stroke, layer)
@@ -181,11 +211,17 @@ class CanvasRenderer {
                 if (!style.drawsAnything) continue
 
                 if (stroke.drawsFill(material)) {
-                    drawFill(stroke, style.fillColorArgb, layerAlpha * layer.fillOpacity)
+                    applyMaterialBlend(
+                        if (material.fillHoldout) MaterialBlend.ERASE else material.blend,
+                        layer.blendMode,
+                    )
+                    drawFill(stroke, material, style.fillColorArgb, layerAlpha * layer.fillOpacity)
+                    applyBlend(layer.blendMode)
                 }
                 if (!stroke.fillOnly && material.strokeEnabled) {
                     val width = max(stroke.settings.width, minWorldWidth)
                     if (stroke.id in selected) {
+                        applyBlend(layer.blendMode)
                         drawStroke(
                             stroke = stroke,
                             material = material,
@@ -196,6 +232,10 @@ class CanvasRenderer {
                         )
                     }
                     if (stroke.drawsOutline(material)) {
+                        applyMaterialBlend(
+                            if (material.strokeHoldout) MaterialBlend.ERASE else material.blend,
+                            layer.blendMode,
+                        )
                         drawStroke(
                             stroke = stroke,
                             material = material,
@@ -204,6 +244,7 @@ class CanvasRenderer {
                             highlight = false,
                             alpha = layerAlpha * layer.lineOpacity * stroke.settings.opacity,
                         )
+                        applyBlend(layer.blendMode)
                     }
                 }
             }
@@ -236,17 +277,28 @@ class CanvasRenderer {
                 val fillAlpha = layerAlpha * (activeLayer?.fillOpacity ?: 1f)
                 if (fillAlpha > 0.001f) {
                     val fill = activeFillMesh ?: StrokeMesh().also { activeFillMesh = it }
+                    val previewPoints = preview.expandedPoints()
+                    val previewBounds = Polygons.bounds(
+                        listOf(previewPoints.map { it.xy() }) + preview.holes.map { h -> h.map { it.xy() } },
+                    )
                     fill.upload(
                         FillTessellator.tessellate(
-                            preview.expandedPoints(),
+                            previewPoints,
                             style.fillColorArgb,
                             holes = preview.holes,
+                            colorAt = if (material.fillStyle == FillStyle.GRADIENT) {
+                                { point -> fillVertexColor(material, point, previewBounds, style.fillColorArgb) }
+                            } else {
+                                null
+                            },
                         ),
                         dynamic = true,
                     )
                     GLES30.glUniform1f(uAlpha, fillAlpha)
                     setInk(roughness = 0f, bleed = 0f, seed = 0f)
+                    applyMaterialTexture(material, isFill = true, bounds = previewBounds)
                     fill.draw()
+                    disableMaterialTexture()
                 }
             }
             if (preview.drawsOutline(material)) {
@@ -260,7 +312,9 @@ class CanvasRenderer {
                         bleed = if (material.lineType == LineType.LINE) preview.settings.bleed else 0f,
                         seed = seedFor(preview),
                     )
+                    applyMaterialTexture(material, isFill = false, bounds = null)
                     mesh.draw()
+                    disableMaterialTexture()
                 }
             }
         }
@@ -299,6 +353,26 @@ class CanvasRenderer {
         }
     }
 
+    /** Per-material blend (Stroke/Fill Blend + Holdout) layered over the layer blend. */
+    private fun applyMaterialBlend(materialBlend: MaterialBlend, layerMode: LayerBlendMode) {
+        if (materialBlend == MaterialBlend.NORMAL) {
+            applyBlend(layerMode)
+            return
+        }
+        GLES30.glBlendEquation(GLES30.GL_FUNC_ADD)
+        when (materialBlend) {
+            MaterialBlend.NORMAL -> applyBlend(layerMode)
+            MaterialBlend.MULTIPLY ->
+                GLES30.glBlendFunc(GLES30.GL_DST_COLOR, GLES30.GL_ONE_MINUS_SRC_ALPHA)
+            MaterialBlend.SCREEN ->
+                GLES30.glBlendFunc(GLES30.GL_SRC_ALPHA, GLES30.GL_ONE_MINUS_SRC_COLOR)
+            MaterialBlend.OVERLAY ->
+                GLES30.glBlendFunc(GLES30.GL_DST_COLOR, GLES30.GL_SRC_ALPHA)
+            MaterialBlend.ERASE ->
+                GLES30.glBlendFunc(GLES30.GL_ZERO, GLES30.GL_ONE_MINUS_SRC_ALPHA)
+        }
+    }
+
     /**
      * Draws the ghost drawings around the current one for one layer:
      * neighbouring keys are tinted (red before, green after) and faded,
@@ -321,13 +395,15 @@ class CanvasRenderer {
             val alpha = (base / level).coerceIn(0f, 1f)
             if (alpha <= 0.001f) continue
             val tint = if (ghost.offset < 0) onion.beforeColorArgb else onion.afterColorArgb
+            val obj = document.gpObjectOf(layer) ?: continue
             for (source in ghost.key.strokes) {
-                val material = document.materialFor(layer, source)
-                    ?: document.materials.firstOrNull() ?: continue
+                if (source.fillGuide) continue
+                val style = resolveStrokeStyle(document, obj, source, layer)
+                val material = style.material ?: continue
                 if (!material.visible || !material.showInOnion) continue
                 val stroke = source.copy(id = onionGhostId(source.id, ghost.offset < 0))
                 if (stroke.drawsFill(material)) {
-                    drawFill(stroke, tint, alpha * layer.fillOpacity)
+                    drawFill(stroke, material, tint, alpha * layer.fillOpacity)
                 }
                 if (stroke.drawsOutline(material)) {
                     drawStroke(
@@ -452,17 +528,27 @@ class CanvasRenderer {
         frame: Int,
         minWorldWidth: Float,
     ) {
+        val obj = document.gpObjectOf(maskLayer)
         for (stroke in maskLayer.drawingAt(frame)) {
-            val material = document.materialFor(maskLayer, stroke)
+            if (stroke.fillGuide) continue
+            val style = if (obj != null) {
+                resolveStrokeStyle(document, obj, stroke, maskLayer)
+            } else {
+                null
+            }
+            val material = style?.material ?: document.materialFor(maskLayer, stroke)
                 ?: document.materials.firstOrNull() ?: continue
+            if (!material.visible) continue
+            val fillColor = style?.fillColorArgb ?: material.fillColorArgb
+            val strokeColor = style?.strokeColorArgb ?: material.strokeColorArgb
             if (stroke.drawsFill(material)) {
-                drawFill(stroke, material.fillColorArgb, 1f)
+                drawFill(stroke, material, fillColor, 1f)
             }
             if (stroke.drawsOutline(material)) {
                 drawStroke(
                     stroke = stroke,
                     material = material,
-                    color = material.strokeColorArgb,
+                    color = strokeColor,
                     width = max(stroke.settings.width, minWorldWidth),
                     highlight = false,
                     alpha = 1f,
@@ -493,6 +579,10 @@ class CanvasRenderer {
         cursorMesh = null
         cursorKey = -1f
         releaseMaskTarget()
+        for (id in materialTextures.values) {
+            GLES30.glDeleteTextures(1, intArrayOf(id), 0)
+        }
+        materialTextures.clear()
         imageRenderer.release()
         if (program != 0) {
             GLES30.glDeleteProgram(program)
@@ -509,7 +599,12 @@ class CanvasRenderer {
         alpha: Float,
     ) {
         val key = StrokeKey(
-            geometryHash(stroke, width, color, material.lineType, material.lineTypeParams, highlight),
+            geometryHash(
+                stroke, width, color, material.lineType, material.lineTypeParams, highlight,
+                material.strokeAlignment, material.strokeRandomize,
+                material.strokeStyle, material.strokeTexturePath,
+                material.strokeTextureBlend, material.strokeUvFactor,
+            ),
         )
         val cached = strokeMeshes[stroke.id]
         val cachedMesh: StrokeMesh
@@ -542,29 +637,46 @@ class CanvasRenderer {
             bleed = if (material.lineType == LineType.LINE) stroke.settings.bleed else 0f,
             seed = seedFor(stroke),
         )
+        applyMaterialTexture(material, isFill = false, bounds = null)
         cachedMesh.draw()
+        disableMaterialTexture()
     }
 
-    private fun drawFill(stroke: Stroke, color: Int, alpha: Float) {
+    private fun drawFill(stroke: Stroke, material: Material, color: Int, alpha: Float) {
         if (alpha <= 0.001f) return
-        val key = FillKey(fillHash(stroke, color))
+        val key = FillKey(fillHash(stroke, material, color))
         val cached = fillMeshes[stroke.id]
+        val expanded = stroke.expandedPoints()
+        val bounds = Polygons.bounds(
+            listOf(expanded.map { it.xy() }) + stroke.holes.map { h -> h.map { it.xy() } },
+        )
+        fun build(): RibbonTessellator.MeshData {
+            val colorAt: ((com.abhiproooo.cosmos.core.Vec2) -> Int)? =
+                if (material.fillStyle == FillStyle.GRADIENT) {
+                    { point -> fillVertexColor(material, point, bounds, color) }
+                } else {
+                    null
+                }
+            return FillTessellator.tessellate(expanded, color, holes = stroke.holes, colorAt = colorAt)
+        }
         val cachedMesh: StrokeMesh
         if (cached == null) {
             val mesh = StrokeMesh()
-            mesh.upload(FillTessellator.tessellate(stroke.expandedPoints(), color, holes = stroke.holes))
+            mesh.upload(build())
             fillMeshes[stroke.id] = CachedFill(key, mesh)
             cachedMesh = mesh
         } else {
             if (cached.key != key) {
-                cached.mesh.upload(FillTessellator.tessellate(stroke.expandedPoints(), color, holes = stroke.holes))
+                cached.mesh.upload(build())
                 cached.key = key
             }
             cachedMesh = cached.mesh
         }
         GLES30.glUniform1f(uAlpha, alpha)
         setInk(roughness = 0f, bleed = 0f, seed = 0f)
+        applyMaterialTexture(material, isFill = true, bounds = bounds)
         cachedMesh.draw()
+        disableMaterialTexture()
     }
 
     /**
@@ -595,14 +707,35 @@ class CanvasRenderer {
         lineType: LineType,
         params: LineTypeParams,
         highlight: Boolean,
+        alignment: com.abhiproooo.cosmos.core.LineAlignment = com.abhiproooo.cosmos.core.LineAlignment.PATH,
+        randomize: com.abhiproooo.cosmos.core.StrokeRandomize = com.abhiproooo.cosmos.core.StrokeRandomize(),
+        strokeStyle: StrokeSurfaceStyle = StrokeSurfaceStyle.SOLID,
+        texturePath: String? = null,
+        textureBlend: Float = 1f,
+        uvFactor: Float = 1f,
     ): Int {
         var h = 17
+        h = 31 * h + alignment.ordinal
+        h = 31 * h + randomize.size.toRawBits()
+        h = 31 * h + randomize.strength.toRawBits()
+        h = 31 * h + randomize.rotation.toRawBits()
+        h = 31 * h + randomize.hue.toRawBits()
+        h = 31 * h + randomize.saturation.toRawBits()
+        h = 31 * h + randomize.value.toRawBits()
+        h = 31 * h + randomize.noiseScale.toRawBits()
+        h = 31 * h + strokeStyle.ordinal
+        h = 31 * h + (texturePath?.hashCode() ?: 0)
+        h = 31 * h + textureBlend.toRawBits()
+        h = 31 * h + uvFactor.toRawBits()
         h = 31 * h + width.toRawBits()
         h = 31 * h + color
         h = 31 * h + lineType.ordinal
         h = 31 * h + params.dotSize.toRawBits()
         h = 31 * h + params.spacing.toRawBits()
         h = 31 * h + params.squareRotationDeg.toRawBits()
+        h = 31 * h + params.placement.ordinal
+        h = 31 * h + params.count
+        h = 31 * h + params.density.toRawBits()
         h = 31 * h + if (highlight) 1 else 0
         h = 31 * h + if (stroke.closed) 1 else 0
         h = 31 * h + if (stroke.smooth) 1 else 0
@@ -620,9 +753,24 @@ class CanvasRenderer {
         return h
     }
 
-    private fun fillHash(stroke: Stroke, color: Int): Int {
+    private fun fillHash(stroke: Stroke, material: Material, color: Int): Int {
         var h = 19
         h = 31 * h + color
+        h = 31 * h + material.fillStyle.ordinal
+        h = 31 * h + material.fillGradientType.ordinal
+        h = 31 * h + material.fillAlpha.toRawBits()
+        h = 31 * h + (material.fillTexturePath?.hashCode() ?: 0)
+        h = 31 * h + material.fillTextureBlend.toRawBits()
+        h = 31 * h + if (material.fillClipTexture) 1 else 0
+        h = 31 * h + material.fillMapping.locationX.toRawBits()
+        h = 31 * h + material.fillMapping.locationY.toRawBits()
+        h = 31 * h + material.fillMapping.rotationDeg.toRawBits()
+        h = 31 * h + material.fillMapping.scaleX.toRawBits()
+        h = 31 * h + material.fillMapping.scaleY.toRawBits()
+        for (stop in material.fillGradientStops) {
+            h = 31 * h + stop.position.toRawBits()
+            h = 31 * h + stop.colorArgb
+        }
         h = 31 * h + if (stroke.closed) 1 else 0
         h = 31 * h + if (stroke.smooth) 1 else 0
         h = 31 * h + stroke.points.size
@@ -651,8 +799,120 @@ class CanvasRenderer {
                 width = stroke.settings.width,
                 lineType = material.lineType,
                 params = material.lineTypeParams,
+                alignment = material.strokeAlignment,
+                randomize = material.strokeRandomize,
             )
         }
+
+    /**
+     * Binds a Stroke/Fill texture on sampler unit 1 and configures either
+     * world-space Fill mapping (from material.fillMapping and the fill bounds)
+     * or path-space Stroke UVs. Disabled automatically for SOLID styles.
+     */
+    private fun applyMaterialTexture(material: Material, isFill: Boolean, bounds: Polygons.Bounds?) {
+        val path: String?
+        val blend: Float
+        if (isFill) {
+            if (material.fillStyle != FillStyle.TEXTURE) {
+                disableMaterialTexture()
+                return
+            }
+            path = material.fillTexturePath
+            blend = material.fillTextureBlend.coerceIn(0f, 1f)
+        } else {
+            if (material.strokeStyle != StrokeSurfaceStyle.TEXTURE) {
+                disableMaterialTexture()
+                return
+            }
+            path = material.strokeTexturePath
+            blend = material.strokeTextureBlend.coerceIn(0f, 1f)
+        }
+        val texture = path?.let { materialTextureFor(it) }
+        if (texture == null) {
+            disableMaterialTexture()
+            return
+        }
+        GLES30.glUniform1i(uUseTex, 1)
+        GLES30.glUniform1i(uTex, 1)
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE1)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, texture)
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
+        GLES30.glUniform1f(uTexBlend, blend)
+        if (isFill) {
+            val b = bounds ?: Polygons.Bounds(0f, 0f, 1f, 1f)
+            val sx = if (b.width < 1e-4f) 1f else b.width
+            val sy = if (b.height < 1e-4f) 1f else b.height
+            val dx = 1f / sx
+            val dy = 1f / sy
+            val mapping = material.fillMapping
+            val rad = -mapping.rotationDeg * Math.PI.toFloat() / 180f
+            val c = kotlin.math.cos(rad)
+            val s = kotlin.math.sin(rad)
+            val nx0 = -dx * b.center.x - mapping.locationX
+            val ny0 = -dy * b.center.y - mapping.locationY
+            val scaleX = mapping.scaleX.coerceAtLeast(0.001f)
+            val scaleY = mapping.scaleY.coerceAtLeast(0.001f)
+            val uA = dx * c / scaleX
+            val uB = -dy * s / scaleX
+            val uC = (nx0 * c - ny0 * s) / scaleX + 0.5f
+            val vA = dx * s / scaleY
+            val vB = dy * c / scaleY
+            val vC = (nx0 * s + ny0 * c) / scaleY + 0.5f
+            GLES30.glUniform1i(uTexMode, 1)
+            GLES30.glUniform3f(uTexU, uA, uB, uC)
+            GLES30.glUniform3f(uTexV, vA, vB, vC)
+            GLES30.glUniform1f(uTexUvFactor, 1f)
+            GLES30.glUniform1i(uTexClip, if (material.fillClipTexture) 1 else 0)
+        } else {
+            GLES30.glUniform1i(uTexMode, 2)
+            GLES30.glUniform3f(uTexU, 0f, 0f, 0f)
+            GLES30.glUniform3f(uTexV, 0f, 0f, 0f)
+            GLES30.glUniform1f(uTexUvFactor, material.strokeUvFactor.coerceIn(0.01f, 20f))
+            GLES30.glUniform1i(uTexClip, 0)
+        }
+    }
+
+    private fun disableMaterialTexture() {
+        GLES30.glUniform1i(uUseTex, 0)
+        GLES30.glUniform1i(uTexMode, 0)
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE1)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, 0)
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
+    }
+
+    private fun materialTextureFor(path: String): Int? {
+        materialTextures[path]?.let { return it }
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(path, bounds)
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+        var sample = 1
+        while (maxOf(bounds.outWidth / sample, bounds.outHeight / sample) > 2048) sample *= 2
+        val options = BitmapFactory.Options().apply {
+            inSampleSize = sample
+            inPremultiplied = false
+        }
+        val bitmap = try {
+            BitmapFactory.decodeFile(path, options)
+        } catch (_: Throwable) {
+            null
+        } ?: return null
+        val ids = IntArray(1)
+        GLES30.glGenTextures(1, ids, 0)
+        if (ids[0] == 0) {
+            bitmap.recycle()
+            return null
+        }
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, ids[0])
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_LINEAR)
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_LINEAR)
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_S, GLES30.GL_CLAMP_TO_EDGE)
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_T, GLES30.GL_CLAMP_TO_EDGE)
+        GLUtils.texImage2D(GLES30.GL_TEXTURE_2D, 0, bitmap, 0)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, 0)
+        bitmap.recycle()
+        materialTextures[path] = ids[0]
+        return ids[0]
+    }
 
     private fun drawCursor(x: Float, y: Float, zoom: Float) {
         val size = (14f / zoom.coerceAtLeast(0.01f)).coerceIn(6f, 40f)
@@ -665,6 +925,7 @@ class CanvasRenderer {
         }
         GLES30.glUniform1f(uAlpha, 0.9f)
         setInk(roughness = 0f, bleed = 0f, seed = 0f)
+        disableMaterialTexture()
         cursorMesh?.draw()
     }
 
@@ -786,6 +1047,12 @@ uniform mat4 uModel;
 out vec4 vColor;
 out float vU;
 out float vSide;
+out vec2 vTexCoord;
+
+uniform int uTexMode;
+uniform vec3 uTexRowU;
+uniform vec3 uTexRowV;
+uniform float uTexUvFactor;
 
 void main() {
     mat4 skin =
@@ -799,6 +1066,15 @@ void main() {
     vColor = aColor;
     vU = aU;
     vSide = aSide;
+    if (uTexMode == 1) {
+        vec2 w = posed.xy;
+        vTexCoord = vec2(dot(w, uTexRowU.xy) + uTexRowU.z,
+                         dot(w, uTexRowV.xy) + uTexRowV.z);
+    } else if (uTexMode == 2) {
+        vTexCoord = vec2(fract(vU * uTexUvFactor), aSide * 0.5 + 0.5);
+    } else {
+        vTexCoord = vec2(0.0);
+    }
 }
 """
 
@@ -812,6 +1088,7 @@ precision mediump float;
 in vec4 vColor;
 in float vU;
 in float vSide;
+in vec2 vTexCoord;
 
 uniform float uAlpha;
 uniform float uBleed;
@@ -821,6 +1098,10 @@ uniform float uSeed;
 uniform sampler2D uMask;
 uniform int uUseMask;
 uniform vec2 uViewport;
+uniform sampler2D uTex;
+uniform int uUseTex;
+uniform int uTexClip;
+uniform float uTexBlend;
 
 out vec4 fragColor;
 
@@ -844,13 +1125,24 @@ void main() {
         float halo = uBleed * (0.18 + 0.30 * spill) * (1.0 - smoothstep(uCoreEdge, 1.0, d));
         coverage = max(coverage, halo);
     }
-    float alpha = vColor.a * coverage * uAlpha;
+    vec3 rgb = vColor.rgb;
+    float tintAlpha = vColor.a;
+    if (uUseTex == 1) {
+        if (uTexClip == 1 && (vTexCoord.x < 0.0 || vTexCoord.x > 1.0 ||
+                              vTexCoord.y < 0.0 || vTexCoord.y > 1.0)) {
+            discard;
+        }
+        vec4 texel = texture(uTex, vTexCoord);
+        rgb = mix(vColor.rgb, texel.rgb, uTexBlend);
+        tintAlpha *= texel.a;
+    }
+    float alpha = tintAlpha * coverage * uAlpha;
     // Layer mask: the offscreen alpha at this pixel clips the layer softly.
     if (uUseMask == 1) {
         alpha *= texture(uMask, gl_FragCoord.xy / uViewport).a;
     }
     if (alpha <= 0.001) discard;
-    fragColor = vec4(vColor.rgb, alpha);
+    fragColor = vec4(rgb, alpha);
 }
 """
     }

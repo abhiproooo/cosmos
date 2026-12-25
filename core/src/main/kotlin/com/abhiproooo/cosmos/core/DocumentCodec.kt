@@ -119,6 +119,17 @@ object ProjectCodec {
         "locked" to Json.Bool(gpo.locked),
         "collectionIds" to Json.Arr(gpo.collectionIds.map(::num)),
         "materialIds" to Json.Arr(gpo.materialIds.map(::num)),
+        "slotOverrides" to Json.Arr(
+            gpo.slotOverrides.entries.sortedBy { it.key }.map { (index, override) ->
+                obj(
+                    "slot" to num(index),
+                    "visible" to override.visible?.let { Json.Bool(it) },
+                    "locked" to override.locked?.let { Json.Bool(it) },
+                    "blend" to override.blend?.let { Json.Str(it.name) },
+                    "showInOnion" to override.showInOnion?.let { Json.Bool(it) },
+                )
+            },
+        ),
         "locationX" to num(gpo.location.x),
         "locationY" to num(gpo.location.y),
         "rotation" to num(gpo.rotation),
@@ -134,6 +145,19 @@ object ProjectCodec {
         locked = map.bool("locked", false),
         collectionIds = map.idList("collectionIds"),
         materialIds = map.idList("materialIds"),
+        slotOverrides = map.arrOrNull("slotOverrides")?.mapNotNull { item ->
+            val entry = (item as? Json.Obj)?.fields ?: return@mapNotNull null
+            val index = entry.intOrNull("slot") ?: return@mapNotNull null
+            val override = MaterialOverride(
+                visible = entry.boolOrNull("visible"),
+                locked = entry.boolOrNull("locked"),
+                blend = entry.strOrNull("blend")?.let { name ->
+                    MaterialBlend.values().firstOrNull { it.name == name }
+                },
+                showInOnion = entry.boolOrNull("showInOnion"),
+            )
+            if (override == MaterialOverride()) null else index to override
+        }?.toMap() ?: emptyMap(),
         location = Vec2(map.float("locationX", 0f), map.float("locationY", 0f)),
         rotation = map.float("rotation", 0f),
         scale = Vec2(map.float("scaleX", 1f), map.float("scaleY", 1f)),
@@ -326,6 +350,7 @@ object ProjectCodec {
         "outlineOnly" to Json.Bool(stroke.outlineOnly),
         "mode" to Json.Str(stroke.mode.name),
         "smooth" to Json.Bool(stroke.smooth),
+        "fillGuide" to Json.Bool(stroke.fillGuide),
         "holes" to Json.Arr(
             stroke.holes.map { hole -> Json.Arr(hole.map(::encodeStrokePoint)) },
         ),
@@ -356,6 +381,7 @@ object ProjectCodec {
         } ?: emptyList(),
         curve = map.objOrNull("curve")?.let(::decodeCurve),
         smooth = map.bool("smooth", false),
+        fillGuide = map.bool("fillGuide", false),
     )
 
     private fun encodeStrokePoint(point: StrokePoint): Json {
@@ -468,6 +494,9 @@ object ProjectCodec {
             "dotSize" to num(material.lineTypeParams.dotSize),
             "spacing" to num(material.lineTypeParams.spacing),
             "squareRotationDeg" to num(material.lineTypeParams.squareRotationDeg),
+            "placement" to Json.Str(material.lineTypeParams.placement.name),
+            "count" to num(material.lineTypeParams.count),
+            "density" to num(material.lineTypeParams.density),
         ),
         "visible" to Json.Bool(material.visible),
         "locked" to Json.Bool(material.locked),
@@ -478,6 +507,40 @@ object ProjectCodec {
         "passIndex" to num(material.passIndex),
         "groupId" to material.groupId?.let(::num),
         "tags" to Json.Arr(material.tags.sorted().map { Json.Str(it) }),
+        "strokeStyle" to Json.Str(material.strokeStyle.name),
+        "strokeTexturePath" to material.strokeTexturePath?.let { Json.Str(it) },
+        "strokeTextureBlend" to num(material.strokeTextureBlend),
+        "strokeUvFactor" to num(material.strokeUvFactor),
+        "strokeAlignment" to Json.Str(material.strokeAlignment.name),
+        "strokeHoldout" to Json.Bool(material.strokeHoldout),
+        "selfOverlap" to Json.Bool(material.selfOverlap),
+        "strokeRandomize" to obj(
+            "size" to num(material.strokeRandomize.size),
+            "strength" to num(material.strokeRandomize.strength),
+            "rotation" to num(material.strokeRandomize.rotation),
+            "hue" to num(material.strokeRandomize.hue),
+            "saturation" to num(material.strokeRandomize.saturation),
+            "value" to num(material.strokeRandomize.value),
+            "noiseScale" to num(material.strokeRandomize.noiseScale),
+        ),
+        "fillStyle" to Json.Str(material.fillStyle.name),
+        "fillGradientType" to Json.Str(material.fillGradientType.name),
+        "fillGradientStops" to Json.Arr(
+            material.fillGradientStops.map { stop ->
+                obj("position" to num(stop.position), "colorArgb" to num(stop.colorArgb))
+            },
+        ),
+        "fillTexturePath" to material.fillTexturePath?.let { Json.Str(it) },
+        "fillTextureBlend" to num(material.fillTextureBlend),
+        "fillHoldout" to Json.Bool(material.fillHoldout),
+        "fillMapping" to obj(
+            "locationX" to num(material.fillMapping.locationX),
+            "locationY" to num(material.fillMapping.locationY),
+            "rotationDeg" to num(material.fillMapping.rotationDeg),
+            "scaleX" to num(material.fillMapping.scaleX),
+            "scaleY" to num(material.fillMapping.scaleY),
+        ),
+        "fillClipTexture" to Json.Bool(material.fillClipTexture),
     )
 
     private fun decodeMaterial(map: Map<String, Json>): Material = Material(
@@ -493,6 +556,9 @@ object ProjectCodec {
                 dotSize = p.float("dotSize", 1f),
                 spacing = p.float("spacing", 1.5f),
                 squareRotationDeg = p.float("squareRotationDeg", 0f),
+                placement = enumValue(p.strOrNull("placement"), LinePlacement.RADIUS),
+                count = p.int("count", 1),
+                density = p.float("density", 20f),
             )
         } ?: LineTypeParams(),
         visible = map.bool("visible", true),
@@ -504,6 +570,49 @@ object ProjectCodec {
         passIndex = map.int("passIndex", 0),
         groupId = map.longOrNull("groupId"),
         tags = map.strList("tags").toSet(),
+        strokeStyle = enumValue(map.strOrNull("strokeStyle"), StrokeSurfaceStyle.SOLID),
+        strokeTexturePath = map.strOrNull("strokeTexturePath"),
+        strokeTextureBlend = map.float("strokeTextureBlend", 1f),
+        strokeUvFactor = map.float("strokeUvFactor", 1f),
+        strokeAlignment = enumValue(map.strOrNull("strokeAlignment"), LineAlignment.PATH),
+        strokeHoldout = map.bool("strokeHoldout", false),
+        selfOverlap = map.bool("selfOverlap", true),
+        strokeRandomize = map.objOrNull("strokeRandomize")?.let { r ->
+            StrokeRandomize(
+                size = r.float("size", 0f),
+                strength = r.float("strength", 0f),
+                rotation = r.float("rotation", 0f),
+                hue = r.float("hue", 0f),
+                saturation = r.float("saturation", 0f),
+                value = r.float("value", 0f),
+                noiseScale = r.float("noiseScale", 1f),
+            )
+        } ?: StrokeRandomize(),
+        fillStyle = enumValue(map.strOrNull("fillStyle"), FillStyle.SOLID),
+        fillGradientType = enumValue(map.strOrNull("fillGradientType"), GradientType.LINEAR),
+        fillGradientStops = map.arrOrNull("fillGradientStops")?.mapNotNull { item ->
+            val entry = (item as? Json.Obj)?.fields ?: return@mapNotNull null
+            GradientStop(
+                position = entry.float("position", 0.5f),
+                colorArgb = entry.int("colorArgb", 0xFFFFFFFF.toInt()),
+            )
+        }?.takeIf { it.isNotEmpty() } ?: listOf(
+            GradientStop(0f, 0xFFFFFFFF.toInt()),
+            GradientStop(1f, 0xFF000000.toInt()),
+        ),
+        fillTexturePath = map.strOrNull("fillTexturePath"),
+        fillTextureBlend = map.float("fillTextureBlend", 1f),
+        fillHoldout = map.bool("fillHoldout", false),
+        fillMapping = map.objOrNull("fillMapping")?.let { m ->
+            FillMapping(
+                locationX = m.float("locationX", 0f),
+                locationY = m.float("locationY", 0f),
+                rotationDeg = m.float("rotationDeg", 0f),
+                scaleX = m.float("scaleX", 1f),
+                scaleY = m.float("scaleY", 1f),
+            )
+        } ?: FillMapping(),
+        fillClipTexture = map.bool("fillClipTexture", false),
     )
 
     // ------------------------------------------------------------- collections
@@ -798,6 +907,12 @@ private fun Map<String, Json>.str(key: String, default: String): String = strOrN
 
 private fun Map<String, Json>.bool(key: String, default: Boolean): Boolean = when (val value = this[key]) {
     null, Json.Null -> default
+    is Json.Bool -> value.value
+    else -> error("Field '$key' must be a boolean")
+}
+
+private fun Map<String, Json>.boolOrNull(key: String): Boolean? = when (val value = this[key]) {
+    null, Json.Null -> null
     is Json.Bool -> value.value
     else -> error("Field '$key' must be a boolean")
 }

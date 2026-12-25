@@ -36,7 +36,21 @@ fun resolveMaterial(document: Document, obj: GpObject, stroke: Stroke): Material
     val slot = if (stroke.materialSlot < 0 || stroke.materialSlot >= obj.materialIds.size) 0 else stroke.materialSlot
     val materialId = obj.materialIds[slot]
     val base = document.material(materialId) ?: document.materials.firstOrNull()
-    return base ?: null
+    return base?.let { applyMaterialOverride(it, obj.slotOverrides[slot]) }
+}
+
+/**
+ * Applies one object's per-slot override on top of the shared material.
+ * Null override fields mean "use the data-block's own value".
+ */
+fun applyMaterialOverride(base: Material, override: MaterialOverride?): Material {
+    if (override == null) return base
+    return base.copyWith(
+        visible = override.visible ?: base.visible,
+        locked = override.locked ?: base.locked,
+        blend = override.blend ?: base.blend,
+        showInOnion = override.showInOnion ?: base.showInOnion,
+    )
 }
 
 /**
@@ -71,12 +85,7 @@ fun resolveStrokeStyle(
         drawsAnything = false,
         slotIndex = slot,
     )
-    val override = obj.slotOverrides?.get(slot)
-    val material = base.copyWith(
-        visible = override?.visible ?: base.visible,
-        locked = override?.locked ?: base.locked,
-        blend = override?.blend ?: base.blend,
-    )
+    val material = applyMaterialOverride(base, obj.slotOverrides[slot])
     return StrokeStyle(
         material = material,
         fillColorArgb = effectiveFillColor(material),

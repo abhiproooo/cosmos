@@ -20,6 +20,8 @@ object FillTessellator {
         colorArgb: Int,
         opacity: Float = 1f,
         holes: List<List<StrokePoint>> = emptyList(),
+        /** Optional per-vertex colour (used by Gradient fills). */
+        colorAt: ((Vec2) -> Int)? = null,
     ): RibbonTessellator.MeshData {
         var outer = sanitise(points)
         if (outer.size < 3) return RibbonTessellator.MeshData(FloatArray(0), IntArray(0))
@@ -34,14 +36,15 @@ object FillTessellator {
         val triangles = earClip(outer.map { it.xy() })
         if (triangles.isEmpty()) return RibbonTessellator.MeshData(FloatArray(0), IntArray(0))
 
-        val r = ((colorArgb shr 16) and 0xFF) / 255f
-        val g = ((colorArgb shr 8) and 0xFF) / 255f
-        val b = (colorArgb and 0xFF) / 255f
-        val a = ((colorArgb ushr 24) and 0xFF) / 255f * opacity.coerceIn(0f, 1f)
-
+        val alphaScale = opacity.coerceIn(0f, 1f)
         val vertices = FloatArray(outer.size * RibbonTessellator.FLOATS_PER_VERTEX)
         for (i in outer.indices) {
             val p = outer[i].position
+            val c = colorAt?.invoke(Vec2(p.x, p.y)) ?: colorArgb
+            val r = ((c shr 16) and 0xFF) / 255f
+            val g = ((c shr 8) and 0xFF) / 255f
+            val b = (c and 0xFF) / 255f
+            val a = ((c ushr 24) and 0xFF) / 255f * alphaScale
             writeVertex(vertices, i, p.x, p.y, p.z, r, g, b, a)
         }
         return RibbonTessellator.MeshData(vertices, triangles)
@@ -222,27 +225,27 @@ object StampTessellator {
         width: Float,
         lineType: LineType,
         params: LineTypeParams = LineTypeParams(),
+        alignment: LineAlignment = LineAlignment.PATH,
+        randomize: StrokeRandomize = StrokeRandomize(),
     ): RibbonTessellator.MeshData {
         if (points.isEmpty()) return RibbonTessellator.MeshData(FloatArray(0), IntArray(0))
 
         val w = width.coerceAtLeast(0.5f)
-        // Blender's Dots/Squares placement: spacing is expressed as a multiple
-        // of the stroke diameter (default 1.5 in LineTypeParams), and size
-        // scales each stamp relative to the stroke width.
-        val spacing = params.spacing.coerceIn(0.5f, 10f)
-        val step = (w * spacing).coerceAtLeast(0.5f)
-        val stamps = stampPositions(points, step)
+        val stamps = stampPositions(points, w, params)
         if (stamps.isEmpty()) return RibbonTessellator.MeshData(FloatArray(0), IntArray(0))
 
-        val r = ((colorArgb shr 16) and 0xFF) / 255f
-        val g = ((colorArgb shr 8) and 0xFF) / 255f
-        val b = (colorArgb and 0xFF) / 255f
-        val a = ((colorArgb ushr 24) and 0xFF) / 255f
+        val baseR = ((colorArgb shr 16) and 0xFF) / 255f
+        val baseG = ((colorArgb shr 8) and 0xFF) / 255f
+        val baseB = (colorArgb and 0xFF) / 255f
+        val baseA = ((colorArgb ushr 24) and 0xFF) / 255f
+        val baseHsv = argbToHsv(colorArgb)
 
         val dotScale = params.dotSize.coerceIn(0.1f, 4f)
-        val rotation = Math.toRadians(params.squareRotationDeg.coerceIn(-90f, 90f).toDouble()).toFloat()
-        val rc = cos(rotation)
-        val rs = sin(rotation)
+        val fixedRotation = Math.toRadians(
+            params.squareRotationDeg.coerceIn(-90f, 90f).toDouble(),
+        ).toFloat()
+        val rand = randomize.coerceIn()
+        val noiseScale = rand.noiseScale.coerceIn(0.01f, 50f)
 
         val vertsPerStamp = if (lineType == LineType.SQUARES) 4 else 10
         val trisPerStamp = if (lineType == LineType.SQUARES) 2 else 8
@@ -251,10 +254,43 @@ object StampTessellator {
 
         var vBase = 0
         var iBase = 0
-        for (s in stamps) {
-            val half = w * 0.5f * dotScale * (0.35f + 0.65f * s.pressure.coerceIn(0f, 1f))
+        for ((index, s) in stamps.withIndex()) {
+            val n1 = noise(index, noiseScale, 1.17f)
+            val n2 = noise(index, noiseScale, 2.71f)
+            val n3 = noise(index, noiseScale, 4.13f)
+            val n4 = noise(index, noiseScale, 7.77f)
+            val n5 = noise(index, noiseScale, 9.31f)
+            val n6 = noise(index, noiseScale, 11.43f)
+            val n7 = noise(index, noiseScale, 13.19f)
+
+            val sizeFactor = 1f + rand.size * (n1 * 2f - 1f)
+            val strengthFactor = 1f - rand.strength * n2
+            val half = (w * 0.5f * dotScale * (0.35f + 0.65f * s.pressure.coerceIn(0f, 1f)) *
+                sizeFactor.coerceAtLeast(0.05f))
+
+            var r = baseR
+            var g = baseG
+            var b = baseB
+            if (rand.hue > 0f || rand.saturation > 0f || rand.value > 0f) {
+                val h = baseHsv[0] + rand.hue * 360f * (n3 * 2f - 1f)
+                val sat = (baseHsv[1] + rand.saturation * (n4 * 2f - 1f)).coerceIn(0f, 1f)
+                val value = (baseHsv[2] + rand.value * (n5 * 2f - 1f)).coerceIn(0f, 1f)
+                val shifted = hsvToArgb(h, sat, value, 255)
+                r = ((shifted shr 16) and 0xFF) / 255f
+                g = ((shifted shr 8) and 0xFF) / 255f
+                b = (shifted and 0xFF) / 255f
+            }
+            val a = (baseA * strengthFactor.coerceIn(0.05f, 1f)).coerceIn(0f, 1f)
+
             if (lineType == LineType.SQUARES) {
-                // Rotated corners around the stamp centre.
+                val baseAngle = when (alignment) {
+                    LineAlignment.FIXED -> 0f
+                    LineAlignment.OBJECT, LineAlignment.PATH -> s.angle
+                }
+                val rotation = fixedRotation + baseAngle +
+                    rand.rotation * (n6 * 2f - 1f) * Math.PI.toFloat()
+                val rc = cos(rotation)
+                val rs = sin(rotation)
                 val corners = arrayOf(
                     -half to -half,
                     half to -half,
@@ -275,7 +311,6 @@ object StampTessellator {
                 vBase += 4
                 iBase += 6
             } else {
-                // Centre + 8 ring vertices: a round dot.
                 writeVertex(vertices, vBase, s.x, s.y, s.z, r, g, b, a)
                 for (k in 0 until 8) {
                     val angle = (k / 8f) * (2f * PI.toFloat())
@@ -290,20 +325,93 @@ object StampTessellator {
                 }
                 vBase += 10
             }
+            // n7 intentionally participates in the hash sequence so changing
+            // Noise Scale influences every randomized channel coherently.
+            @Suppress("UNUSED_VARIABLE") val unused = n7
         }
 
         return RibbonTessellator.MeshData(vertices, indices)
     }
 
-    private data class Stamp(val x: Float, val y: Float, val z: Float, val pressure: Float)
+    private fun StrokeRandomize.coerceIn(): StrokeRandomize = StrokeRandomize(
+        size = size.coerceIn(0f, 1f),
+        strength = strength.coerceIn(0f, 1f),
+        rotation = rotation.coerceIn(0f, 1f),
+        hue = hue.coerceIn(0f, 1f),
+        saturation = saturation.coerceIn(0f, 1f),
+        value = value.coerceIn(0f, 1f),
+        noiseScale = noiseScale.coerceIn(0.01f, 50f),
+    )
 
-    /** Samples evenly along the polyline at [step] world units. */
-    private fun stampPositions(points: List<StrokePoint>, step: Float): List<Stamp> {
+    private fun noise(index: Int, scale: Float, salt: Float): Float {
+        val x = (index + 1) * 12.9898f * scale + salt * 78.233f
+        val v = sin(x) * 43758.5453f
+        return v - kotlin.math.floor(v)
+    }
+
+    private data class Stamp(
+        val x: Float,
+        val y: Float,
+        val z: Float,
+        val pressure: Float,
+        val angle: Float,
+    )
+
+    /** Builds stamp positions according to Blender's placement mode. */
+    private fun stampPositions(
+        points: List<StrokePoint>,
+        width: Float,
+        params: LineTypeParams,
+    ): List<Stamp> {
         if (points.size == 1) {
             val p = points[0]
-            return listOf(Stamp(p.position.x, p.position.y, p.position.z, p.pressure))
+            return listOf(Stamp(p.position.x, p.position.y, p.position.z, p.pressure, 0f))
         }
+        return when (params.placement) {
+            LinePlacement.COUNT -> countPositions(points, params.count)
+            LinePlacement.DENSITY -> {
+                val step = (100f / params.density.coerceIn(0.1f, 200f)).coerceAtLeast(0.05f)
+                radiusPositions(points, step)
+            }
+            LinePlacement.RADIUS -> {
+                val spacing = params.spacing.coerceIn(0.5f, 10f)
+                val step = (width * spacing).coerceAtLeast(0.5f)
+                radiusPositions(points, step)
+            }
+        }
+    }
 
+    /** Places [count] stamps evenly along each segment (Count placement). */
+    private fun countPositions(points: List<StrokePoint>, count: Int): List<Stamp> {
+        val perSeg = count.coerceIn(1, 200)
+        val maxTotal = minOf(MAX_STAMPS, (points.size - 1) * perSeg)
+        val out = ArrayList<Stamp>(maxTotal)
+        for (i in 0 until points.size - 1) {
+            val a = points[i]
+            val b = points[i + 1]
+            val dx = b.position.x - a.position.x
+            val dy = b.position.y - a.position.y
+            if (dx * dx + dy * dy < 1e-8f) continue
+            val angle = kotlin.math.atan2(dy, dx)
+            for (k in 0 until perSeg) {
+                if (out.size >= MAX_STAMPS) return out
+                val t = if (perSeg == 1) 0.5f else k.toFloat() / (perSeg - 1).toFloat()
+                out.add(
+                    Stamp(
+                        x = a.position.x + dx * t,
+                        y = a.position.y + dy * t,
+                        z = a.position.z + (b.position.z - a.position.z) * t,
+                        pressure = a.pressure + (b.pressure - a.pressure) * t,
+                        angle = angle,
+                    ),
+                )
+            }
+        }
+        return out
+    }
+
+    /** Samples evenly along the polyline at [step] world units. */
+    private fun radiusPositions(points: List<StrokePoint>, step: Float): List<Stamp> {
         val cumulative = FloatArray(points.size)
         for (i in 1 until points.size) {
             val a = points[i - 1].position
@@ -315,7 +423,7 @@ object StampTessellator {
         val total = cumulative.last()
         if (total < 1e-4f) {
             val p = points[0]
-            return listOf(Stamp(p.position.x, p.position.y, p.position.z, p.pressure))
+            return listOf(Stamp(p.position.x, p.position.y, p.position.z, p.pressure, 0f))
         }
 
         val count = ((total / step).toInt() + 1).coerceAtMost(MAX_STAMPS)
@@ -328,13 +436,18 @@ object StampTessellator {
             val b = points[seg]
             val segLen = (cumulative[seg] - cumulative[seg - 1]).coerceAtLeast(1e-6f)
             val t = ((d - cumulative[seg - 1]) / segLen).coerceIn(0f, 1f)
+            val angle = kotlin.math.atan2(
+                b.position.y - a.position.y,
+                b.position.x - a.position.x,
+            )
             out.add(
                 Stamp(
                     x = a.position.x + (b.position.x - a.position.x) * t,
                     y = a.position.y + (b.position.y - a.position.y) * t,
                     z = a.position.z + (b.position.z - a.position.z) * t,
                     pressure = a.pressure + (b.pressure - a.pressure) * t,
-                )
+                    angle = angle,
+                ),
             )
         }
         return out

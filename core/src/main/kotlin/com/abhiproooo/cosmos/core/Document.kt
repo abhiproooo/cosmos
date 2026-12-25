@@ -455,8 +455,9 @@ data class Document(
     fun guardMaterialUnlocked(layer: Layer, strokes: List<Stroke>): GuardResult {
         val obj = gpObjectOf(layer) ?: return GuardResult.Ok
         for (stroke in strokes) {
-            val materialId = materialIdFor(layer, stroke)
-            val material = materialId?.let { material(it) } ?: materials.firstOrNull()
+            // Resolve through the object's slots and per-slot overrides so a
+            // slot-level lock blocks edits exactly like a data-block lock.
+            val material = resolveMaterial(this, obj, stroke) ?: materials.firstOrNull()
             if (material?.locked == true) {
                 return GuardResult.Blocked(material.name)
             }
@@ -891,16 +892,16 @@ data class Document(
     fun translateStrokesAt(ids: Set<Long>, dx: Float, dy: Float, frame: Int): Document {
         if (ids.isEmpty()) return this
 
-        // Resolve each stroke's material through its owning object's slots so
-        // the material-lock check matches rendering.
-        val strokeMaterialId = HashMap<Long, Long>()
+        // Resolve each stroke's material through its owning object's slots and
+        // per-slot override so the material-lock check matches rendering.
+        val strokeLocked = HashMap<Long, Boolean>()
         for (layer in layers) {
             for (stroke in allStrokesOf(layer)) {
-                materialIdFor(layer, stroke)?.let { strokeMaterialId[stroke.id] = it }
+                strokeLocked[stroke.id] = materialFor(layer, stroke)?.locked == true
             }
         }
         fun materialLocked(stroke: Stroke): Boolean =
-            strokeMaterialId[stroke.id]?.let { material(it)?.locked == true } == true
+            strokeLocked[stroke.id] == true
 
         fun move(list: List<Stroke>): List<Stroke> {
             val selectedPoints = list

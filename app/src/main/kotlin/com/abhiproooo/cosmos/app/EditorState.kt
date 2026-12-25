@@ -25,6 +25,18 @@ import com.abhiproooo.cosmos.core.GpObject
 import com.abhiproooo.cosmos.core.LayerMask
 import com.abhiproooo.cosmos.core.MAX_LAYER_MASKS
 import com.abhiproooo.cosmos.core.LineType
+import com.abhiproooo.cosmos.core.FillBoundary
+import com.abhiproooo.cosmos.core.FillDirection
+import com.abhiproooo.cosmos.core.FillLayers
+import com.abhiproooo.cosmos.core.FillSolver
+import com.abhiproooo.cosmos.core.FillStyle
+import com.abhiproooo.cosmos.core.StrokeSurfaceStyle
+import com.abhiproooo.cosmos.core.GradientStop
+import com.abhiproooo.cosmos.core.FillToolSettings
+import com.abhiproooo.cosmos.core.FillUnit
+import com.abhiproooo.cosmos.core.GapClosureMode
+import com.abhiproooo.cosmos.core.RegionFillOptions
+import com.abhiproooo.cosmos.core.applyMaterialOverride
 import com.abhiproooo.cosmos.core.Material
 import com.abhiproooo.cosmos.core.MaterialBlend
 import com.abhiproooo.cosmos.core.MaterialGroup
@@ -231,15 +243,50 @@ class EditorState {
     /** Carver: restrict carving to the active layer, like the tool's Active Layer option. */
     var carverActiveLayerOnly by mutableStateOf(true)
 
+    /** Blender 5.3 Fill tool settings (all fields live here). */
+    var fillSettings by mutableStateOf(FillToolSettings())
+        private set
+
     /** Fill: bridges breaks up to this distance (world units) in open outlines. */
-    var fillGap by mutableFloatStateOf(0f)
+    var fillGap: Float
+        get() = fillSettings.gapSize
+        set(value) {
+            fillSettings = fillSettings.withGapSize(value)
+            refreshFillAids()
+        }
+
+    /** Applies a settings edit and rebuilds visual aids when needed. */
+    fun updateFillSettings(block: (FillToolSettings) -> FillToolSettings) {
+        fillSettings = block(fillSettings)
+        clearFillPreview()
+        refreshFillAids()
+    }
 
     /** Outline of the region a Fill release would create, for the live overlay. */
     var fillPreview by mutableStateOf<List<Vec2>?>(null)
         private set
 
-    /** Free loop being drawn with the Fill tool (world points), for the live overlay. */
+    /** Every region (outer + holes) a Fill release would create. */
+    var fillPreviewRegions by mutableStateOf<List<RegionFill.Region>>(emptyList())
+        private set
+
+    /** Drag path being traced with the Fill tool (world points), for the live overlay. */
     var fillLoop by mutableStateOf<List<Vec2>>(emptyList())
+
+    /** Gap-closure helper lines for Visual Aids overlay. */
+    var fillGapAids by mutableStateOf<List<Pair<Vec2, Vec2>>>(emptyList())
+        private set
+
+    /** Alt-LMB equivalent: when on, dragging/tapping with Fill adds a Fill Guide line. */
+    var fillGuideMode by mutableStateOf(false)
+
+    /** World-space viewport rectangle, used by Limit to Viewport. */
+    var fillViewportWorld by mutableStateOf<Polygons.Bounds?>(null)
+        private set
+
+    /** Selected objects (active object is always included), for Copy to Selected. */
+    var selectedObjectIds by mutableStateOf<Set<Long>>(emptySet())
+        private set
 
     var interpolateAllLayers by mutableStateOf(false)
     var interpolateOnlySelected by mutableStateOf(false)
@@ -1722,9 +1769,14 @@ class EditorState {
         colorEditBase = null
         fillLoop = emptyList()
         fillPreview = null
+        fillPreviewRegions = emptyList()
+        fillGapAids = emptyList()
+        fillSettings = FillToolSettings()
+        fillGuideMode = false
         mutate { Document() }
         activeLayerId = 1L
         activeObjectId = 1L
+        selectedObjectIds = setOf(1L)
         activeMaterialId = document.materials.firstOrNull()?.id ?: 0L
         selectedStrokeIds = emptySet()
         currentFrame = 1
@@ -1775,6 +1827,9 @@ class EditorState {
         marquee = null
         fillLoop = emptyList()
         fillPreview = null
+        fillPreviewRegions = emptyList()
+        fillGapAids = emptyList()
+        fillGuideMode = false
         playing = false
         selectedStrokeIds = emptySet()
 
@@ -1789,6 +1844,7 @@ class EditorState {
         val topObject = loaded.objects.lastOrNull()
         activeObjectId = topObject?.id ?: 1L
         activeLayerId = topObject?.layers?.lastOrNull()?.id ?: 0L
+        selectedObjectIds = setOf(activeObjectId)
         activeMaterialId = loaded.materials.firstOrNull()?.id ?: 0L
         currentFrame = 1
         startFrame = 1
@@ -2099,7 +2155,105 @@ class EditorState {
         if (changed) mutate { next }
     }
 
-    /** Blender's slot row eye icon: toggle a material's viewport visibility. */
+    // ------------------------------------------- per-object slot overrides
+    // Material Slots rows and Specials act on the active object's slot
+    // overrides so the shared Material data-block is never mutated globally.
+
+    private fun slotBaseMaterial(obj: GpObject, slot: Int): Material? =
+        obj.materialIds.getOrNull(slot)?.let { document.material(it) }
+
+    /** Effective material for one slot on [objId] after its per-slot override. */
+    fun effectiveSlotMaterial(objId: Long, slot: Int): Material? {
+        val obj = document.gpObject(objId) ?: return null
+        val base = slotBaseMaterial(obj, slot) ?: return null
+        return applyMaterialOverride(base, obj.slotOverrides[slot])
+    }
+
+    /** Effective material for a slot on the active object (UI slot rows). */
+    fun activeSlotMaterial(slot: Int): Material? =
+        activeObject()?.let { effectiveSlotMaterial(it.id, slot) }
+
+    /** Effective material of the active slot, including slot overrides. */
+    fun activeEffectiveMaterial(): Material? {
+        val obj = activeObject() ?: return activeMaterial()
+        val slot = activeMaterialSlot()
+        return if (slot >= 0) effectiveSlotMaterial(obj.id, slot) ?: activeMaterial() else activeMaterial()
+    }
+
+    private fun rewriteSlotOverride(objId: Long, slot: Int, override: MaterialOverride?) {
+        val obj = document.gpObject(objId) ?: return
+        if (slot < 0 || slot >= obj.materialIds.size) return
+        val current = obj.slotOverrides[slot]
+        val normalized = override?.let { o ->
+            val base = slotBaseMaterial(obj, slot)
+            val clean = MaterialOverride(
+                visible = if (base != null && o.visible == base.visible) null else o.visible,
+                locked = if (base != null && o.locked == base.locked) null else o.locked,
+                blend = if (base != null && o.blend == base.blend) null else o.blend,
+                showInOnion = if (base != null && o.showInOnion == base.showInOnion) null else o.showInOnion,
+            )
+            if (clean == MaterialOverride()) null else clean
+        }
+        if (current == normalized) return
+        val next = if (normalized == null) {
+            obj.slotOverrides - slot
+        } else {
+            obj.slotOverrides + (slot to normalized)
+        }
+        mutate { doc ->
+            doc.copy(
+                objects = doc.objects.map {
+                    if (it.id == objId) it.copy(slotOverrides = next) else it
+                },
+            )
+        }
+    }
+
+    /** Blender Material Slots eye icon: per-slot visibility override. */
+    fun setSlotVisible(slot: Int, visible: Boolean) {
+        val obj = activeObject() ?: return
+        val current = effectiveSlotMaterial(obj.id, slot) ?: return
+        val o = obj.slotOverrides[slot] ?: MaterialOverride()
+        rewriteSlotOverride(obj.id, slot, o.copy(visible = visible))
+        if (current.visible == visible) return
+    }
+
+    fun setSlotLocked(slot: Int, locked: Boolean) {
+        val obj = activeObject() ?: return
+        if (effectiveSlotMaterial(obj.id, slot) == null) return
+        val o = obj.slotOverrides[slot] ?: MaterialOverride()
+        rewriteSlotOverride(obj.id, slot, o.copy(locked = locked))
+    }
+
+    fun setSlotShowInOnion(slot: Int, show: Boolean) {
+        val obj = activeObject() ?: return
+        if (effectiveSlotMaterial(obj.id, slot) == null) return
+        val o = obj.slotOverrides[slot] ?: MaterialOverride()
+        rewriteSlotOverride(obj.id, slot, o.copy(showInOnion = show))
+    }
+
+    fun setSlotBlend(slot: Int, blend: MaterialBlend) {
+        val obj = activeObject() ?: return
+        if (effectiveSlotMaterial(obj.id, slot) == null) return
+        val o = obj.slotOverrides[slot] ?: MaterialOverride()
+        rewriteSlotOverride(obj.id, slot, o.copy(blend = blend))
+    }
+
+    /** Replaces all active-object slot overrides in one undoable mutation. */
+    private fun rewriteActiveOverrides(transform: (GpObject, Map<Int, MaterialOverride>) -> Map<Int, MaterialOverride>) {
+        val obj = activeObject() ?: return
+        val next = transform(obj, obj.slotOverrides)
+        if (next == obj.slotOverrides) return
+        mutate { doc ->
+            doc.copy(
+                objects = doc.objects.map {
+                    if (it.id == obj.id) it.copy(slotOverrides = next) else it
+                },
+            )
+        }
+    }
+
+    /** Blender's slot row eye icon from the Materials list: global data-block visibility. */
     fun setMaterialVisible(id: Long, visible: Boolean) {
         updateMaterialById(id) { it.copy(visible = visible) }
     }
@@ -2123,98 +2277,150 @@ class EditorState {
         updateActiveMaterial { it.copy(fillEnabled = enabled) }
     }
 
+    /** Sets/clears the Stroke texture image and switches the Surface style. */
+    fun setStrokeTexture(path: String?) {
+        updateActiveMaterial {
+            it.copy(
+                strokeStyle = if (path != null) StrokeSurfaceStyle.TEXTURE else it.strokeStyle,
+                strokeTexturePath = path,
+            )
+        }
+        notice = if (path != null) "Stroke texture set" else "Stroke texture cleared"
+    }
+
+    /** Sets/clears the Fill texture image and switches the Surface style. */
+    fun setFillTexture(path: String?) {
+        updateActiveMaterial {
+            it.copy(
+                fillStyle = if (path != null) FillStyle.TEXTURE else it.fillStyle,
+                fillTexturePath = path,
+            )
+        }
+        notice = if (path != null) "Fill texture set" else "Fill texture cleared"
+    }
+
+    fun setFillGradientStops(stops: List<GradientStop>) {
+        updateActiveMaterial { it.copy(fillGradientStops = stops) }
+    }
+
     // ------------------------------------------------- Blender material specials
+    // These actions operate on the active object's Material Slots, through
+    // per-slot overrides, matching Blender's Material Slots Specials menu.
 
-    private fun replaceMaterials(
-        transform: (Material) -> Material,
-        changedMessage: String,
-        unchangedMessage: String? = null,
-    ) {
-        val nextMaterials = document.materials.map(transform)
-        if (nextMaterials == document.materials) {
-            if (unchangedMessage != null) notice = unchangedMessage
-            return
+    private fun MaterialOverride.isEmpty(): Boolean =
+        visible == null && locked == null && blend == null && showInOnion == null
+
+    private fun overrideMap(entries: List<Pair<Int, MaterialOverride?>>, base: Map<Int, MaterialOverride>): Map<Int, MaterialOverride> {
+        val out = HashMap(base)
+        for ((slot, override) in entries) {
+            if (override == null || override.isEmpty()) out.remove(slot) else out[slot] = override
         }
-        mutate { document.copy(materials = nextMaterials) }
-        notice = changedMessage
+        return out
     }
 
-    /** Specials → Show All: enable visibility for every material. */
+    private fun slotOverrideOf(obj: GpObject, slot: Int): MaterialOverride =
+        obj.slotOverrides[slot] ?: MaterialOverride()
+
+    /** Specials → Show All: show every slot of the active object. */
     fun showAllMaterials() {
-        replaceMaterials(
-            transform = { it.copy(visible = true) },
-            changedMessage = "All materials visible",
-            unchangedMessage = "All materials already visible",
-        )
+        val obj = activeObject() ?: return
+        if (obj.materialIds.isEmpty()) return
+        rewriteActiveOverrides { o, base ->
+            overrideMap(o.materialIds.indices.map { i -> i to slotOverrideOf(o, i).copy(visible = true) }, base)
+        }
+        notice = "All slots visible"
     }
 
-    /** Specials → Hide Others: hide every material except the active one. */
+    /** Specials → Hide Others: hide every slot except the active one. */
     fun hideOtherMaterials() {
-        val active = activeMaterial() ?: return
-        replaceMaterials(
-            transform = { if (it.id == active.id) it else it.copy(visible = false) },
-            changedMessage = "Hid all other materials",
-            unchangedMessage = "No other materials to hide",
-        )
+        val obj = activeObject() ?: return
+        val activeSlot = activeMaterialSlot()
+        if (activeSlot < 0) return
+        rewriteActiveOverrides { o, base ->
+            overrideMap(
+                o.materialIds.indices.map { i ->
+                    i to slotOverrideOf(o, i).copy(
+                        visible = if (i == activeSlot) true else false,
+                    )
+                },
+                base,
+            )
+        }
+        notice = "Hid other slots"
     }
 
-    /** Specials → Lock All: lock every material. */
+    /** Specials → Lock All: lock every slot of the active object. */
     fun lockAllMaterials() {
-        replaceMaterials(
-            transform = { it.copy(locked = true) },
-            changedMessage = "Locked all materials",
-            unchangedMessage = "All materials already locked",
-        )
+        val obj = activeObject() ?: return
+        if (obj.materialIds.isEmpty()) return
+        rewriteActiveOverrides { o, base ->
+            overrideMap(o.materialIds.indices.map { i -> i to slotOverrideOf(o, i).copy(locked = true) }, base)
+        }
+        notice = "Locked all slots"
     }
 
-    /** Specials → Unlock All: unlock every material. */
+    /** Specials → Unlock All: unlock every slot of the active object. */
     fun unlockAllMaterials() {
-        replaceMaterials(
-            transform = { it.copy(locked = false) },
-            changedMessage = "Unlocked all materials",
-            unchangedMessage = "All materials already unlocked",
-        )
+        val obj = activeObject() ?: return
+        if (obj.materialIds.isEmpty()) return
+        rewriteActiveOverrides { o, base ->
+            overrideMap(o.materialIds.indices.map { i -> i to slotOverrideOf(o, i).copy(locked = false) }, base)
+        }
+        notice = "Unlocked all slots"
     }
 
-    /** Specials → Lock Unselected: lock materials not used by selected strokes. */
+    /** Specials → Lock Unselected: lock slots not used by selected strokes. */
     fun lockUnselectedMaterials() {
-        val layer = activeLayer()
+        val obj = activeObject() ?: return
+        val layer = activeLayer() ?: return
         val targets = selectedStrokeIds + setOfNotNull(editStrokeId)
-        val used = if (layer != null && targets.isNotEmpty()) {
-            strokesOf(layer)
-                .filter { it.id in targets }
-                .mapNotNull { document.materialFor(layer, it)?.id }
-                .toSet()
-        } else {
-            emptySet()
-        }
-        val pending = document.materials.count { it.id !in used && !it.locked }
-        if (pending == 0) {
-            notice = if (used.isEmpty()) "Select strokes first" else "All unselected materials are already locked"
+        if (targets.isEmpty()) {
+            notice = "Select strokes first"
             return
         }
-        val nextMaterials = document.materials.map {
-            if (it.id in used) it else it.copy(locked = true)
+        val used = strokesOf(layer)
+            .filter { it.id in targets }
+            .map { s -> if (s.materialSlot in obj.materialIds.indices) s.materialSlot else 0 }
+            .toSet()
+        rewriteActiveOverrides { o, base ->
+            overrideMap(
+                o.materialIds.indices.map { i ->
+                    i to slotOverrideOf(o, i).copy(locked = i !in used)
+                },
+                base,
+            )
         }
-        mutate { document.copy(materials = nextMaterials) }
-        notice = "Locked $pending material(s) not used by the selection"
+        notice = "Locked ${obj.materialIds.size - used.size} slot(s) not used by selection"
     }
 
-    /** Specials → Lock Unused: lock and hide materials with no strokes. */
+    /** Specials → Lock Unused: lock and hide slots with no strokes on this object. */
     fun lockUnusedMaterials() {
-        val unused = document.materials
-            .filter { document.materialUsage(it.id).strokeCount == 0 }
-            .map { it.id }
-            .toSet()
+        val obj = activeObject() ?: return
+        val used = mutableSetOf<Int>()
+        for (layer in obj.layers) {
+            for (stroke in document.allStrokesOf(layer)) {
+                val idx = if (stroke.materialSlot in obj.materialIds.indices) stroke.materialSlot else 0
+                if (obj.materialIds.isNotEmpty()) used.add(idx)
+            }
+        }
+        val unused = obj.materialIds.indices.filter { it !in used }
         if (unused.isEmpty()) {
-            notice = "Every material has strokes"
+            notice = "Every slot is used by a stroke"
             return
         }
-        val nextMaterials = document.materials.map {
-            if (it.id in unused) it.copy(locked = true, visible = false) else it
+        rewriteActiveOverrides { o, base ->
+            overrideMap(
+                o.materialIds.indices.map { i ->
+                    if (i in unused) {
+                        i to slotOverrideOf(o, i).copy(locked = true, visible = false)
+                    } else {
+                        i to o.slotOverrides[i]
+                    }
+                },
+                base,
+            )
         }
-        mutate { document.copy(materials = nextMaterials) }
-        notice = "Locked and hid ${unused.size} unused material(s)"
+        notice = "Locked and hid ${unused.size} unused slot(s)"
     }
 
     /** Blender's "+" / "-" buttons: removes the selected slot from the active object. */
@@ -2270,60 +2476,149 @@ class EditorState {
         notice = "Removed ${unused.size} unused slot(s) from ${obj.name}"
     }
 
+    /** Specials → Copy Material to Selected: share active slot material with selected objects. */
+    fun copyActiveMaterialToSelected() {
+        val source = activeObject() ?: return
+        val materialId = source.materialIds.getOrNull(activeMaterialSlot().takeIf { it >= 0 } ?: 0)
+            ?: activeMaterial()?.id ?: return
+        val targets = (selectedObjectIds + activeObjectId)
+            .filter { it != source.id }
+            .mapNotNull { document.gpObject(it) }
+        if (targets.isEmpty()) {
+            notice = "Select another object first"
+            return
+        }
+        val targetIds = targets.map { it.id }.toSet()
+        val targetSlot = activeMaterialSlot().coerceAtLeast(0)
+        mutate { doc ->
+            doc.copy(
+                objects = doc.objects.map { obj ->
+                    if (obj.id !in targetIds) return@map obj
+                    val slots = obj.materialIds.toMutableList()
+                    if (materialId in slots) {
+                        // Move/keep the material at the active slot position to
+                        // mirror Blender's slot-index copy.
+                        val at = slots.indexOf(materialId)
+                        if (at != targetSlot && targetSlot < slots.size) {
+                            slots.removeAt(at)
+                            slots.add(targetSlot.coerceAtMost(slots.size), materialId)
+                        }
+                    } else if (targetSlot < slots.size) {
+                        slots[targetSlot] = materialId
+                    } else {
+                        slots.add(materialId)
+                    }
+                    obj.copy(materialIds = slots)
+                },
+            )
+        }
+        val name = document.material(materialId)?.name ?: "Material"
+        notice = "Copied $name to ${targets.size} object(s)"
+    }
+
+    /** Specials → Copy All Materials to Selected: copy all active slots to selected objects. */
+    fun copyAllMaterialsToSelected() {
+        val source = activeObject() ?: return
+        val slots = source.materialIds
+        if (slots.isEmpty()) {
+            notice = "No material slots to copy"
+            return
+        }
+        val targets = (selectedObjectIds + activeObjectId)
+            .filter { it != source.id }
+            .mapNotNull { document.gpObject(it) }
+        if (targets.isEmpty()) {
+            notice = "Select another object first"
+            return
+        }
+        val targetIds = targets.map { it.id }.toSet()
+        mutate { doc ->
+            doc.copy(
+                objects = doc.objects.map { obj ->
+                    if (obj.id !in targetIds) {
+                        obj
+                    } else {
+                        // Keep overrides only for slots that still exist and map
+                        // by slot index, like Blender slot reassignment.
+                        val overrides = obj.slotOverrides.filterKeys { it in slots.indices }
+                        obj.copy(materialIds = slots, slotOverrides = overrides)
+                    }
+                },
+            )
+        }
+        notice = "Copied ${slots.size} material slot(s) to ${targets.size} object(s)"
+    }
+
     // ---------------------------------------------- Blender isolate controls
 
-    private fun activeSlotMaterials(): List<Material> =
-        activeMaterialSlots().distinct().mapNotNull { document.material(it) }
-
-    private fun otherActiveSlotMaterials(): List<Material> {
-        val activeId = activeMaterial()?.id ?: activeMaterialId
-        return activeSlotMaterials().filter { it.id != activeId }
+    private fun otherActiveSlotIndices(): List<Int> {
+        val obj = activeObject() ?: return emptyList()
+        val activeSlot = activeMaterialSlot()
+        return obj.materialIds.indices.filter { it != activeSlot }
     }
 
-    /** True when every other material in the active object's slots is locked. */
+    /** True when every other slot of the active object is effectively locked. */
     fun isActiveMaterialLockIsolated(): Boolean {
-        val others = otherActiveSlotMaterials()
-        return others.isNotEmpty() && others.all { it.locked }
+        val obj = activeObject() ?: return false
+        val others = otherActiveSlotIndices()
+        return others.isNotEmpty() && others.all { effectiveSlotMaterial(obj.id, it)?.locked == true }
     }
 
-    /** True when every other material in the active object's slots is hidden. */
+    /** True when every other slot of the active object is effectively hidden. */
     fun isActiveMaterialVisibilityIsolated(): Boolean {
-        val others = otherActiveSlotMaterials()
-        return others.isNotEmpty() && others.all { !it.visible }
+        val obj = activeObject() ?: return false
+        val others = otherActiveSlotIndices()
+        return others.isNotEmpty() && others.all { effectiveSlotMaterial(obj.id, it)?.visible == false }
     }
 
-    /** Blender's isolate-lock button: lock all other slot materials, or unlock them again. */
+    /** Blender's isolate-lock button: lock all other slots, or unlock them again. */
     fun toggleMaterialLockIsolation() {
         val active = activeMaterial() ?: return
-        val others = otherActiveSlotMaterials()
+        val obj = activeObject() ?: return
+        val others = otherActiveSlotIndices()
         if (others.isEmpty()) {
             notice = "No other material slots to isolate from"
             return
         }
-        val isolate = others.any { !it.locked }
-        val ids = others.map { it.id }.toSet()
-        val nextMaterials = document.materials.map {
-            if (it.id in ids) it.copy(locked = isolate) else it
+        val isolate = others.any { effectiveSlotMaterial(obj.id, it)?.locked != true }
+        rewriteActiveOverrides { o, base ->
+            overrideMap(
+                o.materialIds.indices.map { i ->
+                    if (i in others) {
+                        i to slotOverrideOf(o, i).copy(locked = isolate)
+                    } else {
+                        i to o.slotOverrides[i]
+                    }
+                },
+                base,
+            )
         }
-        mutate { document.copy(materials = nextMaterials) }
-        notice = if (isolate) "Isolated ${active.name} — other materials locked" else "Unlocked other materials"
+        notice = if (isolate) "Isolated ${active.name} — other slots locked" else "Unlocked other slots"
     }
 
-    /** Blender's isolate-visibility button: hide all other slot materials, or show them again. */
+    /** Blender's isolate-visibility button: hide all other slots, or show them again. */
     fun toggleMaterialVisibilityIsolation() {
         val active = activeMaterial() ?: return
-        val others = otherActiveSlotMaterials()
+        val obj = activeObject() ?: return
+        val others = otherActiveSlotIndices()
         if (others.isEmpty()) {
             notice = "No other material slots to isolate from"
             return
         }
-        val isolate = others.any { it.visible }
-        val ids = others.map { it.id }.toSet()
-        val nextMaterials = document.materials.map {
-            if (it.id in ids) it.copy(visible = !isolate) else it
+        val isolate = others.any { effectiveSlotMaterial(obj.id, it)?.visible != false }
+        rewriteActiveOverrides { o, base ->
+            overrideMap(
+                o.materialIds.indices.map { i ->
+                    if (i in others) {
+                        i to slotOverrideOf(o, i).copy(visible = !isolate)
+                    } else {
+                        i to o.slotOverrides[i]
+                    }
+                },
+                base,
+            )
         }
-        mutate { document.copy(materials = nextMaterials) }
-        notice = if (isolate) "Isolated ${active.name} — other materials hidden" else "Showed other materials"
+        notice = if (isolate) "Isolated ${active.name} — other slots hidden" else "Showed other slots"
     }
 
     // ---------------------------------------------------- object material slots
@@ -2702,9 +2997,28 @@ class EditorState {
         val obj = document.gpObject(id) ?: return
         val keepLayer = obj.layers.any { it.id == activeLayerId }
         activeObjectId = id
+        selectedObjectIds = setOf(id)
         if (!keepLayer) activeLayerId = obj.layers.lastOrNull()?.id ?: 0L
         selectedStrokeIds = emptySet()
     }
+
+    /** Adds/removes [id] from the multi-object selection used by Copy to Selected. */
+    fun toggleObjectSelected(id: Long) {
+        if (document.gpObject(id) == null) return
+        val current = if (selectedObjectIds.isEmpty()) {
+            setOfNotNull(activeObject()?.id)
+        } else {
+            selectedObjectIds
+        }
+        selectedObjectIds = if (id in current) {
+            if (current.size <= 1) current else current - id
+        } else {
+            current + id
+        }
+    }
+
+    fun isObjectSelected(id: Long): Boolean =
+        id == activeObjectId || id in selectedObjectIds
 
     /** Creates a Grease Pencil object with one empty layer at the top. */
     fun addObject() {
@@ -2717,6 +3031,7 @@ class EditorState {
         )
         mutate { it.addObject(obj) }
         activeObjectId = objectId
+        selectedObjectIds = setOf(objectId)
         activeLayerId = layerId
         selectedStrokeIds = emptySet()
         notice = "Added Group $objectId"
@@ -2731,12 +3046,14 @@ class EditorState {
         val existing = document.gpObject(id) ?: return
         val wasActive = activeObject()?.id == id
         mutate { it.removeObject(id) }
+        selectedObjectIds = selectedObjectIds - id
         if (wasActive || document.gpObject(activeObjectId) == null) {
             val next = document.objects.last()
             activeObjectId = next.id
             activeLayerId = next.layers.lastOrNull()?.id ?: 0L
             selectedStrokeIds = emptySet()
         }
+        if (selectedObjectIds.isEmpty()) selectedObjectIds = setOf(activeObjectId)
         notice = "Deleted ${existing.name}"
     }
 
@@ -3317,77 +3634,198 @@ class EditorState {
         }
     }
 
-    /**
-     * Geometry a Fill tap would create. Shared by [fillAt] and the live
-     * preview so both always agree.
-     */
+    /** Geometry a Fill release would create. Shared by fill and live preview. */
     private data class FillTarget(
         val outer: List<StrokePoint>,
         val holes: List<List<StrokePoint>>,
-        val insertAt: Int,
+        val insertAt: Int = 0,
+        val touchesBorder: Boolean = false,
     )
 
-    private fun fillTargetAt(world: Vec2): FillTarget? {
-        val layer = activeLayer() ?: return null
-        val drawing = strokesOf(layer)
-        val boundaryHit = drawing.asReversed().firstOrNull { stroke ->
-            if (stroke.fillOnly || !stroke.closed || stroke.points.size < 3) return@firstOrNull false
-            val outline = stroke.expandedPoints()
-            if (outline.size < 3 || !containsPoint(outline, world)) return@firstOrNull false
-            // A seed inside a carved hole is not inside the outer fill. Let
-            // RegionFill find the hole's enclosed region or a deeper outline
-            // instead of claiming the whole outer ring.
-            stroke.holes.none { hole -> hole.size >= 3 && containsPoint(hole, world) }
+    /** Records the world-space viewport so Limit to Viewport can clip fills. */
+    fun updateFillViewport(min: Vec2, max: Vec2) {
+        val bounds = Polygons.Bounds(minX = min.x, minY = min.y, maxX = max.x, maxY = max.y)
+        if (bounds.width <= 0f || bounds.height <= 0f) return
+        if (fillViewportWorld == bounds) return
+        fillViewportWorld = bounds
+    }
+
+    /** Boundary strokes collected according to Boundary and Layers settings. */
+    private fun fillBoundaryStrokes(): List<Stroke> {
+        val obj = activeObject() ?: return emptyList()
+        val layerList = obj.layers
+        val activeLayerNow = activeLayer()
+        val activeIndex = layerList.indexOfFirst { it.id == activeLayerNow?.id }
+        val chosenLayers: List<Layer> = when (fillSettings.layers) {
+            FillLayers.VISIBLE -> layerList.filter { document.isLayerVisible(it) }
+            FillLayers.ACTIVE -> listOfNotNull(activeLayerNow)
+            FillLayers.ABOVE -> if (activeIndex >= 0 && activeIndex + 1 < layerList.size) {
+                listOf(layerList[activeIndex + 1])
+            } else {
+                emptyList()
+            }
+            FillLayers.BELOW -> if (activeIndex > 0) listOf(layerList[activeIndex - 1]) else emptyList()
+            FillLayers.ALL_ABOVE -> if (activeIndex >= 0) {
+                layerList.subList(activeIndex + 1, layerList.size).filter { document.isLayerVisible(it) }
+            } else {
+                layerList.filter { document.isLayerVisible(it) }
+            }
+            FillLayers.ALL_BELOW -> if (activeIndex >= 0) {
+                layerList.subList(0, activeIndex).filter { document.isLayerVisible(it) }
+            } else {
+                layerList.filter { document.isLayerVisible(it) }
+            }
         }
-        if (boundaryHit != null) {
-            val outline = boundaryHit.expandedPoints()
-            val z = outline.firstOrNull()?.position?.z ?: 0f
-            return FillTarget(
-                outer = outline.map { p ->
-                    StrokePoint(Vec3(p.position.x, p.position.y, z), p.pressure)
+        val out = ArrayList<Stroke>()
+        val threshold = fillSettings.ignoreTransparentThreshold.coerceIn(0f, 1f)
+        for (layer in chosenLayers) {
+            if (layer.isReference) continue
+            if (!document.isLayerVisible(layer)) continue
+            // Only the visible current key supplies boundaries, never strokes
+            // from other frames of the timeline.
+            for (stroke in strokesOf(layer)) {
+                if (stroke.fillGuide) {
+                    if (fillSettings.boundary == FillBoundary.STROKES) continue
+                    // Guides are auxiliary boundary lines in All / Edit Lines.
+                    out.add(stroke)
+                    continue
+                }
+                if (stroke.fillOnly) continue
+                if (fillSettings.boundary == FillBoundary.EDIT_LINES) continue
+                if (fillSettings.ignoreTransparent) {
+                    val style = resolveStrokeStyle(document, obj, stroke, layer)
+                    val material = style.material ?: continue
+                    if (!material.visible || !material.strokeEnabled) continue
+                    val alpha = material.strokeAlpha.coerceIn(0f, 1f) *
+                        stroke.settings.opacity.coerceIn(0f, 1f) *
+                        layer.lineOpacity.coerceIn(0f, 1f)
+                    if (alpha < threshold) continue
+                }
+                out.add(stroke)
+            }
+        }
+        return out
+    }
+
+    private fun fillOptions(): RegionFillOptions =
+        RegionFillOptions.from(fillSettings).copy(mergeSeeds = true)
+
+    private fun samplePathSeeds(path: List<Vec2>): List<Vec2> {
+        if (path.size <= 1) return path
+        val cumulative = FloatArray(path.size)
+        for (i in 1 until path.size) {
+            val dx = path[i].x - path[i - 1].x
+            val dy = path[i].y - path[i - 1].y
+            cumulative[i] = cumulative[i - 1] + sqrt(dx * dx + dy * dy)
+        }
+        val total = cumulative.last()
+        if (total <= 1e-4f) return listOf(path.first())
+        val maxSeeds = 96
+        val count = (path.size).coerceAtMost(maxSeeds)
+        val step = total / (count - 1).coerceAtLeast(1)
+        val out = ArrayList<Vec2>(count)
+        var seg = 1
+        for (n in 0 until count) {
+            val d = if (count == 1) 0f else (n * step).coerceAtMost(total)
+            while (seg < path.size - 1 && cumulative[seg] < d) seg++
+            val a = path[seg - 1]
+            val b = path[seg]
+            val span = (cumulative[seg] - cumulative[seg - 1]).coerceAtLeast(1e-6f)
+            val t = ((d - cumulative[seg - 1]) / span).coerceIn(0f, 1f)
+            out.add(Vec2(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t))
+        }
+        return out.distinct()
+    }
+
+    private fun fillRegionsAtSeeds(seeds: List<Vec2>): List<FillTarget> {
+        val strokes = fillBoundaryStrokes()
+        if (seeds.isEmpty() || strokes.isEmpty()) return emptyList()
+        var regions = RegionFill.findRegions(strokes, seeds, fillOptions())
+        if (regions.isEmpty()) return emptyList()
+        // Limit to Viewport clips the resulting fill geometry.
+        val viewport = fillViewportWorld
+        if (fillSettings.limitToViewport && viewport != null) {
+            regions = regions.mapNotNull { region ->
+                val outer = Polygons.clipToRect(
+                    region.outer, viewport.minX, viewport.minY, viewport.maxX, viewport.maxY,
+                )
+                if (outer.size < 3) return@mapNotNull null
+                val holes = region.holes.mapNotNull { hole ->
+                    Polygons.clipToRect(hole, viewport.minX, viewport.minY, viewport.maxX, viewport.maxY)
+                        .takeIf { it.size >= 3 }
+                }
+                region.copy(outer = outer, holes = holes)
+            }
+        }
+        val inverted = fillSettings.direction == FillDirection.INVERTED
+        return regions.filter { region ->
+            region.outer.size >= 3 && (inverted || !region.touchesBorder)
+        }.map { region ->
+            val z = activeStrokes().firstOrNull()?.points?.firstOrNull()?.position?.z ?: 0f
+            FillTarget(
+                outer = region.outer.map { StrokePoint(Vec3(it.x, it.y, z), 1f) },
+                holes = region.holes.map { hole ->
+                    hole.map { StrokePoint(Vec3(it.x, it.y, z), 1f) }
                 },
-                holes = boundaryHit.holes.filter { it.size >= 3 }.map { hole ->
-                    hole.map { p ->
-                        StrokePoint(Vec3(p.position.x, p.position.y, z), p.pressure)
-                    }
-                },
-                insertAt = drawing.indexOf(boundaryHit).coerceAtLeast(0),
+                insertAt = 0,
+                touchesBorder = region.touchesBorder,
             )
         }
-        val regions = RegionFill.findRegions(
-            strokes = drawing.filterNot { it.fillOnly },
-            seed = world,
-            precision = 320,
-            gap = fillGap,
-        )
-        val region = regions.firstOrNull { it.outer.size >= 3 && !it.touchesBorder }
-            ?: return null
-        val z = drawing.firstOrNull()?.points?.firstOrNull()?.position?.z ?: 0f
-        return FillTarget(
-            outer = region.outer.map { StrokePoint(Vec3(it.x, it.y, z), 1f) },
-            holes = region.holes.map { hole ->
-                hole.map { StrokePoint(Vec3(it.x, it.y, z), 1f) }
-            },
-            insertAt = 0,
-        )
+    }
+
+    private fun refreshFillAids() {
+        if (!fillSettings.showGapAids || fillSettings.gapSize <= 0f) {
+            if (fillGapAids.isNotEmpty()) fillGapAids = emptyList()
+            return
+        }
+        val strokes = fillBoundaryStrokes()
+        val aids = RegionFill.gapBridges(strokes, fillSettings.gapSize, fillOptions())
+        if (aids != fillGapAids) fillGapAids = aids
     }
 
     /** Outlines the region under the cursor while the Fill tool is held. */
     fun previewFillAt(world: Vec2) {
-        fillPreview = fillTargetAt(world)?.outer?.map { it.xy() }
+        previewFillPath(listOf(world))
+    }
+
+    /** Outlines the regions a drag path would fill. */
+    fun previewFillPath(path: List<Vec2>) {
+        val seeds = samplePathSeeds(path)
+        val regions = fillRegionsAtSeeds(seeds)
+        fillPreviewRegions = regions.map { target ->
+            RegionFill.Region(
+                outer = target.outer.map { it.xy() },
+                holes = target.holes.map { hole -> hole.map { it.xy() } },
+                touchesBorder = target.touchesBorder,
+            )
+        }
+        fillPreview = fillPreviewRegions.firstOrNull()?.outer
+        refreshFillAids()
     }
 
     fun clearFillPreview() {
         fillPreview = null
+        fillPreviewRegions = emptyList()
     }
 
-    /**
-     * Fill tool. A tap inside a single closed stroke reuses that outline; a tap
-     * inside a region bounded by several strokes rasterises the visible
-     * boundary and traces the enclosed region (Blender's pixel solver idea).
-     * [fillGap] bridges small breaks so open outlines can fill too.
-     */
-    fun fillAt(world: Vec2): Boolean {
+    /** Creates a fill-enabled material when the document has none yet. */
+    private fun addMaterialForFill(): Material {
+        val base = Material(
+            id = 0L,
+            name = "Material",
+            strokeColorArgb = 0xFF141414.toInt(),
+            fillColorArgb = 0xFFC9CCD2.toInt(),
+            strokeEnabled = true,
+            fillEnabled = true,
+            lineType = LineType.LINE,
+        )
+        val stored = addStoredMaterial(base)
+        notice = "Created ${stored.name} for fill"
+        return stored
+    }
+
+    /** Adds an auxiliary Fill Guide line on the active layer. */
+    fun addFillGuideStroke(path: List<Vec2>): Boolean {
         val layer = activeLayer() ?: return false
         if (layerLocked(layer)) {
             notice = "Layer is locked"
@@ -3397,113 +3835,130 @@ class EditorState {
             notice = "Reference layer — draw on a drawing layer"
             return false
         }
-        val material = activeMaterial() ?: return false
+        if (path.size < 2) {
+            notice = "Drag a guide line with Fill Guide on"
+            return false
+        }
+        val first = path.first()
+        val last = path.last()
+        val dx = first.x - last.x
+        val dy = first.y - last.y
+        val closed = path.size >= 3 && dx * dx + dy * dy < 25f
+        val guide = Stroke(
+            id = newStrokeId(),
+            points = path.map { StrokePoint(Vec3(it.x, it.y, 0f), 1f) },
+            settings = com.abhiproooo.cosmos.core.StrokeSettings(width = 2f, colorArgb = 0xFF6A9FD8.toInt()),
+            materialSlot = activeMaterialSlot().coerceAtLeast(0),
+            closed = closed,
+            fillGuide = true,
+        )
+        mutate { doc -> doc.editDrawing(layer.id, currentFrame) { strokes -> strokes + guide } }
+        notice = "Fill guide added"
+        return true
+    }
+
+    fun removeFillGuides(): Boolean {
+        val layer = activeLayer() ?: return false
+        val count = strokesOf(layer).count { it.fillGuide }
+        if (count == 0) {
+            notice = "No fill guides on this layer"
+            return false
+        }
+        mutate { doc ->
+            doc.editDrawing(layer.id, currentFrame) { strokes -> strokes.filterNot { it.fillGuide } }
+        }
+        notice = "Removed $count fill guide(s)"
+        return true
+    }
+
+    /**
+     * Fill tool. A tap fills the enclosed region under the cursor; dragging
+     * across multiple enclosed regions fills all of them in one operation with
+     * internal borders removed. Direction Inverted fills the area outside
+     * boundaries; layers, boundary type, solver, gaps, precision, dilation,
+     * simplification and viewport clipping follow [fillSettings].
+     */
+    fun fillAt(world: Vec2): Boolean = fillAtPath(listOf(world))
+
+    fun fillAtPath(path: List<Vec2>): Boolean {
+        val layer = activeLayer() ?: return false
+        if (layerLocked(layer)) {
+            notice = "Layer is locked"
+            return false
+        }
+        if (layer.isReference) {
+            notice = "Reference layer — draw on a drawing layer"
+            return false
+        }
+        if (fillGuideMode) return addFillGuideStroke(path)
+
+        val material = activeEffectiveMaterial() ?: addMaterialForFill()
         if (material.locked) {
             notice = "Material is locked"
             return false
         }
         // B11: refuse to fill when the active material has fill disabled.
         if (!requireFillEnabled(material)) return false
-        val target = fillTargetAt(world)
-        if (target == null) {
+
+        val seeds = samplePathSeeds(path)
+        val targets = fillRegionsAtSeeds(seeds)
+        if (targets.isEmpty()) {
             notice = "No closed region under cursor"
             return false
         }
         val drawing = strokesOf(layer)
-        val fill = Stroke(
-            id = newStrokeId(),
-            points = target.outer,
-            settings = com.abhiproooo.cosmos.core.StrokeSettings(
-                width = 0f,
-                colorArgb = material.fillColorArgb,
-            ),
-            materialSlot = prepareActiveMaterialForNewStroke(),
-            closed = true,
-            fillOnly = true,
-            holes = target.holes,
-        )
-        if (drawing.any { it.fillOnly && it.points == fill.points && it.holes == fill.holes }) {
+        val slot = prepareActiveMaterialForNewStroke()
+        val fills = ArrayList<Stroke>()
+        for (target in targets) {
+            val fill = Stroke(
+                id = newStrokeId(),
+                points = target.outer,
+                settings = com.abhiproooo.cosmos.core.StrokeSettings(
+                    width = 0f,
+                    colorArgb = material.fillColorArgb,
+                ),
+                materialSlot = slot,
+                closed = true,
+                fillOnly = true,
+                holes = target.holes,
+            )
+            val duplicate = drawing.any {
+                it.fillOnly && it.points == fill.points && it.holes == fill.holes
+            } || fills.any { it.points == fill.points && it.holes == fill.holes }
+            if (!duplicate) fills.add(fill)
+        }
+        if (fills.isEmpty()) {
             notice = "Region already filled"
             return false
         }
+        val removeGuides = fillSettings.autoRemoveFillGuides
         mutate { doc ->
             doc.editDrawing(layer.id, currentFrame) { strokes ->
                 val list = strokes.toMutableList()
-                if (list.none { it.id == fill.id }) {
-                    list.add(target.insertAt.coerceIn(0, list.size), fill)
+                if (removeGuides) list.removeAll { it.fillGuide }
+                if (list.none { existing -> fills.any { it.id == existing.id } }) {
+                    val insert = targets.firstOrNull()?.insertAt?.coerceIn(0, list.size) ?: 0
+                    list.addAll(insert, fills)
                 }
                 list
             }
         }
-        notice = "Filled with ${material.name}"
+        notice = if (fills.size == 1) {
+            "Filled with ${material.name}"
+        } else {
+            "Filled ${fills.size} regions with ${material.name}"
+        }
         return true
     }
 
     /**
-     * Blender-style free loop fill: the user draws a closed loop with the
-     * cursor/finger and Blender fills the enclosed area with the active
-     * material's fill color. No existing stroke boundary is needed — the
-     * drawn loop becomes the fill outline itself.
-     *
-     * [loop] is the world-space points the user drew. It is closed (first
-     * point repeated at the end) if the start and end are close enough.
+     * Legacy free-loop entry point retained for callers: Fill now treats the
+     * drawn path as a sequence of seeds, matching Blender's click-drag fill.
      */
     fun createFillLoop(loop: List<Vec2>): Boolean {
-        val layer = activeLayer() ?: return false
-        if (layerLocked(layer)) {
-            notice = "Layer is locked"
-            return false
-        }
-        if (layer.isReference) {
-            notice = "Reference layer — draw on a drawing layer"
-            return false
-        }
-        val material = activeMaterial() ?: return false
-        if (material.locked) {
-            notice = "Material is locked"
-            return false
-        }
-        // B11: refuse to fill when the active material has fill disabled.
-        if (!requireFillEnabled(material)) return false
-        if (loop.size < 3) {
-            notice = "Draw a loop with at least 3 points"
-            return false
-        }
-        val pts = loop.toMutableList()
-        // Close the loop if start and end are close enough.
-        val first = pts.first()
-        val last = pts.last()
-        val dx = first.x - last.x
-        val dy = first.y - last.y
-        if (dx * dx + dy * dy > 16f) {
-            pts.add(first)
-        }
-        if (pts.size < 4) {
-            notice = "Loop too small to fill"
-            return false
-        }
-        val points = pts.map { StrokePoint(Vec3(it.x, it.y, 0f), 1f) }
-        val fill = Stroke(
-            id = newStrokeId(),
-            points = points,
-            settings = com.abhiproooo.cosmos.core.StrokeSettings(
-                width = 0f,
-                colorArgb = material.fillColorArgb,
-            ),
-            materialSlot = prepareActiveMaterialForNewStroke(),
-            closed = true,
-            fillOnly = true,
-        )
-        mutate { doc ->
-            doc.editDrawing(layer.id, currentFrame) { strokes ->
-                val list = strokes.toMutableList()
-                list.add(fill)
-                list
-            }
-        }
+        val result = fillAtPath(loop)
         fillLoop = emptyList()
-        notice = "Filled loop with ${material.name}"
-        return true
+        return result
     }
 
     /** Eyedropper: adopts the material of the topmost stroke near [world]. */

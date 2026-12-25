@@ -419,4 +419,58 @@ B-features NOT yet implemented (data model + EditorState API exist where noted; 
 
 Key: ✅ done / ❊ partial / ❌ not done.
 
-No shortcut keys were added anywhere; all material interactions go through `CosmosDropdown` / `MenuRow` / property rows per project policy.
+No shortcut keys were added anywhere; all material interactions go through `CosmosDropdown` / `MenuRow` / property rows per project policy.## F. Blender 5.3 Material/Fill parity update
+
+The earlier Section F table is superseded by this implementation note.
+
+Implemented and tested:
+
+- Per-slot overrides (`MaterialOverride`: visible, locked, blend,
+  showInOnion) applied by `resolveStrokeStyle`/`resolveMaterial` for renderer,
+  live preview, onion skins, mask content and Gallery; shared Material data is
+  never mutated by slot-row eye/lock/ghost or Specials actions. Material
+  Slots UI exposes ghost/eye/lock, Slot Blend, isolate lock/visibility,
+  Specials (Show All, Hide Others, Lock All, Unlock All, Lock Unselected,
+  Lock Unused, Copy Material to Selected, Copy All Materials to Selected,
+  Remove Unused Slots) and multi-object selection via Outliner checkboxes.
+  `Document.translateStrokesAt`/guards resolve override-aware lock state.
+- Codec persistence for slot overrides, fill guides and every Blender 5.3
+  Material field; old projects load through existing defaults/migration.
+- Material Stroke: Line Type (Line/Dots/Squares), Placement
+  (Count/Radius/Density), Alignment (Path/Object/Fixed), Style
+  (Solid/Texture), Image/Blend/UV Factor, Base Color, Opacity, Blend,
+  Holdout, Self Overlap, Randomize (Size, Strength, Rotation, Hue,
+  Saturation, Value, Noise Scale).
+- Material Fill: Style (Solid/Gradient/Texture), Gradient Type
+  (Linear/Radial), Base Color, Color Ramp with Add/Flip, Image, Blend,
+  Opacity, Holdout, Mapping (Location X/Y, Rotation, Scale X/Y), Clip
+  Image Texture. Gradient colours are baked per vertex; Texture styles are
+  sampled in the GLES shader (Fill world-space mapping; Stroke path UV with
+  UV Factor and tiled V; base/texture color mix via Blend; Image alpha and
+  Clip discard). Textures use sampler unit 1 so masks on unit 0 are untouched
+  and are cached by path.
+- Material Settings: Pass Index.
+- Renderer: per-material blend / Holdout ERASE layered over layer blend and
+  restored after each pass; cache hashes include resolved colours, blend,
+  alphas, gradient/mapping, texture path/blend/clip/UV, line placement and
+  randomize fields; onion/mask use shared resolved style and showInOnion.
+- Fill tool: all Blender 5.3 settings in `FillToolSettings` and Tool tab;
+  direction Normal/Inverted; Delaunay/Pixel solver; drag across regions
+  produces multi-seed fills merged without internal borders; tap fill;
+  Fill Guides persisted and auto-removable; boundary All/Strokes/Edit Lines;
+  layers Visible/Active/Above/Below/All Above/All Below; ignore transparent
+  threshold; limit to viewport; gap Radius/Extend with detection factor,
+  visual aids and strokes collision; dilate/contract/thickness/simplify;
+  auto-create material when zero; fill-enabled guard.
+- Tests: `Blender53ParityTest` plus the full core JUnit suite cover overrides,
+  codec round-trips of all new fields, gradient math/tessellation, Delaunay,
+  multi-seed merge, inverted fill, gap modes, dilation/contraction/simplify
+  and stamp placement/alignment/randomize.
+
+Still deliberately unimplemented from the wider Section B backlog (outside
+this Blender 5.3 parity pass): material library import/export, preset palette,
+usage inspector dialog, drag-and-drop assignment, inline rename, recents UI,
+performance invalidation batching and glTF export metadata.
+
+No shortcut keys were added anywhere; all material and fill interactions use
+`CosmosDropdown` / `MenuRow` / property rows per project policy.
