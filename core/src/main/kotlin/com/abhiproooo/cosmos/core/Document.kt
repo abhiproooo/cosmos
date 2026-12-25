@@ -491,7 +491,11 @@ data class Document(
     }
 
     /** Rewrites [obj]'s stored stroke slots after a slot was removed at [removedIndex]. */
-    private fun remapSlotsAfterRemoval(obj: GpObject, removedIndex: Int): Pair<GpObject, String?> {
+    private fun remapSlotsAfterRemoval(
+        obj: GpObject,
+        removedIndex: Int,
+        removedMaterialId: Long,
+    ): Pair<GpObject, String?> {
         fun remap(stroke: Stroke): Stroke {
             var slot = stroke.materialSlot
             if (slot == removedIndex) {
@@ -523,7 +527,6 @@ data class Document(
                 }
                 .toMap(),
         )
-        val removedMaterialId = obj.materialIds[removedIndex]
         val removedName = material(removedMaterialId)?.name ?: "slot $removedIndex"
         val newSlot0Name = if (remappedObj.materialIds.isEmpty()) {
             materials.firstOrNull()?.name ?: "none"
@@ -546,8 +549,11 @@ data class Document(
      * hold strokes with no slot.
      */
     fun removeMaterial(materialId: Long): Document {
-        if (materials.size <= 1) return this
         val removed = material(materialId) ?: return this
+        // Removing the only material is only allowed when nothing uses it;
+        // with more than one material, removal still remaps users to the
+        // nearest surviving slot.
+        if (materials.size <= 1 && materialUsage(removed.id).strokeCount > 0) return this
         val removedName = removed.name
         var reassignedObjects = 0
         val nextObjects = objects.map { obj ->
@@ -557,6 +563,7 @@ data class Document(
                 val (remapped, _) = remapSlotsAfterRemoval(
                     obj.copy(materialIds = obj.materialIds.filterNot { it == materialId }),
                     index,
+                    materialId,
                 )
                 // If the object ended with zero slots but has strokes, re-add
                 // the fallback material so strokes never lose their material.
@@ -584,7 +591,11 @@ data class Document(
             return this
         }
         val nextIds = obj.materialIds.filterIndexed { i, _ -> i != removedIndex }
-        val (remapped, _) = remapSlotsAfterRemoval(obj.copy(materialIds = nextIds), removedIndex)
+        val (remapped, _) = remapSlotsAfterRemoval(
+            obj.copy(materialIds = nextIds),
+            removedIndex,
+            materialId,
+        )
         // If object ended with zero slots but has strokes, re-add fallback at index 0.
         val finalObj = if (remapped.materialIds.isEmpty() && remapped.layers.any { layer ->
             allStrokesOf(layer).isNotEmpty()

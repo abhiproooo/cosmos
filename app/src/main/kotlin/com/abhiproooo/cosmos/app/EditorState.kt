@@ -2102,20 +2102,16 @@ class EditorState {
 
     fun removeActiveMaterial() {
         val material = activeMaterial() ?: return
-        if (document.materials.size <= 1) {
-            notice = "A document needs at least one material"
+        val usage = document.materialUsage(material.id)
+        if (document.materials.size <= 1 && usage.strokeCount > 0) {
+            notice = "${material.name} is used by ${usage.strokeCount} stroke(s) — reassign first"
             return
         }
         val next = document.removeMaterial(material.id)
         if (next === document) return
         document = next
-        val usage = document.materialUsage(material.id)
-        if (usage.strokeCount > 0) {
-            notice = "${material.name} removed — ${usage.strokeCount} stroke(s) reassigned to fallback"
-        } else {
-            notice = "${material.name} removed"
-        }
-        activeMaterialId = document.materials.firstOrNull()?.id ?: 1L
+        notice = "${material.name} removed"
+        activeMaterialId = document.materials.firstOrNull()?.id ?: 0L
     }
 
     fun moveMaterial(delta: Int) {

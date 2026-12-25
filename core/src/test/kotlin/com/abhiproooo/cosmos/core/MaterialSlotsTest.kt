@@ -241,6 +241,40 @@ class MaterialSlotsTest {
     }
 
     @Test
+    fun `removeMaterial deletes the last unused material`() {
+        val one = listOf(material(1L, "MALine"))
+        val doc = Document(
+            objects = listOf(
+                GpObject(
+                    id = 10L,
+                    name = "Loose",
+                    materialIds = listOf(1L),
+                    layers = listOf(Layer(id = 1L, name = "A")),
+                ),
+            ),
+            materials = one,
+        )
+        val removed = doc.removeMaterial(1L)
+        assertEquals(emptyList(), removed.materials)
+    }
+
+    @Test
+    fun `removeMaterial refuses a material that still backs strokes`() {
+        val doc = Document(
+            objects = listOf(
+                GpObject(
+                    id = 10L,
+                    name = "Loose",
+                    materialIds = listOf(1L),
+                    layers = listOf(Layer(id = 1L, name = "A", strokes = listOf(stroke(1L, 0)))),
+                ),
+            ),
+            materials = listOf(material(1L, "MALine")),
+        )
+        assertEquals(doc, doc.removeMaterial(1L))
+    }
+
+    @Test
     fun `codec round-trips object slots, multi-collection, and live transforms`() {
         val original = Document(
             objects = listOf(
