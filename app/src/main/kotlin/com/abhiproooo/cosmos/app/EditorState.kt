@@ -34,6 +34,7 @@ import com.abhiproooo.cosmos.core.StrokeSurfaceStyle
 import com.abhiproooo.cosmos.core.GradientStop
 import com.abhiproooo.cosmos.core.FillToolSettings
 import com.abhiproooo.cosmos.core.FillUnit
+import com.abhiproooo.cosmos.core.FreehandFill
 import com.abhiproooo.cosmos.core.GapClosureMode
 import com.abhiproooo.cosmos.core.RegionFillOptions
 import com.abhiproooo.cosmos.core.applyMaterialOverride
@@ -3997,8 +3998,11 @@ class EditorState {
         return out.distinct()
     }
 
-    private fun fillRegionsAtSeeds(seeds: List<Vec2>): List<FillTarget> {
-        val strokes = fillBoundaryStrokes()
+    private fun fillRegionsAtSeeds(
+        seeds: List<Vec2>,
+        extraStrokes: List<Stroke> = emptyList(),
+    ): List<FillTarget> {
+        val strokes = fillBoundaryStrokes() + extraStrokes
         if (seeds.isEmpty() || strokes.isEmpty()) return emptyList()
         var regions = RegionFill.findRegions(strokes, seeds, fillOptions())
         if (regions.isEmpty()) return emptyList()
@@ -4048,10 +4052,23 @@ class EditorState {
         previewFillPath(listOf(world))
     }
 
+    /**
+     * Freehand Fill loops use the dragged path itself as a temporary closed
+     * boundary (the dotted preview); open drag paths across existing regions
+     * supply seeds along the path instead.
+     */
+    private fun fillRegionsForPath(path: List<Vec2>): List<FillTarget> {
+        if (FreehandFill.isClosedLoop(path)) {
+            val z = activeStrokes().firstOrNull()?.points?.firstOrNull()?.position?.z ?: 0f
+            val boundary = listOf(FreehandFill.toBoundaryStroke(path, z))
+            return fillRegionsAtSeeds(FreehandFill.interiorSeeds(path), boundary)
+        }
+        return fillRegionsAtSeeds(samplePathSeeds(path))
+    }
+
     /** Outlines the regions a drag path would fill. */
     fun previewFillPath(path: List<Vec2>) {
-        val seeds = samplePathSeeds(path)
-        val regions = fillRegionsAtSeeds(seeds)
+        val regions = fillRegionsForPath(path)
         fillPreviewRegions = regions.map { target ->
             RegionFill.Region(
                 outer = target.outer.map { it.xy() },
@@ -4160,8 +4177,7 @@ class EditorState {
         // B11: refuse to fill when the active material has fill disabled.
         if (!requireFillEnabled(material)) return false
 
-        val seeds = samplePathSeeds(path)
-        val targets = fillRegionsAtSeeds(seeds)
+        val targets = fillRegionsForPath(path)
         if (targets.isEmpty()) {
             notice = "No closed region under cursor"
             return false

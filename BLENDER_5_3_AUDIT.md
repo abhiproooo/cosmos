@@ -16,7 +16,7 @@ Status values:
 |---|---|---|
 | Brush tool — freehand drawing, Draw brush presets | partial | Brush + 6 presets (Pencil, Ink, Bleeding Ink, Marker, Ink Pen Rough, Soft Tint); no brush asset library |
 | Erase tool — soft/hard dissolve, point eraser, stroke eraser | partial | Sample/point radius erase only |
-| Fill tool — fill enclosed areas | done | Closed-outline fill + RegionFill centerline with hole handling; **gap closure enabled by default (gapSize=10px)** so open strokes can be filled; live loop overlay; multi-seed drag fill |
+| Fill tool — fill enclosed areas | done | Closed-outline fill + RegionFill centerline with hole handling; **gap closure enabled by default (gapSize=10px)** so open strokes can be filled; **freehand loop fill** (drag path closes on itself as a temporary dotted boundary, fills enclosed region on release, boundary not kept); live preview; multi-seed drag fill |
 | Trim tool — delete points between intersections | built | Implemented |
 | Carver tool — lasso cut, holes | partial | Active-layer option works; missing Keep Caps |
 | Eyedropper — sample to material | partial | Adopts existing material only |

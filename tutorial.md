@@ -87,6 +87,7 @@ those start in Video 2.
 #### Drawing, filling and editing
 - [x] Freehand drawing with automatic simplification - **done**
 - [x] Fill enclosed or open outlines with gap closure - **done**
+- [x] Freehand loop fill (dotted temporary boundary, region inside filled on release) - **done**
 - [x] Erase/delete strokes in Edit Mode and redraw - **done**
 - [x] Edit Mode point/segment/stroke selection and transforms - **partial**
 - [x] Flip drawing/scale X by -1 to check symmetry - **done** (negative scale X allowed; Flip Horizontal/Vertical buttons)
