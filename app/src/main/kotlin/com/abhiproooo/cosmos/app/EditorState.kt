@@ -759,11 +759,6 @@ class EditorState {
         editProportional = !editProportional
     }
 
-    /** Sets the proportional falloff radius (world units). */
-    fun setEditProportionalRadius(radius: Float) {
-        editProportionalRadius = radius.coerceIn(1f, 1000f)
-    }
-
     /** Moves every picked point by the drag delta, in one undo step. */
     fun dragSelectedPoints(world: Vec2) {
         val base = pointEditBase ?: return
