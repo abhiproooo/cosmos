@@ -479,7 +479,7 @@ class CanvasRenderer {
      * result back to the mask texture. Runs while [maskFbo] is still bound.
      */
     private fun applyMaskExpansion(expansion: Float, width: Int, height: Int) {
-        val steps = expansion.coerceIn(-20f, 20f).roundToInt().absoluteValue
+        val steps = expansion.coerceIn(-20f, 20f).toInt().absoluteValue
         if (steps == 0) return
 
         // Read the current mask alpha from the bound framebuffer.
