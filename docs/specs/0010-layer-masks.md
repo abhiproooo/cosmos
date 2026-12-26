@@ -68,16 +68,24 @@ Cost is one viewport-sized RGBA texture and one extra draw pass per mask layer
 The Layer tab has a **Masks** section under Blend:
 
 - a list box with one row per mask: the layer name, `Inv` (invert), `On/Off`
-  (enabled) and `×` (remove);
+  (enabled), `Expand N` (mask expansion in pixels) and `×` (remove);
 - `Add Mask` opens a picker of the other non-reference layers (already added
   ones are checked);
 - `Clear` empties the list.
 
 Every change is one undo step.
 
+## Mask expansion
+
+Each mask entry carries an `expansion` value in pixels. Positive grows the
+mask boundary outward, negative shrinks it inward. The renderer applies a
+morphological dilation (expand) or erosion (contract) to the mask alpha after
+each mask entry is drawn into the offscreen target, before the next mask
+combines. This matches Blender's per-mask expansion.
+
 ## Limits
 
-No mask expansion, no per-mask H/V flip and no separate masking of lines vs
-fills inside one mask entry. Overlapping strokes inside a single mask layer
-multiply their alpha rather than taking the maximum, slightly darkening the
+No per-mask H/V flip and no separate masking of lines vs fills inside one
+mask entry. Overlapping strokes inside a single mask layer multiply their
+alpha rather than taking the maximum, slightly darkening the
 mask where they cross.

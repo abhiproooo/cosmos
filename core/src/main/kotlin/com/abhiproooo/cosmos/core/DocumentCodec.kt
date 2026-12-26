@@ -296,12 +296,14 @@ object ProjectCodec {
         "layerId" to num(mask.layerId),
         "invert" to Json.Bool(mask.invert),
         "enabled" to Json.Bool(mask.enabled),
+        "expansion" to num(mask.expansion),
     )
 
     private fun decodeMask(map: Map<String, Json>): LayerMask = LayerMask(
         layerId = map.long("layerId"),
         invert = map.bool("invert", false),
         enabled = map.bool("enabled", true),
+        expansion = map.float("expansion", 0f),
     )
 
     private fun encodeOpacityKey(key: OpacityKey): Json = obj(

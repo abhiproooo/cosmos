@@ -3621,6 +3621,13 @@ class EditorState {
         }
     }
 
+    /** Sets the expansion (grow/shrink in pixels) of one mask entry. */
+    fun setLayerMaskExpansion(maskLayerId: Long, expansion: Float) {
+        updateActiveLayerMasks { masks ->
+            masks.map { if (it.layerId == maskLayerId) it.copy(expansion = expansion) else it }
+        }
+    }
+
     /** Removes every mask from the active layer. */
     fun clearActiveLayerMasks() {
         updateActiveLayerMasks { emptyList() }

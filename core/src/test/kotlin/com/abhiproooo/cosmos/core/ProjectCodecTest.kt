@@ -151,7 +151,7 @@ class ProjectCodecTest {
                   {
                     "id": 3, "name": "Loose", "collectionId": 10,
                     "materialIds": [3, 77], "visible": false, "locked": true,
-                    "opacity": 0.4, "masks": [{"layerId": 1, "invert": true}]
+                    "opacity": 0.4, "masks": [{"layerId": 1, "invert": true, "expansion": 3}]
                   }
                 ],
                 "layerGroups": [
@@ -197,6 +197,7 @@ class ProjectCodecTest {
         assertEquals(0.4f, looseLayer.opacity)
         assertEquals(1, looseLayer.masks.size)
         assertEquals(true, looseLayer.masks.single().invert)
+        assertEquals(3f, looseLayer.masks.single().expansion)
 
         val empty = doc.gpObject(21L)!!
         assertEquals("Empty", empty.name)

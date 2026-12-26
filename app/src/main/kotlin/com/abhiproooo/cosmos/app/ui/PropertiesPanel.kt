@@ -606,6 +606,17 @@ private fun LayerTab(state: EditorState) {
                     MiniToggle(if (entry.enabled) "On" else "Off", entry.enabled) {
                         state.toggleLayerMaskEnabled(entry.layerId)
                     }
+                    PropertyRow("Expand", modifier = Modifier.width(72.dp)) {
+                        NumberField(
+                            value = entry.expansion,
+                            onChange = { state.setLayerMaskExpansion(entry.layerId, it) },
+                            modifier = Modifier.fillMaxWidth(),
+                            min = -200f,
+                            max = 200f,
+                            step = 1f,
+                            decimals = 0,
+                        )
+                    }
                     MiniToggle("×", active = false) { state.removeLayerMask(entry.layerId) }
                 }
             }

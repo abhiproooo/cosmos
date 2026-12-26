@@ -49,6 +49,44 @@ class LayerMaskTest {
     }
 
     @Test
+    fun `mask expansion defaults to zero`() {
+        val d = doc()
+        val masks = d.masksOf(d.layer(2L)!!)
+        assertEquals(2, masks.size)
+        assertEquals(0f, masks[0].expansion)
+        assertEquals(0f, masks[1].expansion)
+    }
+
+    @Test
+    fun `mask expansion can be set per entry`() {
+        val d = doc()
+        val layer = d.layer(2L)!!
+        val updated = layer.copy(masks = layer.masks.mapIndexed { i, m ->
+            m.copy(expansion = if (i == 0) 4f else -3f)
+        })
+        val withExpansion = d.copy(objects = d.objects.map { obj ->
+            if (obj.id == 1L) obj.copy(layers = obj.layers.map { l ->
+                if (l.id == 2L) updated else l
+            }) else obj
+        })
+        val masks = withExpansion.masksOf(withExpansion.layer(2L)!!)
+        assertEquals(2, masks.size)
+        assertEquals(4f, masks[0].expansion)
+        assertEquals(-3f, masks[1].expansion)
+    }
+
+    @Test
+    fun `mask expansion survives document round-trip via copy`() {
+        val d = doc()
+        val layer = d.layer(2L)!!
+        val expanded = layer.copy(masks = layer.masks.mapIndexed { i, m ->
+            m.copy(expansion = if (i == 0) 5f else 0f)
+        })
+        assertEquals(5f, expanded.masks.first().expansion)
+        assertEquals(0f, expanded.masks[1].expansion)
+    }
+
+    @Test
     fun `mask list is capped to the stencil bits`() {
         val layers = (1L..12L).map { Layer(id = it, name = "l$it") } +
             Layer(id = 100L, name = "masked", masks = (1L..12L).map { LayerMask(it) })

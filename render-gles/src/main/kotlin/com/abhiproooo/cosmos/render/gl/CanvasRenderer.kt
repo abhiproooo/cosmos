@@ -460,10 +460,90 @@ class CanvasRenderer {
                 GLES30.glBlendFunc(GLES30.GL_DST_ALPHA, GLES30.GL_ZERO)
             }
             drawMaskContent(maskLayer, document, frame, minWorldWidth)
+            // Blender's mask expansion: grow (positive) or shrink (negative)
+            // the mask boundary in pixels before the next mask combines.
+            if (entry.expansion != 0f) {
+                applyMaskExpansion(entry.expansion, width, height)
+            }
         }
         GLES30.glColorMask(true, true, true, true)
         GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
         return true
+    }
+
+    /**
+     * Grows (positive) or shrinks (negative) the mask boundary in pixels.
+     *
+     * Reads the mask framebuffer's alpha, applies a morphological dilation
+     * (expand) or erosion (contract) one pixel at a time, and uploads the
+     * result back to the mask texture. Runs while [maskFbo] is still bound.
+     */
+    private fun applyMaskExpansion(expansion: Float, width: Int, height: Int) {
+        val steps = expansion.coerceIn(-20f, 20f).roundToInt().absoluteValue
+        if (steps == 0) return
+
+        // Read the current mask alpha from the bound framebuffer.
+        val pixels = ByteArray(width * height * 4)
+        GLES30.glReadPixels(
+            0, 0, width, height, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, pixels,
+        )
+
+        // Extract alpha as 0/255 values (mask is binary-ish, but anti-aliased).
+        val alpha = IntArray(width * height)
+        for (i in 0 until width * height) {
+            alpha[i] = pixels[i * 4 + 3].toInt() and 0xFF
+        }
+
+        var current = alpha
+        val grow = expansion > 0f
+        repeat(steps) {
+            val next = current.copyOf()
+            if (grow) {
+                // Dilate: a pixel lights up if it or any orthogonal neighbour is lit.
+                for (y in 0 until height) {
+                    val rowBase = y * width
+                    for (x in 0 until width) {
+                        val idx = rowBase + x
+                        if (current[idx] != 0) continue
+                        val lit =
+                            (x > 0 && current[idx - 1] != 0) ||
+                            (x < width - 1 && current[idx + 1] != 0) ||
+                            (y > 0 && current[idx - width] != 0) ||
+                            (y < height - 1 && current[idx + width] != 0)
+                        if (lit) next[idx] = 255
+                    }
+                }
+            } else {
+                // Erode: a pixel stays lit only if all orthogonal neighbours are lit.
+                for (y in 0 until height) {
+                    val rowBase = y * width
+                    for (x in 0 until width) {
+                        val idx = rowBase + x
+                        if (current[idx] == 0) continue
+                        val allLit =
+                            (x == 0 || current[idx - 1] != 0) &&
+                            (x == width - 1 || current[idx + 1] != 0) &&
+                            (y == 0 || current[idx - width] != 0) &&
+                            (y == height - 1 || current[idx + width] != 0)
+                        if (!allLit) next[idx] = 0
+                    }
+                }
+            }
+            current = next
+        }
+
+        // Write modified alpha back into the pixel buffer.
+        for (i in 0 until width * height) {
+            pixels[i * 4 + 3] = (current[i] and 0xFF).toByte()
+        }
+
+        // Upload back to the mask texture while the FBO (and its attachment) is bound.
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, maskTexture)
+        GLES30.glTexSubImage2D(
+            GLES30.GL_TEXTURE_2D, 0, 0, 0, width, height,
+            GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, pixels,
+        )
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, 0)
     }
 
     /** Creates or resizes the offscreen mask target; false when unavailable. */

@@ -57,11 +57,16 @@ const val MAX_LAYER_MASKS = 8
 /**
  * One entry of a layer's mask list: another layer that clips it, plus the
  * per-entry Invert and Hide toggles Blender shows next to a mask's name.
+ *
+ * [expansion] grows (positive) or shrinks (negative) the mask boundary in
+ * pixels before clipping, matching Blender's mask expansion. Zero means no
+ * expansion.
  */
 data class LayerMask(
     val layerId: Long,
     val invert: Boolean = false,
     val enabled: Boolean = true,
+    val expansion: Float = 0f,
 )
 
 /**

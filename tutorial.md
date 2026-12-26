@@ -156,7 +156,8 @@ step table.
 - Blend modes Overlay, Hue, Saturation, Value, Color (Regular, Add, Multiply,
   Screen, Subtract exist).
 - Opacity keyframe diamond directly in the layer row (keys exist on timeline).
-- Mask expansion (grow/shrink before clipping).
+- Mask expansion (grow/shrink before clipping) - **done** (Expand N field per
+  mask entry in the Layer tab; dilation/erosion applied per mask entry).
 - Onion-skin extras: custom ghost colours, loop, frame-range mode.
 - Fill gradient and fill texture.
 - Edit Mode Mirror, Duplicate, Split, broader Clean Up, Set Start Point.
