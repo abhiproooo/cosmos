@@ -28,6 +28,7 @@ import com.abhiproooo.cosmos.core.expandedPoints
 import com.abhiproooo.cosmos.core.onionSkins
 import com.abhiproooo.cosmos.core.resolveStrokeStyle
 import java.nio.ByteBuffer
+import kotlin.math.abs
 import kotlin.math.max
 
 /**
