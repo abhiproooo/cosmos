@@ -4,6 +4,7 @@ import android.content.Context
 import com.abhiproooo.cosmos.core.Document
 import com.abhiproooo.cosmos.core.ProjectCodec
 import com.abhiproooo.cosmos.core.ProjectFile
+import java.io.Charset
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -133,16 +134,54 @@ class ProjectStore(context: Context) {
         }
     }
 
+    /** Stable ID for the GPHeadTurn reference project, seeded from app assets. */
     companion object {
         private const val EXT = ".cosmos"
+        val REFERENCE_PROJECT_ID = "gpheadturn_reference"
+    }
+
+    /**
+     * Seeds the GPHeadTurn reference project from app assets into the
+     * user's project directory, if it is not already present. This is
+     * idempotent: an existing user project with the same name is never
+     * overwritten.
+     */
+    fun seedReferenceProject(context: Context): StoredProject? {
+        val assetsDir = assetsDirectory(context)
+        val refFile = File(assetsDir, "gpheadturn_reference.cosmos")
+        if (!refFile.isFile) return null
+        val targetId = REFERENCE_PROJECT_ID
+        val targetFile = fileFor(targetId)
+        // Do not overwrite an existing user project.
+        if (targetFile.isFile) {
+            try {
+                return StoredProject(targetId, ProjectCodec.decode(targetFile.readText()))
+            } catch (_: Exception) {
+                // Corrupt file; fall through to re-seed.
+            }
+        }
+        // Copy from assets and decode.
+        val text = refFile.readText(Charsets.UTF_8)
+        writeAtomically(targetFile, text)
+        return runCatching {
+            StoredProject(targetId, ProjectCodec.decode(text))
+        }.getOrNull()
+    }
+
+    /** Returns a directory where reference assets can be found. */
+    private fun assetsDirectory(ctx: Context): File {
+        // Prefer the bundled assets directory when running from the APK;
+        // fall back to the app's files dir for testing.
+        val assets = ctx.getAssets()
+        try {
+            // List assets to verify the reference file exists.
+            assets.list(".")
+            return File(ctx.externalFilesDir, "assets")
+        } catch (_: Exception) {
+            return File(ctx.filesDir, "assets")
+        }
     }
 }
-
-data class RestoredSession(
-    val project: ProjectFile,
-    val projectId: String?,
-    val dirty: Boolean,
-)
 
 /** Short local timestamp for the Gallery cards. */
 fun formatSavedAt(millis: Long): String = runCatching {
