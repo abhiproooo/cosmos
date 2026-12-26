@@ -575,6 +575,8 @@ private fun MaterialPopup(
                             selected = m.id == state.activeMaterialId,
                             visible = m.visible,
                             locked = m.locked,
+                            strokeEnabled = m.strokeEnabled,
+                            fillEnabled = m.fillEnabled,
                             onSelect = { state.setActiveMaterial(m.id) },
                             onToggleVisible = { state.setMaterialVisible(m.id, !m.visible) },
                             onToggleLock = { state.setMaterialLocked(m.id, !m.locked) },
@@ -765,6 +767,8 @@ fun MaterialRow(
     selected: Boolean,
     visible: Boolean,
     locked: Boolean,
+    strokeEnabled: Boolean = true,
+    fillEnabled: Boolean = false,
     onSelect: () -> Unit,
     onToggleVisible: () -> Unit,
     onToggleLock: () -> Unit,
@@ -795,6 +799,27 @@ fun MaterialRow(
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
         )
+        // Stroke/Fill indicator (Blender-style symbol)
+        Row(
+            modifier = Modifier.size(22.dp),
+            horizontalArrangement = Arrangement.spacedBy(1.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (strokeEnabled) {
+                CosmosIcon(
+                    glyph = Glyph.SHAPE_LINE,
+                    modifier = Modifier.size(10.dp),
+                    tint = Blender.textDim,
+                )
+            }
+            if (fillEnabled) {
+                CosmosIcon(
+                    glyph = Glyph.FILL,
+                    modifier = Modifier.size(10.dp),
+                    tint = Blender.textDim,
+                )
+            }
+        }
         if (onRename != null) {
             Box(
                 modifier = Modifier.size(20.dp).clickable(onClick = onRename),

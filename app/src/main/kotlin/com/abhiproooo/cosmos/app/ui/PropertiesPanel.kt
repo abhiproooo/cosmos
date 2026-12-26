@@ -767,6 +767,8 @@ private fun MaterialTab(state: EditorState, onPickTexture: (Boolean) -> Unit) {
                     selected = m.id == state.activeMaterialId,
                     visible = m.visible,
                     locked = m.locked,
+                    strokeEnabled = m.strokeEnabled,
+                    fillEnabled = m.fillEnabled,
                     onSelect = { state.setActiveMaterial(m.id) },
                     onToggleVisible = { state.setMaterialVisible(m.id, !m.visible) },
                     onToggleLock = { state.setMaterialLocked(m.id, !m.locked) },
@@ -1628,6 +1630,27 @@ private fun MaterialSlotRow(
                 )
                 .border(1.dp, Blender.border, CircleShape),
         )
+        // Stroke/Fill indicator (Blender-style symbol)
+        Row(
+            modifier = Modifier.size(14.dp),
+            horizontalArrangement = Arrangement.spacedBy(1.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (material.strokeEnabled) {
+                CosmosIcon(
+                    glyph = Glyph.SHAPE_LINE,
+                    modifier = Modifier.size(7.dp),
+                    tint = Blender.textDim,
+                )
+            }
+            if (material.fillEnabled) {
+                CosmosIcon(
+                    glyph = Glyph.FILL,
+                    modifier = Modifier.size(7.dp),
+                    tint = Blender.textDim,
+                )
+            }
+        }
         Text(
             text = material.name,
             fontSize = 11.sp,

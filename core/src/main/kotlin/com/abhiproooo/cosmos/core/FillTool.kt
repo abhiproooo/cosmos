@@ -70,7 +70,7 @@ data class FillToolSettings(
     val autoRemoveFillGuides: Boolean = false,
     val internalGaps: Boolean = false,
     val detectionFactor: Float = 1f,
-    val gapSize: Float = 0f,
+    val gapSize: Float = 10f,
     val gapMode: GapClosureMode = GapClosureMode.RADIUS,
     val showGapAids: Boolean = false,
     val strokesCollision: Boolean = true,
