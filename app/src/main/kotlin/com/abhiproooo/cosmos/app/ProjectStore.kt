@@ -4,7 +4,6 @@ import android.content.Context
 import com.abhiproooo.cosmos.core.Document
 import com.abhiproooo.cosmos.core.ProjectCodec
 import com.abhiproooo.cosmos.core.ProjectFile
-import java.io.Charset
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -13,6 +12,9 @@ import java.util.UUID
 
 /** One project stored in the app's gallery directory. */
 data class StoredProject(val id: String, val project: ProjectFile)
+
+/** Result of restoring the last auto-saved session. */
+data class RestoredSession(val project: ProjectFile, val projectId: String?, val dirty: Boolean)
 
 /**
  * Project files and the crash-safe last session live in app-private storage,
