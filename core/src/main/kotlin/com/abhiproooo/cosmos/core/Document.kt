@@ -111,6 +111,12 @@ data class GpObject(
     val rotation: Float = 0f,
     /** Object-space scale, applied before rotation. Defaults to (1, 1). */
     val scale: Vec2 = Vec2(1f, 1f),
+    /**
+     * Mirror modifier (Blender's GP Mirror): while set, every stroke of the
+     * object also gets a mirrored copy on the opposite side. The copies are
+     * stored in the same layers; [applyObjectMirror] clears the flag.
+     */
+    val mirror: Boolean = false,
 )
 
 /**

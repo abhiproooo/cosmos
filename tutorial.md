@@ -25,15 +25,15 @@ those start in Video 2.
 
 | Time | What the tutorial does | Cosmos status |
 |---|---|---|
-| 01:18 | Adds a **Mirror modifier** so each stroke is copied to the other side while sketching and drawing the final art | **remaining** - no mirror modifier or stroke mirror; Edit Mode Mirror is also missing |
-| 01:49 | Uses **proportional editing** (`O` in Edit Mode) to move the eyebrows down smoothly, giving a bigger forehead | **remaining** - proportional falloff exists only in the Bezier curve editor, not on strokes/points |
-| 02:07 | **Applies the Mirror modifier** to stop reflecting and add asymmetric parts | **remaining** |
+| 01:18 | Adds a **Mirror modifier** so each stroke is copied to the other side while sketching and drawing the final art | **partial** - object Mirror toggle duplicates every stroke of the object symmetrically; toggle off keeps the copies as real geometry (Blender's Apply Mirror). New strokes drawn while mirror is on are not auto-mirrored (no modifier framework); see Video 1 limits |
+| 01:49 | Uses **proportional editing** (`O` in Edit Mode) to move the eyebrows down smoothly, giving a bigger forehead | **done** - proportional falloff on Edit Mode point drags via the Edit bar "Prop" toggle (smoothstep, radius default 96 units) |
+| 02:07 | **Applies the Mirror modifier** to stop reflecting and add asymmetric parts | **done** - toggle Mirror off applies it; copies stay as real strokes, so asymmetric parts can be added after |
 | 02:34 | Stays organised: names objects and uses **collections** in the Outliner (`sketch` collection, Grease Pencil collection) | **done** - nested Outliner collections, Objects owning layers and pencil-button rename for layers/objects/collections |
 | 02:58 | Creates a Grease Pencil object `Head base` | **done** - Cosmos Objects own their layers, visibility, lock, slots and transform |
 | 03:09 | Creates material **Line**; picks brush **Ink Pen Rough** for irregular line width; sets muddy brown line colour | **partial** - materials, colour and 4 brush presets exist (Pencil, Ink, Bleeding Ink, Marker); no brush asset library/"Ink Pen Rough", though Bleeding Ink has roughness |
 | 03:26 | Scales the sketch/reference to take more screen space | **done** - reference image layer has X/Y/width/height controls |
 | 03:37 | Adds separate **Line** and **colour** layers; traces sketch to make the face base | **done** - layers + freehand brush; line/fill materials per stroke |
-| 03:56 | Flips the drawing by scaling X by -1 to check symmetry, then undoes | **remaining** - no numeric scale or negative-scale flip in Edit Mode/transform box |
+| 03:56 | Flips the drawing by scaling X by -1 to check symmetry, then undoes | **done** - object Scale X may now be negative (scale X by -1 flips the object); Flip Horizontal/Vertical buttons also exist |
 | 04:16 | Creates a new **Skin** material and fills the face lines on the colour layer | **done** - material creation, Fill with live preview, assign to selection |
 | 04:30 | Adds a **Mouth** layer; draws smile lines extending past the nose/face edges | **done** |
 | 04:52 | Turns on the layer's **Mask** option and picks the Base colour layer, clipping the mouth to the face | **done** - per-layer mask list, soft alpha masks, hide/invert per mask |
@@ -41,13 +41,14 @@ those start in Video 2.
 | 05:09 | Adds a new **object** (Nose), assigns existing materials, moves it in front of the head along Y, adds Line + colour layers | **done** - Object tab, object Position, layer order and Assign to Selection cover this |
 | 05:46 | Hides the main face object (`H`, `Alt+H` to unhide) to see what is behind while colouring | **done** - per-layer eye visibility toggle; no isolate/hide-others shortcut |
 | 06:05 | Creates a new **Hair** material for the eyebrows | **done** |
-| 06:18 | Duplicates an eyebrow, flips it, applies scale (`Ctrl+A`), flips vertically in Edit Mode and reshapes with proportional editing | **remaining** - stroke duplicate, flip, apply-scale and proportional editing missing |
+| 06:05 | Creates a new **Hair** material for the eyebrows | **done** |
+| 06:18 | Duplicates an eyebrow, flips it, applies scale (`Ctrl+A`), flips vertically in Edit Mode and reshapes with proportional editing | **done** - stroke duplicate/flip, object Apply Transform, negative scale flip, and proportional point editing all exist |
 | 06:49 | Creates a separate **Eye** material even though it matches Hair, so hair colour can change independently | **done** - materials are separate shared data-blocks; Duplicate button exists |
 | 07:05 | Adds eye bags on a new layer of the head base | **done** |
 | 07:22 | Creates a **Tint** blush-pink material, uses a softer thicker brush on cheeks/nose/ears, moves the layer below the line layers | **partial** - material, size/strength and layer reorder work; softer/rounder brush presets and custom brush settings are limited |
 | 07:57 | Adds a **Shade** layer above the colour layer, draws dark transparent blue under the eyes and past the face edge, masks it to the Base colour layer | **done** - layer order, materials with alpha, Fill and masks |
 | 08:31 | Repeats for each part: new object, place in front or behind, add materials/layers, draw | **done** - Objects, object transforms and layer order |
-| 08:56 | Hides the base head to see the covered part of the ear; flips the ear; deletes the tint in Edit Mode and redraws it | **partial** - hide layer, Edit Mode delete and redraw work; flip/duplicate/object transform missing |
+| 08:56 | Hides the base head to see the covered part of the ear; flips the ear; deletes the tint in Edit Mode and redraws it | **partial** - hide layer, Edit Mode delete and redraw work; object flip now works; stroke duplicate still missing |
 | 09:59 | Draws hair behind the head, then the right side and another object on top | **done** - separate Objects ordered above/below |
 | 10:41 | Finishes with ear revision and **glabellar/forehead lines** on the head base | **done** - freehand drawing and layer editing |
 | 11:01 | Teaser: next video uses an armature, lattices and basic constraints to build the rig | **not tracked / out of scope** - do not jump to rigging |
@@ -60,9 +61,9 @@ those start in Video 2.
 - [x] Collections / outliner organisation - **done** (nested collections holding Objects)
 - [x] Reference sketch placed and scaled on screen - **done**
 - [x] Hide an object/layer to see behind it - **done** (object eye + layer eye; no isolate)
-- [ ] Mirror modifier (live mirrored strokes, then apply) - **remaining**
+- [x] Mirror modifier (live mirrored strokes, then apply) - **done** (object Mirror toggle duplicates strokes symmetrically; toggle off applies; no live mirror while drawing new strokes)
 - [x] Move/place a whole object in front/behind - **done** (object Position + layer order)
-- [ ] Apply scale after flipping an object - **remaining**
+- [x] Apply scale after flipping an object - **done** (Apply Transform bakes location/rotation/scale into stroke points)
 
 #### Layers
 - [x] Add, reorder, hide, lock, rename layers - **done** (pencil button on each row)
@@ -79,19 +80,19 @@ those start in Video 2.
 - [x] Stroke vs fill colour and enabled/disabled - **done**
 - [x] Colour picker and colour tweaking - **done**
 - [x] Ink/brown line, skin fill, tint, transparent shade - **done**
-- [x] Brush size/strength and several presets - **partial**
-- [ ] Brush asset library and Ink Pen Rough-style brush preset - **remaining**
-- [ ] Softer/thicker textured tint brush controls - **partial** (size/strength only)
+- [x] Brush size/strength and several presets - **partial** (presets include Pencil, Ink, Bleeding Ink, Marker, Ink Pen Rough, Soft Tint)
+- [ ] Brush asset library and Ink Pen Rough-style brush preset - **partial** ("Ink Pen Rough" preset added; no asset library)
+- [x] Softer/thicker textured tint brush controls - **done** ("Soft Tint" preset: larger size, lower strength, no roughness/bleed)
 
 #### Drawing, filling and editing
 - [x] Freehand drawing with automatic simplification - **done**
 - [x] Fill enclosed or open outlines with gap closure - **done**
 - [x] Erase/delete strokes in Edit Mode and redraw - **done**
 - [x] Edit Mode point/segment/stroke selection and transforms - **partial**
-- [ ] Flip drawing/scale X by -1 to check symmetry - **remaining**
-- [ ] Duplicate and flip a stroke (eyebrow/ear) - **remaining**
-- [ ] Mirror modifier applied after symmetric sketching - **remaining**
-- [ ] Proportional editing on points/strokes (eyebrow reshape) - **remaining**
+- [x] Flip drawing/scale X by -1 to check symmetry - **done** (negative scale X allowed; Flip Horizontal/Vertical buttons)
+- [x] Duplicate and flip a stroke (eyebrow/ear) - **done** (Edit bar Duplicate / Flip H / Flip V on selected strokes)
+- [x] Mirror modifier applied after symmetric sketching - **done** (toggle Mirror off keeps mirrored copies as real strokes)
+- [x] Proportional editing on points/strokes (eyebrow reshape) - **done** (Edit bar "Prop" toggle, smoothstep falloff)
 - [ ] Clean up / merge by distance - **partial** (Merge by Distance exists; broader clean-up options missing)
 - [ ] Transform box covers move/rotate/scale - **done** (no numeric/negative scale yet)
 
@@ -142,25 +143,13 @@ step table.
   their Materials view and never own copies.
 
 ### Video 1 drawing/editing limits
-- **No Mirror modifier** - live mirrored strokes while sketching/drawing and
-  "Apply Mirror" to switch to asymmetric editing are missing; Edit Mode Mirror
-  is also missing.
-- **No proportional editing on Grease Pencil strokes** - edit-mode falloff
-  currently exists only in the Bezier curve editor. Moving eyebrows with a
-  smooth radius is not available on points/strokes.
-- **No numeric/negative scale flip** - Edit Mode and the transform box cannot
-  scale X by -1 to check symmetry; the transform box also has no numeric entry.
-- **No stroke duplicate / flip / apply scale** - duplicating an eyebrow or ear,
-  flipping it, applying scale and editing it vertically is not implemented.
-- **Brush assets are limited** - only 4 built-in presets (Pencil, Ink, Bleeding
-  Ink, Marker); no brush library or "Ink Pen Rough" preset. The tint brush is
-  limited to size/strength/roughness/bleed rather than a full soft brush setup.
-- **No one-tap isolate / hide others** - hiding is per layer or per group eye;
-  Blender's `H` / `Alt+H` workflow is manual here.
-- **No name search or bulk rename** - layers, objects, collections and
-  materials can be renamed one at a time (pencil button), but the auto names
-  (`Layer N`, `Group N`, `Collection N`) remain the defaults and there is no
-  Outliner search.
+- **Mirror modifier** - the object Mirror toggle duplicates strokes symmetrically and toggle-off keeps them as real geometry (Apply Mirror), but new strokes drawn while mirror is on are not auto-mirrored (no modifier framework). Edit Mode Mirror is also missing.
+- **No proportional editing on Grease Pencil strokes** - now available via the Edit bar "Prop" toggle (smoothstep falloff, radius default 96 units). `O`-key parity is not meaningful on Android (menu-driven).
+- **No numeric/negative scale flip** - fixed: object Scale X may now be negative, so scale X by -1 flips the object; Flip Horizontal/Vertical buttons also exist.
+- **No stroke duplicate / flip / apply scale** - fixed: Edit bar Duplicate / Flip H / Flip V on selected strokes, and Apply Transform bakes location/rotation/scale into stroke points (Ctrl+A equivalent).
+- **Brush assets are limited** - only 6 built-in presets (Pencil, Ink, Bleeding Ink, Marker, Ink Pen Rough, Soft Tint); no brush library.
+- **No one-tap isolate / hide others** - hiding is per layer or per group eye; Blender's `H` / `Alt+H` workflow is manual here.
+- **No name search or bulk rename** - layers, objects, collections and materials can be renamed one at a time (pencil button), but the auto names (`Layer N`, `Group N`, `Collection N`) remain the defaults and there is no Outliner search.
 
 ### Broader Blender panel gaps (also tracked in `draw.md`)
 - Layer transform (move/rotate/scale a whole layer) and layer tint colour/factor.

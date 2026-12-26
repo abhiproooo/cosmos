@@ -284,6 +284,61 @@ object PointWeld {
         }
     }
 
+    /**
+     * Proportional-edit variant of [translate]: each picked point [i] moves
+     * by `(dx * weights[i], dy * weights[i])`, so selected points (weight 1)
+     * move with the full drag while neighbours get a distance-weighted share
+     * via [proportionalWeight]. Welded peers move with the delta of the
+     * picked point they are welded to.
+     */
+    fun translateWeighted(
+        strokes: List<Stroke>,
+        strokeId: Long,
+        pointIndices: Set<Int>,
+        weights: Map<Int, Float>,
+        dx: Float,
+        dy: Float,
+    ): List<Stroke> {
+        if (pointIndices.isEmpty()) return strokes
+        val source = strokes.firstOrNull { it.id == strokeId } ?: return strokes
+        val deltas = HashMap<Int, Pair<Float, Float>>()
+        val weldDelta = HashMap<Long, Pair<Float, Float>>()
+        for (i in pointIndices) {
+            val w = weights[i] ?: 1f
+            val d = Pair(dx * w, dy * w)
+            deltas[i] = d
+            source.points.getOrNull(i)?.weldId?.let { weldDelta[it] = d }
+        }
+        return strokes.map { stroke ->
+            if (stroke.curve != null) {
+                stroke
+            } else {
+                var changed = false
+                val points = stroke.points.mapIndexed { i, p ->
+                    val selected = stroke.id == strokeId && i in pointIndices
+                    val d: Pair<Float, Float>? = when {
+                        selected -> deltas[i]
+                        p.weldId != null && weldDelta.containsKey(p.weldId) -> weldDelta[p.weldId]
+                        else -> null
+                    }
+                    if (d != null) {
+                        changed = true
+                        p.copy(
+                            position = Vec3(
+                                p.position.x + d.first,
+                                p.position.y + d.second,
+                                p.position.z,
+                            ),
+                        )
+                    } else {
+                        p
+                    }
+                }
+                if (changed) stroke.copy(points = points) else stroke
+            }
+        }
+    }
+
     private fun freshId(strokes: List<Stroke>, candidate: Long): Long {
         var id = candidate.coerceAtLeast(1L)
         while (strokes.any { stroke ->

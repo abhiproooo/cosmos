@@ -835,7 +835,21 @@ private fun EditPointBar(state: EditorState) {
                     if (selectedStrokes > 0) {
                         EditBarButton("All", onClick = { state.selectAll() })
                         EditBarButton("None", onClick = { state.deselectAll() })
-                        EditBarButton("Delete", onClick = { state.deleteSelected() })
+                        EditBarButton("Duplicate", onClick = { state.duplicateSelectedStrokes() })
+                        EditBarButton(
+                            label = "Flip H",
+                            onClick = { state.flipSelectedStrokes(horizontal = true) },
+                        )
+                        EditBarButton(
+                            label = "Flip V",
+                            onClick = { state.flipSelectedStrokes(horizontal = false) },
+                        )
+                        EditBarButton(
+                            label = "Mirror",
+                            active = state.activeObject()?.mirror == true,
+                            onClick = { state.toggleObjectMirror() },
+                        )
+                        EditBarButton("Apply T", onClick = { state.applyActiveObjectTransform() })
                         Text(
                             text = "$selectedStrokes",
                             fontSize = 10.sp,
@@ -851,6 +865,11 @@ private fun EditPointBar(state: EditorState) {
                                 label = if (state.editAddPointMode) "Add •" else "Add",
                                 active = state.editAddPointMode,
                                 onClick = { state.toggleAddPointMode() },
+                            )
+                            EditBarButton(
+                                label = if (state.editProportional) "Prop •" else "Prop",
+                                active = state.editProportional,
+                                onClick = { state.toggleEditProportional() },
                             )
                         }
                         EditBarButton("All", onClick = { state.selectAllPoints() })

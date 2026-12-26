@@ -55,6 +55,10 @@ import com.abhiproooo.cosmos.core.resolveMaterial
 import com.abhiproooo.cosmos.core.resolveStrokeStyle
 import com.abhiproooo.cosmos.core.OpacityKey
 import com.abhiproooo.cosmos.core.PointWeld
+import com.abhiproooo.cosmos.core.proportionalWeight
+import com.abhiproooo.cosmos.core.duplicateStroke
+import com.abhiproooo.cosmos.core.flipStroke
+import com.abhiproooo.cosmos.core.mirrorStrokeX
 import com.abhiproooo.cosmos.core.Polygons
 import com.abhiproooo.cosmos.core.ProjectFile
 import com.abhiproooo.cosmos.core.RegionFill
@@ -383,6 +387,14 @@ class EditorState {
     var editAddPointMode by mutableStateOf(false)
         private set
 
+    /** Blender's proportional edit toggle for point drags (the tutorial's `O`). */
+    var editProportional by mutableStateOf(false)
+        private set
+
+    /** Proportional falloff radius for point drags, in world units. */
+    var editProportionalRadius by mutableFloatStateOf(96f)
+        private set
+
     /** World position of the point the dragged point would weld to, if any. */
     var pointWeldAt by mutableStateOf<Vec2?>(null)
         private set
@@ -412,6 +424,7 @@ class EditorState {
         pointEditBase = null
         pointWeldAt = null
         editAddPointMode = false
+        editProportional = false
         when (mode) {
             EditSelectMode.STROKES -> {
                 val openId = editStrokeId
@@ -496,6 +509,7 @@ class EditorState {
         editSelectedPoints = emptySet()
         editSelectedSegments = emptySet()
         editAddPointMode = false
+        editProportional = false
         pointEditBase = null
         editOrigin = null
         pointEditWasSelected = false
@@ -740,6 +754,16 @@ class EditorState {
         editAddPointMode = !editAddPointMode
     }
 
+    /** Blender's proportional edit toggle for point drags. */
+    fun toggleEditProportional() {
+        editProportional = !editProportional
+    }
+
+    /** Sets the proportional falloff radius (world units). */
+    fun setEditProportionalRadius(radius: Float) {
+        editProportionalRadius = radius.coerceIn(1f, 1000f)
+    }
+
     /** Moves every picked point by the drag delta, in one undo step. */
     fun dragSelectedPoints(world: Vec2) {
         val base = pointEditBase ?: return
@@ -763,11 +787,51 @@ class EditorState {
         } else {
             editSelectedPoints
         }
+        val weights = if (editProportional) {
+            proportionalDragWeights(base, layer.id, strokeId, picks)
+        } else {
+            emptyMap()
+        }
         document = base.editDrawing(layer.id, currentFrame) { list ->
-            PointWeld.translate(list, strokeId, picks, dx, dy)
+            PointWeld.translateWeighted(list, strokeId, picks, weights, dx, dy)
         }
         revision++
         updatePointWeldCue(strokeId)
+    }
+
+    /**
+     * Proportional-edit weights for the picked points: picked points that
+     * were already selected (or grabbed) keep weight 1; other picked points
+     * get the smoothstep falloff from the first pick's position, mirroring
+     * the Curve editor's proportional behaviour.
+     */
+    private fun proportionalDragWeights(
+        base: Document,
+        layerId: Long,
+        strokeId: Long,
+        picks: Set<Int>,
+    ): Map<Int, Float> {
+        val layer = base.layer(layerId) ?: return picks.associateWith { 1f }
+        val source = layer.strokes.firstOrNull { it.id == strokeId }
+            ?: layer.drawingAt(currentFrame).firstOrNull { it.id == strokeId }
+            ?: return picks.associateWith { 1f }
+        val firstIdx = picks.minOrNull() ?: return picks.associateWith { 1f }
+        val center = if (firstIdx in source.points.indices) {
+            Vec2(source.points[firstIdx].position.x, source.points[firstIdx].position.y)
+        } else {
+            Vec2(0f, 0f)
+        }
+        return picks.associateWith { index ->
+            if (index in editSelectedPoints || index == editPointIndex) {
+                1f
+            } else {
+                val p = source.points.getOrNull(index) ?: return@associateWith 1f
+                val dx = p.position.x - center.x
+                val dy = p.position.y - center.y
+                val dist = kotlin.math.sqrt(dx * dx + dy * dy)
+                proportionalWeight(dist, editProportionalRadius)
+            }
+        }
     }
 
     /** Updates the ring cue at the point a drop would weld to, if any. */
@@ -1175,6 +1239,7 @@ class EditorState {
         editSelectedPoints = emptySet()
         editSelectedSegments = emptySet()
         editAddPointMode = false
+        editProportional = false
         editOrigin = null
         pointEditBase = null
         pointEditWasSelected = false
@@ -1189,6 +1254,7 @@ class EditorState {
         editSelectedPoints = emptySet()
         editSelectedSegments = emptySet()
         editAddPointMode = false
+        editProportional = false
         editOrigin = null
         pointEditBase = null
         pointEditWasSelected = false
@@ -1548,6 +1614,10 @@ class EditorState {
         BrushPreset("Ink", size = 3f),
         BrushPreset("Bleeding Ink", size = 8f, strength = 1f, roughness = 0.6f, bleed = 0.4f),
         BrushPreset("Marker", size = 14f),
+        /** Irregular, rough line for sketching/line art (the tutorial's Ink Pen Rough). */
+        BrushPreset("Ink Pen Rough", size = 7f, strength = 1f, roughness = 0.8f, bleed = 0.1f),
+        /** Softer, thicker brush for blush/tint fills (tutorial's tint brush). */
+        BrushPreset("Soft Tint", size = 18f, strength = 0.45f, roughness = 0f, bleed = 0f),
     )
 
     /** Selected object, falling back to the owner of the active layer or top object. */
@@ -3145,10 +3215,17 @@ class EditorState {
         return transformActiveObject({ it.copy(scale = Vec2(sx, sy)) }, "Resized")
     }
 
-    /** Sets the active object's scale directly. */
+    /**
+     * Sets the active object's scale directly. The X scale may be negative
+     * (scale X by -1 flips the object, like the tutorial's symmetry check).
+     */
     fun setObjectScale(sx: Float, sy: Float): Boolean {
         val obj = activeObject() ?: return false
-        val nsx = sx.coerceIn(0.01f, 100f)
+        val nsx = when {
+            sx > 0f -> sx.coerceIn(0.01f, 100f)
+            sx < 0f -> sx.coerceIn(-100f, -0.01f)
+            else -> 0.01f
+        }
         val nsy = sy.coerceIn(0.01f, 100f)
         return transformActiveObject({ it.copy(scale = Vec2(nsx, nsy)) }, "Resized")
     }
@@ -3157,6 +3234,191 @@ class EditorState {
     fun setObjectRotation(degrees: Float): Boolean {
         val obj = activeObject() ?: return false
         return transformActiveObject({ it.copy(rotation = degrees) }, "Rotated")
+    }
+
+    // ------------------------------------------------ edit gestures: duplicate, flip, mirror
+
+    /**
+     * Duplicates the selected strokes (Tweak selection or Edit Mode picks).
+     * Each copy is a new stroke appended to its owning layer.
+     */
+    fun duplicateSelectedStrokes(): Boolean {
+        val ids = selectedStrokeIds.toList()
+        if (ids.isEmpty()) {
+            notice = "Select strokes first"
+            return false
+        }
+        val base = document
+        val layerOfStroke = HashMap<Long, Long>()
+        val strokeById = HashMap<Long, Stroke>()
+        for (layer in base.layers) {
+            for (stroke in layer.strokes) {
+                layerOfStroke[stroke.id] = layer.id
+                strokeById[stroke.id] = stroke
+            }
+            for (drawing in layer.drawings) {
+                for (stroke in drawing.strokes) {
+                    layerOfStroke[stroke.id] = layer.id
+                    strokeById[stroke.id] = stroke
+                }
+            }
+        }
+        val copiesByLayer = HashMap<Long, MutableList<Stroke>>()
+        for (id in ids) {
+            val source = strokeById[id] ?: continue
+            val layerId = layerOfStroke[id] ?: continue
+            copiesByLayer.getOrPut(layerId) { mutableListOf() }.add(duplicateStroke(source, newStrokeId()))
+        }
+        if (copiesByLayer.isEmpty()) {
+            notice = "Select strokes first"
+            return false
+        }
+        var next = base
+        for ((layerId, copies) in copiesByLayer) {
+            next = next.editDrawing(layerId, currentFrame) { list -> list + copies }
+        }
+        mutate { next }
+        notice = "Duplicated ${ids.size} stroke(s)"
+        return true
+    }
+
+    /**
+     * Flips the selected strokes across their X axis (horizontal = true) or
+     * their Y axis (horizontal = false). New geometry is stored on the
+     * strokes themselves; selection is unchanged.
+     */
+    fun flipSelectedStrokes(horizontal: Boolean): Boolean {
+        val ids = selectedStrokeIds.toSet()
+        if (ids.isEmpty()) {
+            notice = "Select strokes first"
+            return false
+        }
+        val base = document
+        val layerOfStroke = HashMap<Long, Long>()
+        val flippedById = HashMap<Long, Stroke>()
+        for (layer in base.layers) {
+            for (stroke in layer.strokes) {
+                layerOfStroke[stroke.id] = layer.id
+                if (stroke.id in ids) flippedById[stroke.id] = flipStroke(stroke, horizontal)
+            }
+            for (drawing in layer.drawings) {
+                for (stroke in drawing.strokes) {
+                    layerOfStroke[stroke.id] = layer.id
+                    if (stroke.id in ids) flippedById[stroke.id] = flipStroke(stroke, horizontal)
+                }
+            }
+        }
+        if (flippedById.isEmpty()) {
+            notice = "Select strokes first"
+            return false
+        }
+        val layers = flippedById.keys.mapNotNull { layerOfStroke[it] }.distinct()
+        var next = base
+        for (layerId in layers) {
+            next = next.editDrawing(layerId, currentFrame) { list ->
+                list.map { stroke -> flippedById[stroke.id] ?: stroke }
+            }
+        }
+        mutate { next }
+        notice = "Flipped ${flippedById.size} stroke(s)"
+        return true
+    }
+
+    /**
+     * Toggles the object's Mirror modifier. Enabling it stores a mirrored
+     * copy of every stroke of the object's layers (each copy appended to
+     * its layer). Applying (toggling off) just clears the flag; the copies
+     * stay as real strokes.
+     */
+    fun toggleObjectMirror(): Boolean {
+        val obj = activeObject() ?: return false
+        if (obj.mirror) {
+            val next = obj.copy(mirror = false)
+            mutate { doc ->
+                doc.copy(objects = doc.objects.map { if (it.id == obj.id) next else it })
+            }
+            notice = "Mirror applied"
+            return true
+        }
+        val base = document
+        val axisX = obj.location.x
+        val objLayerIds = obj.layers.map { it.id }
+        val copiesByLayer = HashMap<Long, MutableList<Stroke>>()
+        for (layer in base.layers) {
+            if (layer.id !in objLayerIds) continue
+            for (stroke in layer.strokes) {
+                copiesByLayer.getOrPut(layer.id) { mutableListOf() }
+                    .add(duplicateStroke(mirrorStrokeX(stroke, axisX), newStrokeId()))
+            }
+            for (drawing in layer.drawings) {
+                for (stroke in drawing.strokes) {
+                    copiesByLayer.getOrPut(layer.id) { mutableListOf() }
+                        .add(duplicateStroke(mirrorStrokeX(stroke, axisX), newStrokeId()))
+                }
+            }
+        }
+        if (copiesByLayer.values.all { it.isEmpty() }) {
+            notice = "Object has no strokes to mirror"
+            return false
+        }
+        var next = base
+        for ((layerId, copies) in copiesByLayer) {
+            next = next.editDrawing(layerId, currentFrame) { list -> list + copies }
+        }
+        val nextObj = obj.copy(mirror = true)
+        next = next.copy(objects = next.objects.map { if (it.id == obj.id) nextObj else it })
+        mutate { next }
+        notice = "Mirror on"
+        return true
+    }
+
+    /**
+     * Bakes the active object's transform (location, rotation, scale) into
+     * its stroke points, then resets the object to identity. Use after
+     * flipping by scaling X by -1 or applying a scale.
+     */
+    fun applyActiveObjectTransform(): Boolean {
+        val obj = activeObject() ?: return false
+        if (obj.location == Vec2.ZERO && obj.rotation == 0f && obj.scale == Vec2(1f, 1f)) {
+            notice = "Transform already applied"
+            return false
+        }
+        val base = document
+        val layerIds = obj.layers.map { it.id }
+        var next = base
+        for (layerId in layerIds) {
+            next = next.editDrawing(layerId, currentFrame) { list ->
+                list.map { stroke -> stroke.copy(
+                    points = stroke.points.map { p -> p.copy(position = bakePoint(obj, p.position)) },
+                    holes = stroke.holes.map { hole ->
+                        hole.map { p -> p.copy(position = bakePoint(obj, p.position)) }
+                    },
+                    curve = stroke.curve?.let { curve ->
+                        curve.copy(points = curve.points.map { cp ->
+                            cp.copy(
+                                position = bakeVec2(obj, cp.position),
+                                left = bakeVec2(obj, cp.left),
+                                right = bakeVec2(obj, cp.right),
+                            )
+                        })
+                    },
+                ) }
+            }
+        }
+        val reset = obj.copy(location = Vec2.ZERO, rotation = 0f, scale = Vec2(1f, 1f))
+        next = next.copy(objects = next.objects.map { if (it.id == obj.id) reset else it })
+        mutate { next }
+        notice = "Transform applied"
+        return true
+    }
+
+    private fun bakePoint(obj: GpObject, p: Vec3): Vec3 {
+        val world = document.localToWorld(obj, Vec2(p.x, p.y))
+        return Vec3(world.x, world.y, p.z)
+    }
+
+    private fun bakeVec2(obj: GpObject, v: Vec2): Vec2 {
+        return document.localToWorld(obj, v)
     }
 
     // ------------------------------------------------------------- collections

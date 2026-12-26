@@ -135,6 +135,7 @@ object ProjectCodec {
         "rotation" to num(gpo.rotation),
         "scaleX" to num(gpo.scale.x),
         "scaleY" to num(gpo.scale.y),
+        "mirror" to Json.Bool(gpo.mirror),
     )
 
     private fun decodeObject(map: Map<String, Json>, version: Int): GpObject = GpObject(
@@ -161,6 +162,7 @@ object ProjectCodec {
         location = Vec2(map.float("locationX", 0f), map.float("locationY", 0f)),
         rotation = map.float("rotation", 0f),
         scale = Vec2(map.float("scaleX", 1f), map.float("scaleY", 1f)),
+        mirror = map.bool("mirror", false),
     )
 
     // ---------------------------------------------------------------- layers
