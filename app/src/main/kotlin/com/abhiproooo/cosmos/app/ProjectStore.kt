@@ -178,7 +178,7 @@ class ProjectStore(context: Context) {
         try {
             // List assets to verify the reference file exists.
             assets.list(".")
-            return File(ctx.externalFilesDir, "assets")
+            return File(ctx.getExternalFilesDir(null) ?: ctx.filesDir, "assets")
         } catch (_: Exception) {
             return File(ctx.filesDir, "assets")
         }
