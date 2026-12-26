@@ -27,7 +27,7 @@ import com.abhiproooo.cosmos.core.drawsOutline
 import com.abhiproooo.cosmos.core.expandedPoints
 import com.abhiproooo.cosmos.core.onionSkins
 import com.abhiproooo.cosmos.core.resolveStrokeStyle
-import kotlin.math.abs
+import java.nio.ByteBuffer
 import kotlin.math.max
 
 /**
@@ -484,8 +484,9 @@ class CanvasRenderer {
 
         // Read the current mask alpha from the bound framebuffer.
         val pixels = ByteArray(width * height * 4)
+        val buffer = ByteBuffer.wrap(pixels)
         GLES30.glReadPixels(
-            0, 0, width, height, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, pixels,
+            0, 0, width, height, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, buffer,
         )
 
         // Extract alpha as 0/255 values (mask is binary-ish, but anti-aliased).
@@ -541,7 +542,7 @@ class CanvasRenderer {
         GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, maskTexture)
         GLES30.glTexSubImage2D(
             GLES30.GL_TEXTURE_2D, 0, 0, 0, width, height,
-            GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, pixels,
+            GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, buffer,
         )
         GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, 0)
     }
