@@ -20,7 +20,6 @@ import com.abhiproooo.cosmos.core.FlipMode
 import com.abhiproooo.cosmos.core.InterpolationSettings
 import com.abhiproooo.cosmos.core.Layer
 import com.abhiproooo.cosmos.core.LayerBlendMode
-import com.abhiproooo.cosmos.core.LayerCollection
 import com.abhiproooo.cosmos.core.GpObject
 import com.abhiproooo.cosmos.core.LayerMask
 import com.abhiproooo.cosmos.core.MAX_LAYER_MASKS
@@ -90,6 +89,8 @@ data class BrushPreset(
     val strength: Float = 1f,
     val roughness: Float = 0f,
     val bleed: Float = 0f,
+    /** Minimum distance between samples as a % of brush size (0 = every sample). */
+    val spacing: Float = 0f,
 )
 
 /**
@@ -179,6 +180,9 @@ class EditorState {
 
     /** Stroke width in world units (px at zoom 1). */
     var brushSize by mutableFloatStateOf(6f)
+
+    /** Minimum distance between samples as a % of brush size (0 = every sample). */
+    var brushSpacing by mutableFloatStateOf(0f)
 
     /** 0..1 alpha multiplier for new strokes. */
     var brushStrength by mutableFloatStateOf(1f)
@@ -1965,6 +1969,7 @@ class EditorState {
         brushStrength = preset.strength
         brushRoughness = preset.roughness
         brushBleed = preset.bleed
+        brushSpacing = preset.spacing
     }
 
     fun cycleBrush() {
@@ -3417,91 +3422,6 @@ class EditorState {
         return document.localToWorld(obj, v)
     }
 
-    // ------------------------------------------------------------- collections
-
-    /** The Outliner collection containing the active object, if any. */
-    fun activeCollection(): LayerCollection? =
-        activeObject()?.let { document.collectionOf(it) }
-
-    /**
-     * Creates an empty collection at the root or nested under [parentId].
-     * Objects are assigned to it from the Object tab's Collection picker.
-     */
-    fun addCollection(parentId: Long? = null) {
-        val id = (document.collections.maxOfOrNull { it.id } ?: 0L) + 1L
-        val parent = parentId?.takeIf { document.collection(it) != null }
-        mutate { doc ->
-            doc.copy(
-                collections = doc.collections + LayerCollection(
-                    id = id,
-                    name = "Collection $id",
-                    parentId = parent,
-                ),
-            )
-        }
-        notice = "Added Collection $id"
-    }
-
-    /**
-     * Deletes a collection: its objects move to its parent collection (or out
-     * of collections at root), and any child collections are reparented too.
-     */
-    fun removeCollection(id: Long) {
-        val target = document.collection(id) ?: return
-        mutate { doc ->
-            val parent = target.parentId
-            doc.copy(
-                collections = doc.collections
-                    .filterNot { it.id == id }
-                    .map { if (it.parentId == id) it.copy(parentId = parent) else it },
-                objects = doc.objects.map { obj ->
-                    val nextIds = obj.collectionIds.filterNot { it == id }
-                    if (nextIds == obj.collectionIds) obj else obj.copy(collectionIds = nextIds)
-                },
-            )
-        }
-    }
-
-    /** Toggles UI-only collapse of a collection's rows in the outliner. */
-    fun toggleCollectionCollapsed(id: Long) {
-        collapsedIds = if (collapsedIds.contains(id)) collapsedIds - id else collapsedIds + id
-    }
-
-    fun toggleCollectionVisible(id: Long) {
-        mutate { doc ->
-            doc.copy(
-                collections = doc.collections.map {
-                    if (it.id == id) it.copy(visible = !it.visible) else it
-                },
-            )
-        }
-    }
-
-    fun toggleCollectionLocked(id: Long) {
-        mutate { doc ->
-            doc.copy(
-                collections = doc.collections.map {
-                    if (it.id == id) it.copy(locked = !it.locked) else it
-                },
-            )
-        }
-    }
-
-    /** Assigns the active object to a collection, or to the root when null. */
-    fun setActiveObjectCollection(collectionId: Long?) {
-        val obj = activeObject() ?: return
-        val validId = collectionId?.takeIf { document.collection(it) != null }
-        val next = validId?.let { listOf(it) }.orEmpty()
-        if (obj.collectionIds == next) return
-        mutate { doc ->
-            doc.copy(
-                objects = doc.objects.map {
-                    if (it.id == obj.id) it.copy(collectionIds = next) else it
-                },
-            )
-        }
-    }
-
     // --------------------------------------------------------------- rename
 
     fun renameLayer(id: Long, name: String) {
@@ -3519,20 +3439,6 @@ class EditorState {
         mutate { doc ->
             doc.copy(
                 objects = doc.objects.map {
-                    if (it.id == id) it.copy(name = clean) else it
-                },
-            )
-        }
-        notice = "Renamed to $clean"
-    }
-
-    fun renameCollection(id: Long, name: String) {
-        val clean = name.trim().take(64)
-        if (clean.isEmpty() || document.collection(id) == null) return
-        if (document.collection(id)?.name == clean) return
-        mutate { doc ->
-            doc.copy(
-                collections = doc.collections.map {
                     if (it.id == id) it.copy(name = clean) else it
                 },
             )

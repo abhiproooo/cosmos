@@ -68,6 +68,9 @@ class CanvasView(
     private var stabilizePosition: Vec2? = null
     private var stabilizeLastPoint: Vec2? = null
 
+    /** Last freehand sample added to the stroke, used by brush Spacing. */
+    private var lastSampleWorld: Vec2? = null
+
     private var polylinePoints = ArrayList<StrokePoint>()
     private var lastPolylineTap = 0L
 
@@ -601,6 +604,7 @@ class CanvasView(
         captureAppearance()
         activeStrokeId = state.newStrokeId()
         activePoints.clear()
+        lastSampleWorld = null
         stabilizeTarget = null
         stabilizePosition = null
         stabilizeLastPoint = null
@@ -625,6 +629,16 @@ class CanvasView(
         } else {
             Vec2(world.x, world.y)
         }
+        // Brush Spacing: skip samples closer than spacing% of brush size to the
+        // last added sample, keeping strokes lighter. The first sample of a
+        // stroke is always added; spacing=0 records every sample.
+        val spacingThreshold = state.brushSpacing / 100f * state.brushSize
+        if (spacingThreshold > 0f && lastSampleWorld != null) {
+            val dx = pointPos.x - lastSampleWorld!!.x
+            val dy = pointPos.y - lastSampleWorld!!.y
+            if (dx * dx + dy * dy < spacingThreshold * spacingThreshold) return
+        }
+        lastSampleWorld = pointPos
         activePoints.add(
             StrokePoint(
                 position = Vec3(pointPos.x, pointPos.y, 0f),
@@ -1032,6 +1046,7 @@ class CanvasView(
     private fun cancelActiveStroke() {
         activeStroke = null
         activePoints.clear()
+        lastSampleWorld = null
         stabilizeTarget = null
         stabilizePosition = null
         stabilizeLastPoint = null

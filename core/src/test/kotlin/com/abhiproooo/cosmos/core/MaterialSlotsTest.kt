@@ -66,61 +66,6 @@ class MaterialSlotsTest {
     }
 
     @Test
-    fun `multi-collection membership and ancestor visibility`() {
-        val document = Document(
-            objects = listOf(
-                GpObject(
-                    id = 10L,
-                    name = "Head",
-                    collectionIds = listOf(100L, 101L),
-                    visible = true,
-                    locked = false,
-                    layers = listOf(Layer(id = 1L, name = "Base")),
-                ),
-                GpObject(
-                    id = 11L,
-                    name = "Nose",
-                    collectionIds = listOf(101L),
-                    visible = true,
-                    locked = false,
-                    layers = listOf(Layer(id = 3L, name = "Nose")),
-                ),
-                GpObject(
-                    id = 12L,
-                    name = "Ear",
-                    collectionIds = emptyList(),
-                    visible = true,
-                    locked = false,
-                    layers = listOf(Layer(id = 4L, name = "Ear")),
-                ),
-            ),
-            materials = materials,
-            collections = listOf(
-                LayerCollection(id = 100L, name = "GRCharacter", visible = true, locked = false),
-                LayerCollection(id = 101L, name = "GRGP", parentId = 100L, visible = false, locked = false),
-                LayerCollection(id = 200L, name = "GRShapes", visible = true, locked = false),
-            ),
-        )
-
-        val head = document.gpObject(10L)!!
-        assertTrue(document.isObjectInCollection(head, 100L))
-        assertTrue(document.isObjectInCollection(head, 101L))
-        assertFalse(document.isObjectInCollection(head, 200L))
-        assertEquals(2, document.objectCountInCollection(100L)) // Head + Nose
-        assertEquals(2, document.layerCountInCollection(100L))
-
-        // Head belongs to GRGP which is invisible, so Head is not visible.
-        assertFalse(document.isObjectVisible(head))
-        assertFalse(document.isLayerVisible(document.layer(1L)!!))
-
-        // Nose also belongs to GRGP -> not visible.
-        assertFalse(document.isObjectVisible(document.gpObject(11L)!!))
-
-        // Ear is uncollected and visible.
-        assertTrue(document.isObjectVisible(document.gpObject(12L)!!))
-    }
-
-    @Test
     fun `removing a material strips it from object slots and remaps stroke slots`() {
         val document = Document(
             objects = listOf(
@@ -275,13 +220,12 @@ class MaterialSlotsTest {
     }
 
     @Test
-    fun `codec round-trips object slots, multi-collection, and live transforms`() {
+    fun `codec round-trips object slots and live transforms`() {
         val original = Document(
             objects = listOf(
                 GpObject(
                     id = 10L,
                     name = "Loose",
-                    collectionIds = listOf(100L),
                     materialIds = listOf(2L, 1L),
                     location = Vec2(3f, 4f),
                     rotation = 45f,
@@ -292,7 +236,6 @@ class MaterialSlotsTest {
                 ),
             ),
             materials = materials,
-            collections = listOf(LayerCollection(id = 100L, name = "Col")),
         )
         val decoded = ProjectCodec.decode(ProjectCodec.encode(ProjectFile("Slots", 7L, original)))
         assertEquals(original, decoded.document)

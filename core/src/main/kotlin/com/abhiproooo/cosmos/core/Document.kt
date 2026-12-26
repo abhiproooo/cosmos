@@ -72,8 +72,7 @@ data class LayerMask(
 /**
  * A Grease Pencil object in the scene, matching Blender's Object → Layers
  * hierarchy. It owns an ordered list of [layers], ordered shared-material
- * slots ([materialIds]), its own visibility/lock flags, an ordered list of
- * Outliner collections it belongs to ([collectionIds]) and a live object
+ * slots ([materialIds]), its own visibility/lock flags and a live object
  * transform ([location], [rotation] degrees, [scale]).
  *
  * Draw order is object order, then layer order inside each object. Objects are
@@ -81,8 +80,8 @@ data class LayerMask(
  * opacity, masks and drawing keys. The transform is live: it is applied in
  * rendering and interaction math rather than baked into stored stroke points.
  *
- * [visible] and [locked] combine with each layer's and ancestor collections'
- * flags (see [Document.isLayerVisible] and [Document.isLayerLocked]).
+ * [visible] and [locked] combine with each layer's own flags (see
+ * [Document.isLayerVisible] and [Document.isLayerLocked]).
  *
  * [slotOverrides] pins per-slot visibility, lock or blend for this object only,
  * without changing the shared material data-block. Slot index → override.
@@ -93,11 +92,6 @@ data class GpObject(
     val layers: List<Layer> = emptyList(),
     val visible: Boolean = true,
     val locked: Boolean = false,
-    /**
-     * Outliner collections this object belongs to. An object may be a member of
-     * multiple collections; visibility/lock combine across every ancestor chain.
-     */
-    val collectionIds: List<Long> = emptyList(),
     /**
      * Ordered material slots owned by this object, referencing shared document
      * materials. A stroke's [Stroke.materialSlot] indexes this list. The first
@@ -122,20 +116,6 @@ data class GpObject(
      * stored in the same layers; [applyObjectMirror] clears the flag.
      */
     val mirror: Boolean = false,
-)
-
-/**
- * An Outliner-style collection: a folder that holds objects and nested child
- * collections. Collections nest through [parentId], forming a phone-friendly
- * tree. They are organisational only; their visibility and lock flags combine
- * with the objects inside them. They never own layers, slots or materials.
- */
-data class LayerCollection(
-    val id: Long,
-    val name: String,
-    val parentId: Long? = null,
-    val visible: Boolean = true,
-    val locked: Boolean = false,
 )
 
 /**
@@ -233,7 +213,6 @@ data class Document(
         ),
     ),
     val materials: List<Material> = DefaultMaterials,
-    val collections: List<LayerCollection> = emptyList(),
     /** Document-level material groups (folders) for asset-style organisation. */
     val materialGroups: List<MaterialGroup> = emptyList(),
 ) {
@@ -253,81 +232,19 @@ data class Document(
 
     fun gpObjectIndexOf(objectId: Long): Int = objects.indexOfFirst { it.id == objectId }
 
-    fun collection(id: Long): LayerCollection? = collections.firstOrNull { it.id == id }
+    /** An object shows only when the object itself shows. */
+    fun isObjectVisible(obj: GpObject): Boolean = obj.visible
 
-    /**
-     * The Outliner collections an object belongs to, in ancestor-first order.
-     * An object may belong to several collections; every ancestor chain is
-     * included so visibility/lock combine across all of them.
-     */
-    fun collectionChainsOf(obj: GpObject): List<List<LayerCollection>> =
-        obj.collectionIds.mapNotNull { collectionChain(it) }
+    /** An object is editable only when the object itself is not locked. */
+    fun isObjectLocked(obj: GpObject): Boolean = obj.locked
 
-    /** The collections [obj] is a direct member of. */
-    fun collectionsOf(obj: GpObject): List<LayerCollection> =
-        obj.collectionIds.mapNotNull(::collection)
-
-    /** The first collection [obj] belongs to, or null if it belongs to none. */
-    fun collectionOf(obj: GpObject): LayerCollection? = collectionsOf(obj).firstOrNull()
-
-    /** Whether [obj] is a member of [collectionId], directly or via nesting. */
-    fun isObjectInCollection(obj: GpObject, collectionId: Long): Boolean =
-        collectionChainsOf(obj).any { chain -> chain.any { it.id == collectionId } }
-
-    /** Number of objects in a collection, including its nested collections. */
-    fun objectCountInCollection(collectionId: Long): Int =
-        objects.count { isObjectInCollection(it, collectionId) }
-
-    /** Number of layers inside objects of a collection (including nested). */
-    fun layerCountInCollection(collectionId: Long): Int =
-        objects.filter { isObjectInCollection(it, collectionId) }
-            .sumOf { it.layers.size }
-
-    /** Ancestor chain root -> leaf for a collection id, guarded against cycles. */
-    fun collectionChain(collectionId: Long?): List<LayerCollection> {
-        if (collectionId == null) return emptyList()
-        val out = ArrayList<LayerCollection>()
-        val seen = HashSet<Long>()
-        var current = collection(collectionId)
-        while (current != null && seen.add(current.id) && out.size < 32) {
-            out.add(current)
-            current = current.parentId?.let { collection(it) }
-        }
-        out.reverse()
-        return out
-    }
-
-    /** All ancestor collections of [obj], across every collection it belongs to. */
-    fun ancestorCollectionsOf(obj: GpObject): List<LayerCollection> {
-        val out = ArrayList<LayerCollection>()
-        val seen = HashSet<Long>()
-        for (chain in collectionChainsOf(obj)) {
-            for (c in chain) {
-                if (seen.add(c.id)) out.add(c)
-            }
-        }
-        return out
-    }
-
-    /** An object shows only when the object and every ancestor collection show. */
-    fun isObjectVisible(obj: GpObject): Boolean =
-        obj.visible && ancestorCollectionsOf(obj).all { it.visible }
-
-    /** An object is editable only when neither it nor an ancestor collection locks it. */
-    fun isObjectLocked(obj: GpObject): Boolean =
-        obj.locked || ancestorCollectionsOf(obj).any { it.locked }
-
-    /** A layer draws only when the layer, its object and its collections show. */
+    /** A layer draws only when the layer and its object show. */
     fun isLayerVisible(layer: Layer): Boolean = layer.visible &&
-        gpObjectOf(layer)?.let { owner ->
-            owner.visible && ancestorCollectionsOf(owner).all { it.visible }
-        } ?: true
+        gpObjectOf(layer)?.visible ?: true
 
-    /** A layer is editable only when neither it, its object nor a collection locks it. */
+    /** A layer is editable only when neither the layer nor its object locks it. */
     fun isLayerLocked(layer: Layer): Boolean = layer.locked ||
-        gpObjectOf(layer)?.let { owner ->
-            owner.locked || ancestorCollectionsOf(owner).any { it.locked }
-        } ?: false
+        gpObjectOf(layer)?.locked ?: false
 
     /** Strokes in every drawing of [layer], used by object-level transforms. */
     fun allStrokesOf(layer: Layer): List<Stroke> =

@@ -64,7 +64,6 @@ class ProjectCodecTest {
                 GpObject(
                     id = 30L,
                     name = "Reference",
-                    collectionIds = listOf(10L),
                     layers = listOf(
                         Layer(
                             id = 3L,
@@ -78,7 +77,6 @@ class ProjectCodecTest {
                     name = "Head base",
                     visible = false,
                     locked = true,
-                    collectionIds = listOf(11L),
                     materialIds = listOf(13L),
                     location = Vec2(3f, 4f),
                     rotation = 45f,
@@ -109,16 +107,6 @@ class ProjectCodecTest {
                 ),
             ),
             materials = listOf(material),
-            collections = listOf(
-                LayerCollection(id = 10L, name = "GRGP"),
-                LayerCollection(
-                    id = 11L,
-                    name = "GRCharacter",
-                    parentId = 10L,
-                    visible = false,
-                    locked = true,
-                ),
-            ),
         )
         val original = ProjectFile("Head turn \"draft\"", 1234567890123L, document)
 
@@ -142,14 +130,14 @@ class ProjectCodecTest {
                 "layers": [
                   {
                     "id": 1, "name": "Base", "groupId": 20,
-                    "collectionId": 10, "materialIds": [4]
+                    "materialIds": [4]
                   },
                   {
                     "id": 2, "name": "Shade", "groupId": 20,
                     "drawings": [{"frame": 1, "strokes": []}]
                   },
                   {
-                    "id": 3, "name": "Loose", "collectionId": 10,
+                    "id": 3, "name": "Loose",
                     "materialIds": [3, 77], "visible": false, "locked": true,
                     "opacity": 0.4, "masks": [{"layerId": 1, "invert": true, "expansion": 3}]
                   }
@@ -158,13 +146,9 @@ class ProjectCodecTest {
                   {
                     "id": 20, "name": "Head", "collapsed": true,
                     "visible": false, "locked": true,
-                    "collectionId": 11, "materialIds": [2, 99, 1]
+                    "materialIds": [2, 99, 1]
                   },
                   {"id": 21, "name": "Empty", "materialIds": [4]}
-                ],
-                "collections": [
-                  {"id": 10, "name": "GRGP"},
-                  {"id": 11, "name": "GRCharacter", "parentId": 10}
                 ]
               }
             }
@@ -178,8 +162,6 @@ class ProjectCodecTest {
         assertEquals("Head", head.name)
         assertFalse(head.visible)
         assertTrue(head.locked)
-        // collectionId -> collectionIds, collapsed dropped.
-        assertEquals(listOf(11L), head.collectionIds)
         assertEquals(emptyList(), head.materialIds)
         assertEquals(listOf("Base", "Shade"), head.layers.map { it.name })
         assertTrue(head.layers[0].masks.isEmpty())
@@ -188,7 +170,6 @@ class ProjectCodecTest {
         assertEquals("Loose", loose.name)
         assertFalse(loose.visible)
         assertTrue(loose.locked)
-        assertEquals(listOf(10L), loose.collectionIds)
         assertEquals(emptyList(), loose.materialIds)
         val looseLayer = loose.layers.single()
         // Layer flags live on the object now; the layer itself resets to defaults.
@@ -220,7 +201,7 @@ class ProjectCodecTest {
               "document": {
                 "objects": [
                   {
-                    "id": 1, "name": "Group 1", "collectionId": null,
+                    "id": 1, "name": "Group 1",
                     "materialIds": [1, 2],
                     "layers": [
                       {"id": 1, "name": "Layer 1",
@@ -233,8 +214,7 @@ class ProjectCodecTest {
                 "materials": [
                   {"id": 1, "name": "MALine"},
                   {"id": 2, "name": "MASkin"}
-                ],
-                "collections": []
+                ]
               }
             }
             """.trimIndent()
@@ -281,7 +261,6 @@ class ProjectCodecTest {
         val material = decoded.document.materials.single()
         assertEquals(LineType.LINE, material.lineType)
         assertEquals("Only material", material.name)
-        assertEquals(emptyList(), decoded.document.collections)
     }
 
     @Test

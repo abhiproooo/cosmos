@@ -25,8 +25,7 @@ object ProjectCodec {
 
     /**
      * Version 3 stores live object transforms, per-object material slots
-     * referenced by stroke slot index, and multi-collection object
-     * membership. Versions 1 and 2 migrate on load.
+     * referenced by stroke slot index. Versions 1 and 2 migrate on load.
      */
     const val VERSION = 3
 
@@ -59,13 +58,11 @@ object ProjectCodec {
     private fun encodeDocument(document: Document): Json = obj(
         "objects" to Json.Arr(document.objects.map(::encodeObject)),
         "materials" to Json.Arr(document.materials.map(::encodeMaterial)),
-        "collections" to Json.Arr(document.collections.map(::encodeCollection)),
     )
 
     private fun decodeDocument(map: Map<String, Json>, version: Int): Document {
         val defaults = Document()
         val materials = map.arrOrNull("materials")?.map { decodeMaterial(it.obj("material")) }
-        val collections = map.arrOrNull("collections")?.map { decodeCollection(it.obj("collection")) }
 
         val objectsJson = map.arrOrNull("objects")
         val layersJson = map.arrOrNull("layers")
@@ -80,7 +77,6 @@ object ProjectCodec {
                         LegacyLayer(
                             layer = layer,
                             groupId = null,
-                            collectionId = null,
                             materialIds = emptyList(),
                         )
                     }
@@ -93,7 +89,6 @@ object ProjectCodec {
         val document = Document(
             objects = objects.takeIf { it.isNotEmpty() } ?: defaults.objects,
             materials = materials?.takeIf { it.isNotEmpty() } ?: defaults.materials,
-            collections = collections ?: emptyList(),
         )
         // Missing/duplicate object slots are skipped on load (empty slots are
         // dropped) so a deleted material can never come back via a stale id.
@@ -117,7 +112,6 @@ object ProjectCodec {
         "layers" to Json.Arr(gpo.layers.map(::encodeLayer)),
         "visible" to Json.Bool(gpo.visible),
         "locked" to Json.Bool(gpo.locked),
-        "collectionIds" to Json.Arr(gpo.collectionIds.map(::num)),
         "materialIds" to Json.Arr(gpo.materialIds.map(::num)),
         "slotOverrides" to Json.Arr(
             gpo.slotOverrides.entries.sortedBy { it.key }.map { (index, override) ->
@@ -144,7 +138,6 @@ object ProjectCodec {
         layers = map.arrOrNull("layers")?.map { decodeLayer(it.obj("layer"), version) } ?: emptyList(),
         visible = map.bool("visible", true),
         locked = map.bool("locked", false),
-        collectionIds = map.idList("collectionIds"),
         materialIds = map.idList("materialIds"),
         slotOverrides = map.arrOrNull("slotOverrides")?.mapNotNull { item ->
             val entry = (item as? Json.Obj)?.fields ?: return@mapNotNull null
@@ -204,7 +197,6 @@ object ProjectCodec {
     private data class LegacyLayer(
         val layer: Layer,
         val groupId: Long?,
-        val collectionId: Long?,
         val materialIds: List<Long>,
     )
 
@@ -213,14 +205,12 @@ object ProjectCodec {
         val name: String,
         val visible: Boolean,
         val locked: Boolean,
-        val collectionId: Long?,
         val materialIds: List<Long>,
     )
 
     private fun decodeLegacyLayer(map: Map<String, Json>): LegacyLayer = LegacyLayer(
         layer = decodeLayer(map, 1),
         groupId = map.longOrNull("groupId"),
-        collectionId = map.longOrNull("collectionId"),
         materialIds = map.idList("materialIds"),
     )
 
@@ -229,7 +219,6 @@ object ProjectCodec {
         name = map.str("name", "Group"),
         visible = map.bool("visible", true),
         locked = map.bool("locked", false),
-        collectionId = map.longOrNull("collectionId"),
         materialIds = map.idList("materialIds"),
     )
 
@@ -256,7 +245,6 @@ object ProjectCodec {
                         layers = layers.filter { it.groupId == group.id }.map { it.layer },
                         visible = group.visible,
                         locked = group.locked,
-                        collectionIds = group.collectionId?.let { listOf(it) }.orEmpty(),
                         materialIds = group.materialIds,
                     ),
                 )
@@ -269,7 +257,6 @@ object ProjectCodec {
                         layers = listOf(layer.copy(visible = true, locked = false)),
                         visible = layer.visible,
                         locked = layer.locked,
-                        collectionIds = legacy.collectionId?.let { listOf(it) }.orEmpty(),
                         materialIds = legacy.materialIds,
                     ),
                 )
@@ -284,7 +271,6 @@ object ProjectCodec {
                     layers = emptyList(),
                     visible = group.visible,
                     locked = group.locked,
-                    collectionIds = group.collectionId?.let { listOf(it) }.orEmpty(),
                     materialIds = group.materialIds,
                 ),
             )
@@ -617,24 +603,6 @@ object ProjectCodec {
             )
         } ?: FillMapping(),
         fillClipTexture = map.bool("fillClipTexture", false),
-    )
-
-    // ------------------------------------------------------------- collections
-
-    private fun encodeCollection(collection: LayerCollection): Json = obj(
-        "id" to num(collection.id),
-        "name" to Json.Str(collection.name),
-        "parentId" to collection.parentId?.let(::num),
-        "visible" to Json.Bool(collection.visible),
-        "locked" to Json.Bool(collection.locked),
-    )
-
-    private fun decodeCollection(map: Map<String, Json>): LayerCollection = LayerCollection(
-        id = map.long("id"),
-        name = map.str("name", "Collection"),
-        parentId = map.longOrNull("parentId"),
-        visible = map.bool("visible", true),
-        locked = map.bool("locked", false),
     )
 }
 
