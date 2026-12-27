@@ -3172,8 +3172,7 @@ class EditorState {
      */
     fun objectWorldBounds(objectId: Long): Bounds? {
         val obj = document.gpObject(objectId) ?: return null
-        val local = objectBounds(objectId) ?: return null
-        if (local.isEmpty) return null
+        val local = document.objectBounds(objectId) ?: return null
         val corners = listOf(
             Vec2(local.minX, local.minY),
             Vec2(local.maxX, local.minY),
@@ -4672,7 +4671,7 @@ class EditorState {
             // against stored (un-transformed) stroke points.
             val local = document.worldToLocal(obj, world)
             for (layer in obj.layers) {
-                for (stroke in allStrokesOf(layer)) {
+                for (stroke in document.allStrokesOf(layer)) {
                     for (p in stroke.expandedPoints()) {
                         val dx = p.position.x - local.x
                         val dy = p.position.y - local.y

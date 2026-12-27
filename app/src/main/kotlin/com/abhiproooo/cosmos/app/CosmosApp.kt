@@ -518,16 +518,11 @@ private fun ObjectBoxOverlay(state: EditorState, worldToScreen: (Vec2) -> Vec2) 
         )
         val cx = (left + right) * 0.5f
         val cy = (top + bottom) * 0.5f
-        val label = if (moving) "Moving object" else "Tap inside, then drag to move object"
-        drawText(
-            text = label,
-            x = cx,
-            y = cy - 8.dp.toPx(),
-            fontSize = 9.sp,
-            color = if (moving) Blender.accentText else Blender.text,
-            style = androidx.compose.ui.text.TextStyle(fontWeight = androidx.compose.ui.text.FontWeight.Bold),
-            textAlign = androidx.compose.ui.text.TextAlign.Center,
-        )
+        val grip = 5.dp.toPx()
+        for (c in listOf(Offset(left, top), Offset(right, top), Offset(left, bottom), Offset(right, bottom))) {
+            drawCircle(Blender.window, radius = grip + 1.dp.toPx(), center = c)
+            drawCircle(Blender.accentText, radius = grip, center = c)
+        }
     }
 }
 
