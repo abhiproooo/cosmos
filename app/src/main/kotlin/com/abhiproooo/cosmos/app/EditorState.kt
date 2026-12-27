@@ -4701,8 +4701,11 @@ class EditorState {
             notice = "Object is locked"
             return false
         }
+        // Grab at the centre of the object's world-space box so tapping anywhere
+        // in the box moves the whole object from its centre.
+        val box = objectWorldBounds(obj.id)
         objectMoveBase = document
-        objectMoveOrigin = world
+        objectMoveOrigin = box?.center ?: world
         return true
     }
 
