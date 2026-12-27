@@ -3167,6 +3167,34 @@ class EditorState {
     fun objectBounds(objectId: Long): Polygons.Bounds? = document.objectBounds(objectId)
 
     /**
+     * World-space axis-aligned bounds of [objectId]'s strokes, including the
+     * object's live location / rotation / scale. Used to draw the move box.
+     */
+    fun objectWorldBounds(objectId: Long): Bounds? {
+        val obj = document.gpObject(objectId) ?: return null
+        val local = objectBounds(objectId) ?: return null
+        if (local.isEmpty) return null
+        val corners = listOf(
+            Vec2(local.minX, local.minY),
+            Vec2(local.maxX, local.minY),
+            Vec2(local.minX, local.maxY),
+            Vec2(local.maxX, local.maxY),
+        )
+        var wMinX = Float.MAX_VALUE
+        var wMinY = Float.MAX_VALUE
+        var wMaxX = -Float.MAX_VALUE
+        var wMaxY = -Float.MAX_VALUE
+        for (c in corners) {
+            val w = document.localToWorld(obj, c)
+            if (w.x < wMinX) wMinX = w.x
+            if (w.y < wMinY) wMinY = w.y
+            if (w.x > wMaxX) wMaxX = w.x
+            if (w.y > wMaxY) wMaxY = w.y
+        }
+        return Bounds(wMinX, wMinY, wMaxX, wMaxY)
+    }
+
+    /**
      * Applies a live object transform (location / rotation degrees / scale) to
      * the active object instead of baking into stored stroke points. The
      * object's own lock or an ancestor collection lock blocks it.
@@ -4626,6 +4654,92 @@ class EditorState {
         transformAnchor = null
         transformStartVector = null
     }
+
+    // ------------------------------------------------------- object move
+
+    /** State for dragging the whole active object in the viewport. */
+    private var objectMoveBase: Document? = null
+    private var objectMoveOrigin: Vec2? = null
+
+    /**
+     * Finds an object whose drawn content is within [radius] world units of [world],
+     * accounting for each object's live transform. Returns the object's id or null.
+     */
+    fun findObjectAt(world: Vec2, radius: Float): Long? {
+        val r2 = radius * radius
+        for (obj in document.objects) {
+            // Convert the tap point into the object's local space so we test
+            // against stored (un-transformed) stroke points.
+            val local = document.worldToLocal(obj, world)
+            for (layer in obj.layers) {
+                for (stroke in allStrokesOf(layer)) {
+                    for (p in stroke.expandedPoints()) {
+                        val dx = p.position.x - local.x
+                        val dy = p.position.y - local.y
+                        if (dx * dx + dy * dy <= r2) return obj.id
+                    }
+                }
+            }
+        }
+        return null
+    }
+
+    /** Selects [objectId] and clears stroke selection. */
+    fun selectObjectOnly(id: Long) {
+        val obj = document.gpObject(id) ?: return
+        activeObjectId = id
+        selectedObjectIds = setOf(id)
+        val keepLayer = obj.layers.any { it.id == activeLayerId }
+        if (!keepLayer) activeLayerId = obj.layers.lastOrNull()?.id ?: 0L
+        selectedStrokeIds = emptySet()
+        notice = "Object selected: ${obj.name} · drag moves it"
+    }
+
+    /** Starts dragging the whole active object from [world]. */
+    fun beginObjectMove(world: Vec2): Boolean {
+        val obj = activeObject() ?: return false
+        if (document.isObjectLocked(obj)) {
+            notice = "Object is locked"
+            return false
+        }
+        objectMoveBase = document
+        objectMoveOrigin = world
+        return true
+    }
+
+    /** Translates the active object by the drag delta, live. */
+    fun dragObjectMove(world: Vec2) {
+        val base = objectMoveBase ?: return
+        val origin = objectMoveOrigin ?: return
+        val obj = activeObject() ?: return
+        val dx = world.x - origin.x
+        val dy = world.y - origin.y
+        if (abs(dx) < 1e-4f && abs(dy) < 1e-4f) return
+        document = base.copy(objects = base.objects.map { it ->
+            if (it.id == obj.id) it.copy(location = Vec2(it.location.x + dx, it.location.y + dy)) else it
+        })
+        revision++
+    }
+
+    /** Commits the object move as one undo step. */
+    fun endObjectMove() {
+        val base = objectMoveBase ?: return
+        objectMoveBase = null
+        objectMoveOrigin = null
+        if (document !== base) pushUndo(base)
+    }
+
+    /** Restores the pre-drag document and drops the object move. */
+    fun cancelObjectMove() {
+        val base = objectMoveBase ?: return
+        objectMoveBase = null
+        objectMoveOrigin = null
+        document = base
+        revision++
+    }
+
+    /** True when the whole active object is being dragged. */
+    fun isObjectMoveActive(): Boolean = objectMoveBase != null
 
     // ------------------------------------------------------- trim / carver
 

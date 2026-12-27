@@ -251,6 +251,7 @@ fun CosmosApp(state: EditorState) {
                 )
                 SelectionOverlay(state, canvasView::worldToScreen)
                 TransformBoxOverlay(state, canvasView::worldToScreen)
+                ObjectBoxOverlay(state, canvasView::worldToScreen)
                 PointEditOverlay(state, canvasView::worldToScreen)
                 CurveOverlay(state, canvasView::worldToScreen)
                 ShapeTweakOverlay(state, canvasView::worldToScreen)
@@ -485,6 +486,48 @@ private fun TransformBoxOverlay(state: EditorState, worldToScreen: (Vec2) -> Vec
         drawLine(Blender.accentLight, topCenter, rotate, strokeWidth = 1.2.dp.toPx())
         drawCircle(Blender.window, radius = grip + 1.dp.toPx(), center = rotate)
         drawCircle(Blender.accentLight, radius = grip, center = rotate)
+    }
+}
+
+/**
+ * Box around the active object's strokes in world space, shown when the Tweak
+ * tool can move the whole object. The box itself isn't draggable — drag inside
+ * it to move the object; drag a corner to scale/rotate (TransformBoxOverlay).
+ */
+@Composable
+private fun ObjectBoxOverlay(state: EditorState, worldToScreen: (Vec2) -> Vec2) {
+    if (state.activeTool != Tool.SELECT_TWEAK || state.editMode) return
+    val objId = state.activeObjectId
+    val box = state.objectWorldBounds(objId) ?: return
+    Canvas(modifier = Modifier.fillMaxSize()) {
+        val a = worldToScreen(Vec2(box.minX, box.minY))
+        val b = worldToScreen(Vec2(box.maxX, box.maxY))
+        val left = minOf(a.x, b.x)
+        val top = minOf(a.y, b.y)
+        val right = maxOf(a.x, b.x)
+        val bottom = maxOf(a.y, b.y)
+        val moving = state.isObjectMoveActive()
+        drawRect(
+            color = if (moving) Blender.accent else Blender.accentLight.copy(alpha = 0.6f),
+            topLeft = Offset(left, top),
+            size = Size(right - left, bottom - top),
+            style = Stroke(
+                width = 1.4.dp.toPx(),
+                pathEffect = if (moving) null else PathEffect.dashPathEffect(floatArrayOf(6f, 4f)),
+            ),
+        )
+        val cx = (left + right) * 0.5f
+        val cy = (top + bottom) * 0.5f
+        val label = if (moving) "Moving object" else "Tap inside, then drag to move object"
+        drawText(
+            text = label,
+            x = cx,
+            y = cy - 8.dp.toPx(),
+            fontSize = 9.sp,
+            color = if (moving) Blender.accentText else Blender.text,
+            style = androidx.compose.ui.text.TextStyle(fontWeight = androidx.compose.ui.text.FontWeight.Bold),
+            textAlign = androidx.compose.ui.text.TextAlign.Center,
+        )
     }
 }
 

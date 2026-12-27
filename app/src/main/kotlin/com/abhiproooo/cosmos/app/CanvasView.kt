@@ -160,6 +160,7 @@ class CanvasView(
                 state.cancelShapeTweak()
                 state.cancelInterpolation()
                 state.cancelPointEdit()
+                state.cancelObjectMove()
                 state.marquee = null
                 marqueeScreen = ArrayList()
                 state.clearFillPreview()
@@ -294,8 +295,17 @@ class CanvasView(
                         else -> handleEditTap(world)
                     }
                 } else {
-                    state.selectTweakAt(world, 14f / camera.zoom)
-                    state.beginTweakDrag(world)
+                    // Object-level move: tap near an object's strokes selects the
+                    // whole object; dragging then moves the entire object. If no
+                    // object is under the finger, fall back to selecting strokes.
+                    val objId = state.findObjectAt(world, 14f / camera.zoom)
+                    if (objId != null) {
+                        state.selectObjectOnly(objId)
+                        state.beginObjectMove(world)
+                    } else {
+                        state.selectTweakAt(world, 14f / camera.zoom)
+                        state.beginTweakDrag(world)
+                    }
                 }
             }
             Tool.SELECT_BOX, Tool.SELECT_CIRCLE, Tool.SELECT_LASSO -> {
@@ -356,7 +366,7 @@ class CanvasView(
             Tool.CURSOR -> state.cursorWorld = world
             Tool.SELECT_TWEAK -> {
                 if (!state.editMode) {
-                    state.dragTweak(world)
+                    if (state.isObjectMoveActive()) state.dragObjectMove(world) else state.dragTweak(world)
                 } else if (state.editSelectMode == EditSelectMode.STROKES) {
                     if (state.isTransformActive()) state.dragTransform(world) else state.dragTweak(world)
                 } else if (state.isPointDragActive()) {
@@ -435,7 +445,7 @@ class CanvasView(
                         state.endPointEdit()
                     }
                 } else {
-                    state.endTweakDrag()
+                    if (state.isObjectMoveActive()) state.endObjectMove() else state.endTweakDrag()
                 }
             }
             else -> Unit
