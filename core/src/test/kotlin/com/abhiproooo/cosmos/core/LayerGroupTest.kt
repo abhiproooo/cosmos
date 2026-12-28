@@ -49,8 +49,8 @@ class LayerGroupTest {
     fun `layers stay inside their own object when layers are added moved and removed`() {
         val doc = Document(
             objects = listOf(
-                GpObject(id = 1L, name = "Group 1", layers = listOf(Layer(id = 1L, name = "Layer 1"))),
-                GpObject(id = 2L, name = "Group 2", layers = listOf(Layer(id = 2L, name = "Layer 2"))),
+                GpObject(id = 1L, name = "Group", layers = listOf(Layer(id = 1L, name = "Layer"))),
+                GpObject(id = 2L, name = "Group", layers = listOf(Layer(id = 2L, name = "Layer"))),
             ),
         )
         val added = doc.addLayer("New", 3L, objectId = 1L)
@@ -113,7 +113,7 @@ class LayerGroupTest {
         assertFalse(visibleObj.isLayerLocked(visibleObj.layer(1L)!!))
 
         val hiddenLayer = Layer(id = 3L, name = "c", visible = false, locked = true)
-        val plain = Document(objects = listOf(GpObject(id = 4L, name = "Group 4", layers = listOf(hiddenLayer))))
+        val plain = Document(objects = listOf(GpObject(id = 4L, name = "Group", layers = listOf(hiddenLayer))))
         assertFalse(plain.isLayerVisible(hiddenLayer))
         assertTrue(plain.isLayerLocked(hiddenLayer))
     }
@@ -197,9 +197,9 @@ class LayerGroupTest {
     fun `default document has one object owning one layer`() {
         val doc = Document()
         assertEquals(1, doc.objects.size)
-        assertEquals("Group 1", doc.objects.single().name)
+        assertEquals("Group", doc.objects.single().name)
         assertEquals(1L, doc.objects.single().id)
-        assertEquals("Layer 1", doc.objects.single().layers.single().name)
+        assertEquals("Layer", doc.objects.single().layers.single().name)
         assertEquals(doc.objects.single().layers, doc.layers)
         // Default object starts with no slots; materials must be added explicitly.
         assertEquals(emptyList(), doc.objects.single().materialIds)
@@ -209,5 +209,5 @@ class LayerGroupTest {
 /** Small helper for testing addObject insertion order without the UI state. */
 private object ProjectDoc {
     fun addObject(doc: Document): Document =
-        doc.addObject(GpObject(id = 9L, name = "Group 9", layers = listOf(Layer(id = 9L, name = "Layer 9"))))
+        doc.addObject(GpObject(id = 9L, name = "Group", layers = listOf(Layer(id = 9L, name = "Layer"))))
 }

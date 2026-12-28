@@ -207,8 +207,8 @@ data class Document(
     val objects: List<GpObject> = listOf(
         GpObject(
             id = 1L,
-            name = "Group 1",
-            layers = listOf(Layer(id = 1L, name = "Layer 1")),
+            name = "Group",
+            layers = listOf(Layer(id = 1L, name = "Layer")),
             materialIds = emptyList(),
         ),
     ),

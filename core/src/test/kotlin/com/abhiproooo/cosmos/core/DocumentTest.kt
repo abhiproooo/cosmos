@@ -13,8 +13,8 @@ class DocumentTest {
             objects = listOf(
                 GpObject(
                     id = 1L,
-                    name = "Group 1",
-                    layers = listOf(Layer(id = 1L, name = "Layer 1", strokes = listOf(first, second))),
+                    name = "Group",
+                    layers = listOf(Layer(id = 1L, name = "Layer", strokes = listOf(first, second))),
                 ),
             ),
         )

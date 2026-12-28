@@ -11,7 +11,7 @@ class LayerMaskTest {
         objects = listOf(
             GpObject(
                 id = 1L,
-                name = "Group 1",
+                name = "Group",
                 layers = listOf(
                     Layer(id = 1L, name = "base"),
                     Layer(
@@ -90,7 +90,7 @@ class LayerMaskTest {
     fun `mask list is capped to the stencil bits`() {
         val layers = (1L..12L).map { Layer(id = it, name = "l$it") } +
             Layer(id = 100L, name = "masked", masks = (1L..12L).map { LayerMask(it) })
-        val d = Document(objects = listOf(GpObject(id = 1L, name = "Group 1", layers = layers)))
+        val d = Document(objects = listOf(GpObject(id = 1L, name = "Group", layers = layers)))
         assertEquals(MAX_LAYER_MASKS, d.masksOf(d.layer(100L)!!).size)
     }
 

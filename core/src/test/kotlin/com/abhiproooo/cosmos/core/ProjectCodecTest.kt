@@ -201,10 +201,10 @@ class ProjectCodecTest {
               "document": {
                 "objects": [
                   {
-                    "id": 1, "name": "Group 1",
+                    "id": 1, "name": "Group",
                     "materialIds": [1, 2],
                     "layers": [
-                      {"id": 1, "name": "Layer 1",
+                      {"id": 1, "name": "Layer",
                         "strokes": [
                           {"id": 1, "points": [{"x": 0, "y": 0}, {"x": 10, "y": 0}], "materialId": 2}
                         ]}
@@ -269,7 +269,7 @@ class ProjectCodecTest {
             objects = listOf(
                 GpObject(
                     id = 1L,
-                    name = "Group 1",
+                    name = "Group",
                     layers = listOf(
                         Layer(
                             id = 1L,

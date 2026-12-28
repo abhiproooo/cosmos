@@ -3002,7 +3002,7 @@ class EditorState {
             return
         }
         val id = nextLayerId++
-        val name = "Layer $id"
+        val name = "Layer"
         mutate { it.addLayer(name, id, obj.id) }
         activeObjectId = obj.id
         activeLayerId = id
@@ -3093,8 +3093,8 @@ class EditorState {
         val layerId = nextLayerId++
         val obj = GpObject(
             id = objectId,
-            name = "Group $objectId",
-            layers = listOf(Layer(id = layerId, name = "Layer $layerId")),
+            name = "Group",
+            layers = listOf(Layer(id = layerId, name = "Layer")),
         )
         mutate { it.addObject(obj) }
         activeObjectId = objectId
