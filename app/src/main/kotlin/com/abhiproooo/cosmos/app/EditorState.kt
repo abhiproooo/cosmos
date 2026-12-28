@@ -3193,6 +3193,13 @@ class EditorState {
         return Bounds(wMinX, wMinY, wMaxX, wMaxY)
     }
 
+    /** True when [world] lies inside the active object's world-space box. */
+    fun activeObjectBoxContains(world: Vec2): Boolean {
+        val box = objectWorldBounds(activeObjectId) ?: return false
+        return world.x >= box.minX && world.x <= box.maxX &&
+            world.y >= box.minY && world.y <= box.maxY
+    }
+
     /**
      * Applies a live object transform (location / rotation degrees / scale) to
      * the active object instead of baking into stored stroke points. The
@@ -4701,11 +4708,11 @@ class EditorState {
             notice = "Object is locked"
             return false
         }
-        // Grab at the centre of the object's world-space box so tapping anywhere
-        // in the box moves the whole object from its centre.
-        val box = objectWorldBounds(obj.id)
+        // Remember where the finger touched down. The object moves by the
+        // finger's travel from this point, so grabbing anywhere inside the
+        // selection box keeps the art under the finger without a jump.
         objectMoveBase = document
-        objectMoveOrigin = box?.center ?: world
+        objectMoveOrigin = world
         return true
     }
 

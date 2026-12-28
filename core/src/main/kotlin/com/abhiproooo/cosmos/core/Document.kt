@@ -140,7 +140,8 @@ data class Layer(
      * per-entry invert/enable flags. A pixel shows only where every enabled
      * mask has content, matching Blender's multiplicative mask alpha. A mask
      * layer's own visibility only controls whether it is also drawn normally.
-     * Masks are restricted to layers of the same owning object.
+     * Masks may come from any layer in the document, so moving one object over
+     * another object's mask visibly clips the art.
      */
     val masks: List<LayerMask> = emptyList(),
     val locked: Boolean = false,
@@ -651,26 +652,24 @@ data class Document(
 
     /**
      * Valid mask entries of [layer], in list order: self references, masks that
-     * no longer exist, masks on layers of a different owning object, and
-     * duplicates are dropped; the list is capped to [MAX_LAYER_MASKS] stencil
-     * bits. Invert/enabled flags are kept.
+     * no longer exist and duplicates are dropped; the list is capped to
+     * [MAX_LAYER_MASKS] stencil bits. Invert/enabled flags are kept.
+     *
+     * Masks may reference any layer in the document. Blender masks layers of
+     * the same Grease Pencil object; Cosmos also allows another object's layer
+     * as a mask so one object can be dragged across another's mask shape.
      */
     fun masksOf(layer: Layer): List<LayerMask> {
-        val owner = gpObjectOf(layer)
         return layer.masks
             .asSequence()
             .filter { it.layerId != layer.id }
             .filter { this.layer(it.layerId) != null }
-            .filter { owner == null || gpObjectOf(this.layer(it.layerId)!!) == owner }
             .distinctBy { it.layerId }
             .take(MAX_LAYER_MASKS)
             .toList()
     }
 
-    /**
-     * Layers that make up the same object as [layer]: the only valid mask
-     * candidates for [layer].
-     */
+    /** Layers that make up the same object as [layer]. */
     fun objectLayersOf(layer: Layer): List<Layer> =
         gpObjectOf(layer)?.layers ?: listOf(layer)
 

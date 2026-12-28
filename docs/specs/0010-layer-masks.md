@@ -14,9 +14,9 @@ Cosmos's own.
 `Layer` gains `masks: List<LayerMask>` (default empty). `LayerMask` is one
 entry of the mask list:
 
-- `layerId` — another layer on the same document whose drawn content clips
-  this layer (Blender: any layer can mask any other; Moho: the mask lives in
-  the same group).
+- `layerId` — any other layer in the document whose drawn content clips this
+  layer (Blender: any layer can mask any other within its object; Cosmos also
+  allows another object's layer so art can be dragged across a mask shape).
 - `invert` — the mask passes outside the mask layer's artwork instead of
   inside it (Blender's Invert icon).
 - `enabled` — the entry takes part in masking (Blender's Hide icon; here it
@@ -24,8 +24,9 @@ entry of the mask list:
 
 `Document.masksOf(layer)` resolves the list: self references and stale ids are
 dropped, duplicates removed and the list capped to `MAX_LAYER_MASKS` (8). A
-mask layer's own visibility only controls whether it is also drawn normally;
-its content masks even when hidden.
+mask layer's own opacity scales its coverage; its own visibility only
+controls whether it is also drawn normally, and its content masks even when
+hidden.
 
 The tutorial project (`GPHeadTurn.blend`, Blender 2.83 legacy Grease Pencil)
 masks `Shade`, `Mouth`, `Cheeks`, `Eye crease` and `Tint` with `Base colour` or
@@ -41,18 +42,22 @@ layer with no content at the frame hides its partner.
 
 ## Rendering
 
-`CanvasRenderer` keeps one offscreen RGBA target at viewport size (created on
-demand, recreated when the surface resizes, released with the renderer). For a
-masked layer:
+`CanvasRenderer` keeps two offscreen RGBA targets at viewport size (created on
+demand, recreated when the surface resizes, released with the renderer): an
+accumulator mask texture and a scratch target. For a masked layer:
 
-1. bind the target and clear its alpha to 1;
-2. for every enabled mask, draw its fills and strokes for the current frame
-   with colour writes limited to alpha and a multiplicative blend
-   (`src * dst`); an inverted mask uses reverse subtract (`dst * (1 - src)`);
-3. bind the default framebuffer and draw the masked layer normally, with the
-   fragment shader sampling the mask alpha at `gl_FragCoord / uViewport` and
-   multiplying it into the stroke's alpha;
-4. stop sampling for the next layers.
+1. bind the accumulator and clear its alpha to 1;
+2. for every enabled mask, clear the scratch alpha to 0, draw the mask layer's
+   fills and strokes for the current frame with colour writes limited to alpha
+   and source-over blending, so coverage is 0 outside its artwork and 1 inside
+   it; the mask layer's own model matrix and opacity are applied;
+3. combine the scratch coverage into the accumulator: a full-screen pass
+   multiplies accumulator alpha by coverage (`dst * src`), or by `1 - src`
+   for an inverted mask;
+4. bind the default framebuffer and draw the masked layer normally, with the
+   fragment shader sampling the accumulator alpha at `gl_FragCoord /
+   uViewport` and multiplying it into the stroke's alpha;
+5. stop sampling for the next layers.
 
 So the clip is per-pixel and soft: anti-aliased mask edges fade the masked art
 instead of cutting it. The shader samples the mask only while a masked layer
@@ -60,8 +65,8 @@ draws; every other pass (ghosts, references, in-progress stroke, cursor) is
 unchanged. Masks are one level deep (a mask layer's own mask list is ignored)
 and reference image layers are not offered as masks.
 
-Cost is one viewport-sized RGBA texture and one extra draw pass per mask layer
-(the mask geometry is already cached).
+Cost is two viewport-sized RGBA textures and one extra draw plus combine pass
+per mask layer (the mask geometry is already cached).
 
 ## UI
 
@@ -69,8 +74,8 @@ The Layer tab has a **Masks** section under Blend:
 
 - a list box with one row per mask: the layer name, `Inv` (invert), `On/Off`
   (enabled), `Expand N` (mask expansion in pixels) and `×` (remove);
-- `Add Mask` opens a picker of the other non-reference layers (already added
-  ones are checked);
+- `Add Mask` opens a picker of every other non-reference layer in the document
+  (already added ones are checked), labelled `Object › Layer`;
 - `Clear` empties the list.
 
 Every change is one undo step.
@@ -86,6 +91,5 @@ combines. This matches Blender's per-mask expansion.
 ## Limits
 
 No per-mask H/V flip and no separate masking of lines vs fills inside one
-mask entry. Overlapping strokes inside a single mask layer multiply their
-alpha rather than taking the maximum, slightly darkening the
-mask where they cross.
+mask entry. Overlapping strokes inside a single mask layer composite source
+over source, so their coverage is the union up to full opacity.

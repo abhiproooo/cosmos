@@ -295,10 +295,12 @@ class CanvasView(
                         else -> handleEditTap(world)
                     }
                 } else {
-                    // Object-level move: tap near an object's strokes selects the
-                    // whole object; dragging then moves the entire object. If no
-                    // object is under the finger, fall back to selecting strokes.
-                    val objId = state.findObjectAt(world, 14f / camera.zoom)
+                    // Object-level move: touching anywhere inside the active
+                    // object's selection box drags the whole object. Otherwise
+                    // a tap near any object's strokes selects and drags it;
+                    // with no object under the finger, fall back to strokes.
+                    val inBox = state.activeObjectBoxContains(world)
+                    val objId = if (inBox) state.activeObjectId else state.findObjectAt(world, 14f / camera.zoom)
                     if (objId != null) {
                         state.selectObjectOnly(objId)
                         state.beginObjectMove(world)

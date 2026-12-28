@@ -107,7 +107,7 @@ class LayerMaskTest {
     }
 
     @Test
-    fun `masks are restricted to layers of the same owning object`() {
+    fun `masks may reference a layer of another object`() {
         val d = Document(
             objects = listOf(
                 GpObject(
@@ -125,7 +125,7 @@ class LayerMaskTest {
                 ),
             ),
         )
-        // Layer a2 (object A) lists b1 (object B) as a mask -> rejected.
-        assertTrue(d.masksOf(d.layer(2L)!!).isEmpty())
+        // Layer a2 (object A) may be clipped by b1 (object B).
+        assertEquals(listOf(3L), d.masksOf(d.layer(2L)!!).map { it.layerId })
     }
 }

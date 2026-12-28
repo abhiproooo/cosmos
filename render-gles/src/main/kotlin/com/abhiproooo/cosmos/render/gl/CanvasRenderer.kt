@@ -79,13 +79,20 @@ class CanvasRenderer {
     private var cursorMesh: StrokeMesh? = null
     private var cursorKey: Float = -1f
 
-    // Offscreen alpha target for layer masks. One RGBA texture and FBO at
-    // surface size; masks are drawn into its alpha, then sampled by the
-    // stroke shader while the masked layer draws.
+    // Offscreen alpha targets for layer masks, at surface size. Each mask
+    // layer is rendered into the scratch target's alpha first; the combine pass
+    // multiplies that coverage into the accumulator mask texture, which the
+    // stroke shader then samples while the masked layer draws.
     private var maskFbo = 0
     private var maskTexture = 0
+    private var maskScratchFbo = 0
+    private var maskScratchTexture = 0
     private var maskWidth = 0
     private var maskHeight = 0
+    private var maskCombineProgram = 0
+    private var uCombineSrc = -1
+    private var uCombineViewport = -1
+    private var maskQuadVao = 0
 
     private val identityBones = FloatArray(16).also {
         it[0] = 1f
@@ -193,7 +200,7 @@ class CanvasRenderer {
             val masks = document.masksOf(layer).filter { it.enabled }
             val maskReady = masks.isNotEmpty() &&
                 drawMaskTexture(
-                    masks, document, frame, minWorldWidth,
+                    masks, document, layer, frame, minWorldWidth,
                     viewportWidth, viewportHeight,
                 )
             applyBlend(layer.blendMode)
@@ -423,17 +430,20 @@ class CanvasRenderer {
     /**
      * Renders the mask layers' alpha into the offscreen mask texture.
      *
-     * The texture starts fully opaque and every mask multiplies its alpha in
-     * (Blender's mask list), or erases with 1 - alpha when inverted. The
-     * masked layer then samples it per fragment, so the clip follows the
-     * masks' soft edges instead of a binary stencil.
+     * The accumulator starts fully opaque. Each mask layer is first drawn into
+     * a scratch target cleared to transparent, so pixels outside its artwork
+     * have alpha 0 (and invert turns that into coverage). The combine pass then
+     * multiplies the accumulator by that coverage (or by 1 - coverage when
+     * inverted). The masked layer samples the accumulator per fragment, so the
+     * clip follows the masks' soft edges instead of a binary stencil.
      *
-     * Returns false when no mask could be resolved (or the target failed), so
+     * Returns false when no mask could be resolved (or the targets failed), so
      * the layer draws unmasked instead of disappearing.
      */
     private fun drawMaskTexture(
         masks: List<LayerMask>,
         document: Document,
+        maskedLayer: Layer,
         frame: Int,
         minWorldWidth: Float,
         width: Int,
@@ -443,43 +453,98 @@ class CanvasRenderer {
             document.layer(entry.layerId)?.let { entry to it }
         }.take(MAX_LAYER_MASKS)
         if (resolved.isEmpty() || !ensureMaskTarget(width, height)) return false
+        val w = width.coerceAtLeast(1)
+        val h = height.coerceAtLeast(1)
+        val maskedObj = document.gpObjectOf(maskedLayer)
+        val maskedModel = if (maskedObj != null) {
+            document.objectModelMatrix(maskedObj).toFloatArray()
+        } else {
+            Mat4.identity().toFloatArray()
+        }
 
+        // Accumulator starts fully opaque (no clipping yet).
         GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, maskFbo)
         GLES30.glColorMask(true, true, true, true)
         GLES30.glClearColor(0f, 0f, 0f, 1f)
         GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT)
-        // Only alpha matters: each mask multiplies what is already there.
-        GLES30.glColorMask(false, false, false, true)
+
+        GLES30.glEnable(GLES30.GL_BLEND)
         for ((entry, maskLayer) in resolved) {
-            if (entry.invert) {
-                // dst * (1 - src): reverse subtract with src scaled by dst.
-                GLES30.glBlendEquation(GLES30.GL_FUNC_REVERSE_SUBTRACT)
-                GLES30.glBlendFunc(GLES30.GL_DST_ALPHA, GLES30.GL_ONE)
+            // 1. Draw this mask layer's coverage into the scratch target,
+            // cleared transparent so empty regions become alpha 0.
+            GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, maskScratchFbo)
+            GLES30.glColorMask(true, true, true, true)
+            GLES30.glClearColor(0f, 0f, 0f, 0f)
+            GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT)
+            GLES30.glColorMask(false, false, false, true)
+            // Do not leave the scratch attachment bound to unit 0 while drawing
+            // into its own framebuffer (avoids a feedback loop).
+            GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
+            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, 0)
+            GLES30.glBlendEquation(GLES30.GL_FUNC_ADD)
+            // Accumulate coverage over: alpha = src + dst * (1 - src).
+            GLES30.glBlendFuncSeparate(
+                GLES30.GL_SRC_ALPHA, GLES30.GL_ONE_MINUS_SRC_ALPHA,
+                GLES30.GL_ONE, GLES30.GL_ONE_MINUS_SRC_ALPHA,
+            )
+            val maskObj = document.gpObjectOf(maskLayer)
+            val maskModel = if (maskObj != null) {
+                document.objectModelMatrix(maskObj).toFloatArray()
             } else {
-                // dst * src.
-                GLES30.glBlendEquation(GLES30.GL_FUNC_ADD)
-                GLES30.glBlendFunc(GLES30.GL_DST_ALPHA, GLES30.GL_ZERO)
+                Mat4.identity().toFloatArray()
             }
+            GLES30.glUniformMatrix4fv(uModel, 1, false, maskModel, 0)
+            GLES30.glUniform1i(uUseMask, 0)
             drawMaskContent(maskLayer, document, frame, minWorldWidth)
-            // Blender's mask expansion: grow (positive) or shrink (negative)
-            // the mask boundary in pixels before the next mask combines.
+
+            // 2. Blender's mask expansion: grow (positive) or shrink (negative)
+            // the mask boundary in pixels before it combines.
             if (entry.expansion != 0f) {
-                applyMaskExpansion(entry.expansion, width, height)
+                applyMaskExpansion(entry.expansion, w, h, maskScratchTexture)
             }
+
+            // 3. Multiply the accumulator by the coverage (or its inverse).
+            GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, maskFbo)
+            GLES30.glColorMask(false, false, false, true)
+            GLES30.glBlendEquation(GLES30.GL_FUNC_ADD)
+            if (entry.invert) {
+                GLES30.glBlendFunc(GLES30.GL_ZERO, GLES30.GL_ONE_MINUS_SRC_ALPHA)
+            } else {
+                GLES30.glBlendFunc(GLES30.GL_ZERO, GLES30.GL_SRC_ALPHA)
+            }
+            combineMaskScratch(w, h)
         }
+
         GLES30.glColorMask(true, true, true, true)
         GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
+        GLES30.glUseProgram(program)
+        GLES30.glUniformMatrix4fv(uModel, 1, false, maskedModel, 0)
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
         return true
+    }
+
+    /** Multiplies the bound mask accumulator by the scratch coverage. */
+    private fun combineMaskScratch(width: Int, height: Int) {
+        if (maskCombineProgram == 0 || maskQuadVao == 0) return
+        GLES30.glUseProgram(maskCombineProgram)
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, maskScratchTexture)
+        GLES30.glUniform1i(uCombineSrc, 0)
+        GLES30.glUniform2f(uCombineViewport, width.toFloat(), height.toFloat())
+        GLES30.glBindVertexArray(maskQuadVao)
+        GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 3)
+        GLES30.glBindVertexArray(0)
+        GLES30.glUseProgram(program)
     }
 
     /**
      * Grows (positive) or shrinks (negative) the mask boundary in pixels.
      *
-     * Reads the mask framebuffer's alpha, applies a morphological dilation
+     * Reads the bound target's alpha, applies a morphological dilation
      * (expand) or erosion (contract) one pixel at a time, and uploads the
-     * result back to the mask texture. Runs while [maskFbo] is still bound.
+     * result back to [texture].
      */
-    private fun applyMaskExpansion(expansion: Float, width: Int, height: Int) {
+    private fun applyMaskExpansion(expansion: Float, width: Int, height: Int, texture: Int) {
         val steps = if (expansion < 0f) -expansion.coerceIn(-20f, 0f).toInt() else expansion.coerceIn(0f, 20f).toInt()
         if (steps == 0) return
 
@@ -539,8 +604,8 @@ class CanvasRenderer {
             pixels[i * 4 + 3] = (current[i] and 0xFF).toByte()
         }
 
-        // Upload back to the mask texture while the FBO (and its attachment) is bound.
-        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, maskTexture)
+        // Upload back to the scratch texture while its FBO is still bound.
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, texture)
         GLES30.glTexSubImage2D(
             GLES30.GL_TEXTURE_2D, 0, 0, 0, width, height,
             GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, buffer,
@@ -548,13 +613,39 @@ class CanvasRenderer {
         GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, 0)
     }
 
-    /** Creates or resizes the offscreen mask target; false when unavailable. */
+    /** Creates or resizes both mask targets and the combine pass. */
     private fun ensureMaskTarget(width: Int, height: Int): Boolean {
         val w = width.coerceAtLeast(1)
         val h = height.coerceAtLeast(1)
-        if (maskTexture != 0 && maskWidth == w && maskHeight == h) return true
+        if (maskTexture != 0 && maskScratchTexture != 0 && maskWidth == w && maskHeight == h) {
+            return true
+        }
         releaseMaskTarget()
 
+        val acc = createColorTarget(w, h) ?: return false
+        val scratch = createColorTarget(w, h)
+        if (scratch == null) {
+            GLES30.glDeleteFramebuffers(1, intArrayOf(acc.second), 0)
+            GLES30.glDeleteTextures(1, intArrayOf(acc.first), 0)
+            return false
+        }
+        maskTexture = acc.first
+        maskFbo = acc.second
+        maskScratchTexture = scratch.first
+        maskScratchFbo = scratch.second
+        maskCombineProgram = GlUtil.link(MASK_COMBINE_VERTEX_SHADER, MASK_COMBINE_FRAGMENT_SHADER)
+        uCombineSrc = GLES30.glGetUniformLocation(maskCombineProgram, "uSrc")
+        uCombineViewport = GLES30.glGetUniformLocation(maskCombineProgram, "uViewport")
+        val vao = IntArray(1)
+        GLES30.glGenVertexArrays(1, vao, 0)
+        maskQuadVao = vao[0]
+        maskWidth = w
+        maskHeight = h
+        return true
+    }
+
+    /** Creates one RGBA8 colour texture attached to a framebuffer. */
+    private fun createColorTarget(w: Int, h: Int): Pair<Int, Int>? {
         val tex = IntArray(1)
         GLES30.glGenTextures(1, tex, 0)
         GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, tex[0])
@@ -581,13 +672,9 @@ class CanvasRenderer {
         if (!ok) {
             GLES30.glDeleteFramebuffers(1, fbo, 0)
             GLES30.glDeleteTextures(1, tex, 0)
-            return false
+            return null
         }
-        maskTexture = tex[0]
-        maskFbo = fbo[0]
-        maskWidth = w
-        maskHeight = h
-        return true
+        return tex[0] to fbo[0]
     }
 
     private fun releaseMaskTarget() {
@@ -599,6 +686,24 @@ class CanvasRenderer {
             GLES30.glDeleteTextures(1, intArrayOf(maskTexture), 0)
             maskTexture = 0
         }
+        if (maskScratchFbo != 0) {
+            GLES30.glDeleteFramebuffers(1, intArrayOf(maskScratchFbo), 0)
+            maskScratchFbo = 0
+        }
+        if (maskScratchTexture != 0) {
+            GLES30.glDeleteTextures(1, intArrayOf(maskScratchTexture), 0)
+            maskScratchTexture = 0
+        }
+        if (maskQuadVao != 0) {
+            GLES30.glDeleteVertexArrays(1, intArrayOf(maskQuadVao), 0)
+            maskQuadVao = 0
+        }
+        if (maskCombineProgram != 0) {
+            GLES30.glDeleteProgram(maskCombineProgram)
+            maskCombineProgram = 0
+        }
+        uCombineSrc = -1
+        uCombineViewport = -1
         maskWidth = 0
         maskHeight = 0
     }
@@ -611,6 +716,8 @@ class CanvasRenderer {
         minWorldWidth: Float,
     ) {
         val obj = document.gpObjectOf(maskLayer)
+        val layerAlpha = maskLayer.opacityAt(frame).coerceIn(0f, 1f)
+        if (layerAlpha <= 0.001f) return
         for (stroke in maskLayer.drawingAt(frame)) {
             if (stroke.fillGuide) continue
             val style = if (obj != null) {
@@ -624,7 +731,7 @@ class CanvasRenderer {
             val fillColor = style?.fillColorArgb ?: material.fillColorArgb
             val strokeColor = style?.strokeColorArgb ?: material.strokeColorArgb
             if (stroke.drawsFill(material)) {
-                drawFill(stroke, material, fillColor, 1f)
+                drawFill(stroke, material, fillColor, layerAlpha * maskLayer.fillOpacity)
             }
             if (stroke.drawsOutline(material)) {
                 drawStroke(
@@ -633,7 +740,7 @@ class CanvasRenderer {
                     color = strokeColor,
                     width = max(stroke.settings.width, minWorldWidth),
                     highlight = false,
-                    alpha = 1f,
+                    alpha = layerAlpha * maskLayer.lineOpacity * stroke.settings.opacity,
                 )
             }
         }
@@ -1225,6 +1332,28 @@ void main() {
     }
     if (alpha <= 0.001) discard;
     fragColor = vec4(rgb, alpha);
+}
+"""
+
+        /**
+         * Full-screen triangle for the mask combine pass. Position is derived
+         * from gl_VertexID, so no vertex buffer is needed.
+         */
+        const val MASK_COMBINE_VERTEX_SHADER = """#version 300 es
+void main() {
+    vec2 pos = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));
+    gl_Position = vec4(pos * 2.0 - 1.0, 0.0, 1.0);
+}
+"""
+
+        const val MASK_COMBINE_FRAGMENT_SHADER = """#version 300 es
+precision mediump float;
+uniform sampler2D uSrc;
+uniform vec2 uViewport;
+out vec4 fragColor;
+void main() {
+    float a = texture(uSrc, gl_FragCoord.xy / uViewport).a;
+    fragColor = vec4(0.0, 0.0, 0.0, a);
 }
 """
     }

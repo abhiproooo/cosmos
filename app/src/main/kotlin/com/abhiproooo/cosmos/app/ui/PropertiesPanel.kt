@@ -510,8 +510,13 @@ private fun LayerTab(state: EditorState) {
             )
         }
 
-        val maskCandidates = state.document.objectLayersOf(layer).asReversed().filter {
+        val maskCandidates = state.document.layers.asReversed().filter {
             !it.isReference && it.id != layer.id
+        }
+        fun layerLabel(id: Long): String {
+            val target = state.document.layer(id) ?: return "Missing layer"
+            val owner = state.document.gpObjectOf(target)
+            return if (owner != null) "${owner.name} › ${target.name}" else target.name
         }
         var addMaskOpen by remember { mutableStateOf(false) }
         Spacer(modifier = Modifier.height(8.dp))
@@ -533,7 +538,7 @@ private fun LayerTab(state: EditorState) {
                 )
             }
             for (entry in layer.masks) {
-                val name = state.document.layer(entry.layerId)?.name ?: "Missing layer"
+                val name = layerLabel(entry.layerId)
                 Row(
                     modifier = Modifier.fillMaxWidth().height(24.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -578,7 +583,7 @@ private fun LayerTab(state: EditorState) {
                     } else {
                         for (candidate in maskCandidates) {
                             MenuRow(
-                                label = candidate.name,
+                                label = layerLabel(candidate.id),
                                 checked = layer.masks.any { it.layerId == candidate.id },
                                 onClick = {
                                     addMaskOpen = false

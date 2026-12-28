@@ -18,9 +18,9 @@ The scene is `Document.objects`, bottom-to-top:
   multiple Outliner Collections. `collapsed` is no longer stored on the object;
   it is UI-only state in `EditorState.collapsedIds`.
 - `Layer` owns its strokes, drawing keys, opacity keys, masks, blend mode,
-  visibility and lock. A layer belongs to exactly one object. Masks are
-  restricted to layers of the same owning object. It no longer stores
-  group/collection/material-slot fields.
+  visibility and lock. A layer belongs to exactly one object. Mask entries may
+  reference any other layer in the document (own object or another object).
+  It no longer stores group/collection/material-slot fields.
 - `LayerCollection` is an Outliner folder that contains objects and nested
   child collections only. It never owns layers, slots or materials. It has no
   `collapsed` field; collapse is UI-only state in `EditorState.collapsedIds`.
@@ -113,8 +113,8 @@ slot 0 (safe default) until the owning object's slots are known.
   tree, New Object/Delete/Up/Down, New Collection/Child/Delete Collection,
   visibility/lock, collection picker and object Position/Scale/Rotate/Flip.
 - **Layer** tab lists only the active object's layers and its layer
-  properties/masks/animation/reference controls. Mask candidates are restricted
-  to layers of the same owning object.
+  properties/masks/animation/reference controls. Mask candidates include every
+  non-reference layer in the document, labelled with its owning object.
 - **Material** tab shows shared materials plus the active object's ordered
   slots. Material rows and slot rows show a small circular preview dot.
 
