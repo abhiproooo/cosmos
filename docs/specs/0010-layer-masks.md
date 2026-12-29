@@ -42,31 +42,41 @@ layer with no content at the frame hides its partner.
 
 ## Rendering
 
-`CanvasRenderer` keeps two offscreen RGBA targets at viewport size (created on
-demand, recreated when the surface resizes, released with the renderer): an
-accumulator mask texture and a scratch target. For a masked layer:
+`CanvasRenderer` keeps offscreen RGBA targets at viewport size, one per
+nesting depth (created on demand, recreated when the surface resizes, released
+with the renderer). Depth 0 accumulates the masked layer's mask factors.
+For a masked layer:
 
-1. bind the accumulator and clear its alpha to 1;
-2. for every enabled mask, clear the scratch alpha to 0, draw the mask layer's
-   fills and strokes for the current frame with colour writes limited to alpha
-   and source-over blending, so coverage is 0 outside its artwork and 1 inside
-   it; the mask layer's own model matrix and opacity are applied;
-3. combine the scratch coverage into the accumulator: a full-screen pass
+1. bind the depth-0 accumulator and clear its alpha to 1;
+2. for every enabled mask, clear a depth-1 target's alpha to 0, draw the mask
+   layer's fills and strokes for the current frame with colour writes limited
+   to alpha and source-over blending, so coverage is 0 outside its artwork and
+   1 inside it; the mask layer's own model matrix and opacity are applied;
+3. combine that coverage into the depth-0 accumulator: a full-screen pass
    multiplies accumulator alpha by coverage (`dst * src`), or by `1 - src`
    for an inverted mask;
 4. bind the default framebuffer and draw the masked layer normally, with the
-   fragment shader sampling the accumulator alpha at `gl_FragCoord /
+   fragment shader sampling the depth-0 accumulator alpha at `gl_FragCoord /
    uViewport` and multiplying it into the stroke's alpha;
 5. stop sampling for the next layers.
 
 So the clip is per-pixel and soft: anti-aliased mask edges fade the masked art
 instead of cutting it. The shader samples the mask only while a masked layer
 draws; every other pass (ghosts, references, in-progress stroke, cursor) is
-unchanged. Masks are one level deep (a mask layer's own mask list is ignored)
-and reference image layers are not offered as masks.
+unchanged.
 
-Cost is two viewport-sized RGBA textures and one extra draw plus combine pass
-per mask layer (the mask geometry is already cached).
+Masks chain transitively. Before a mask layer's coverage combines into its
+dependant, the renderer applies the mask layer's own enabled masks to it
+recursively at the next depth, so a chain like pupil -> cornea -> face clips
+the pupil by the cornea's visible intersection with the face, not by the raw
+cornea artwork. A layer already in the current chain is skipped, which keeps
+mutually masking layers finite (each clips the other) and lets a masked object
+move freely while its mask stays put or moves independently. Reference image
+layers are not offered as masks.
+
+Cost is one viewport-sized RGBA texture per mask nesting depth (commonly 2)
+and one extra draw plus combine pass per mask entry (the mask geometry is
+already cached).
 
 ## UI
 

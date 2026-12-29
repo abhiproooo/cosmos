@@ -4669,15 +4669,18 @@ class EditorState {
 
     /**
      * Finds an object whose drawn content is within [radius] world units of [world],
-     * accounting for each object's live transform. Returns the object's id or null.
+     * accounting for each object's live transform. Searches top-to-bottom so
+     * overlapping art picks the object drawn in front. Returns the object's id or null.
      */
     fun findObjectAt(world: Vec2, radius: Float): Long? {
         val r2 = radius * radius
-        for (obj in document.objects) {
+        for (obj in document.objects.asReversed()) {
+            if (!document.isObjectVisible(obj)) continue
             // Convert the tap point into the object's local space so we test
             // against stored (un-transformed) stroke points.
             val local = document.worldToLocal(obj, world)
-            for (layer in obj.layers) {
+            for (layer in obj.layers.asReversed()) {
+                if (!document.isLayerVisible(layer)) continue
                 for (stroke in document.allStrokesOf(layer)) {
                     for (p in stroke.expandedPoints()) {
                         val dx = p.position.x - local.x
