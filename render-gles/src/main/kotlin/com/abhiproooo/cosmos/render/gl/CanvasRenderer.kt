@@ -453,7 +453,9 @@ class CanvasRenderer {
         height: Int,
     ): Boolean {
         val resolved = masks.mapNotNull { entry ->
-            document.layer(entry.layerId)?.let { entry to it }
+            val maskLayer = document.layer(entry.layerId) ?: return@mapNotNull null
+            if (!document.isLayerVisible(maskLayer)) return@mapNotNull null
+            entry to maskLayer
         }.take(MAX_LAYER_MASKS)
         if (resolved.isEmpty() || !ensureMaskTarget(width, height)) return false
         val w = width.coerceAtLeast(1)
@@ -559,6 +561,7 @@ class CanvasRenderer {
             visited.add(maskLayer.id)
             for (entry in nested) {
                 val nestedLayer = document.layer(entry.layerId) ?: continue
+                if (!document.isLayerVisible(nestedLayer)) continue
                 if (nestedLayer.id in visited) continue
                 if (!renderMaskCoverage(
                         depth + 1, nestedLayer, document, frame, minWorldWidth,
@@ -783,8 +786,10 @@ class CanvasRenderer {
         minWorldWidth: Float,
     ) {
         val obj = document.gpObjectOf(maskLayer)
-        val layerAlpha = maskLayer.opacityAt(frame).coerceIn(0f, 1f)
-        if (layerAlpha <= 0.001f) return
+        // Blender's mask pass renders the mask layer's raw geometry alpha:
+        // layer opacity, line/fill opacity and blend mode belong to the
+        // layer's normal appearance, so an opacity-0 mask layer stays
+        // invisible while still masking at full strength.
         for (stroke in maskLayer.drawingAt(frame)) {
             if (stroke.fillGuide) continue
             val style = if (obj != null) {
@@ -798,7 +803,7 @@ class CanvasRenderer {
             val fillColor = style?.fillColorArgb ?: material.fillColorArgb
             val strokeColor = style?.strokeColorArgb ?: material.strokeColorArgb
             if (stroke.drawsFill(material)) {
-                drawFill(stroke, material, fillColor, layerAlpha * maskLayer.fillOpacity)
+                drawFill(stroke, material, fillColor, 1f)
             }
             if (stroke.drawsOutline(material)) {
                 drawStroke(
@@ -807,7 +812,7 @@ class CanvasRenderer {
                     color = strokeColor,
                     width = max(stroke.settings.width, minWorldWidth),
                     highlight = false,
-                    alpha = layerAlpha * maskLayer.lineOpacity * stroke.settings.opacity,
+                    alpha = stroke.settings.opacity,
                 )
             }
         }

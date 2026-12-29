@@ -3525,6 +3525,12 @@ class EditorState {
         mutate { it.updateLayer(layer.id) { l -> l.copy(blendMode = mode) } }
     }
 
+    /** Layer-level "Use Mask" toggle: keeps the mask list but disables or enables it. */
+    fun setActiveLayerUseMasks(enabled: Boolean) {
+        val layer = activeLayer() ?: return
+        mutate { it.updateLayer(layer.id) { l -> l.copy(useMasks = enabled) } }
+    }
+
     private fun updateActiveLayerMasks(block: (List<LayerMask>) -> List<LayerMask>) {
         val layer = activeLayer() ?: return
         mutate { it.updateLayer(layer.id) { l -> l.copy(masks = block(l.masks)) } }

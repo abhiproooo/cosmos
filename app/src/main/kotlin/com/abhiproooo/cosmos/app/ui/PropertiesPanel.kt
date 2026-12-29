@@ -521,6 +521,11 @@ private fun LayerTab(state: EditorState) {
         var addMaskOpen by remember { mutableStateOf(false) }
         Spacer(modifier = Modifier.height(8.dp))
         SectionHeader("Masks")
+        CheckRow(
+            label = "Use Mask",
+            checked = layer.useMasks,
+            onClick = { state.setActiveLayerUseMasks(!layer.useMasks) },
+        )
         Column(
             modifier = Modifier
                 .fillMaxWidth()

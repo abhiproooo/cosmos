@@ -171,6 +171,7 @@ object ProjectCodec {
         "blendMode" to Json.Str(layer.blendMode.name),
         "locked" to Json.Bool(layer.locked),
         "masks" to Json.Arr(layer.masks.map(::encodeMask)),
+        "useMasks" to Json.Bool(layer.useMasks),
         "opacityKeys" to Json.Arr(layer.opacityKeys.map(::encodeOpacityKey)),
         "drawings" to Json.Arr(layer.drawings.map(::encodeDrawingKey)),
         "image" to layer.image?.let(::encodeImage),
@@ -186,6 +187,7 @@ object ProjectCodec {
         fillOpacity = map.float("fillOpacity", 1f),
         blendMode = enumValue(map.strOrNull("blendMode"), LayerBlendMode.NORMAL),
         masks = map.arrOrNull("masks")?.map { decodeMask(it.obj("mask")) } ?: emptyList(),
+        useMasks = map.bool("useMasks", true),
         locked = map.bool("locked", false),
         opacityKeys = map.arrOrNull("opacityKeys")?.map {
             it.obj("opacity key").let { k -> OpacityKey(k.int("frame"), k.float("value", 1f)) }

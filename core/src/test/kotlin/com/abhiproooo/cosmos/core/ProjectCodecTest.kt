@@ -92,6 +92,7 @@ class ProjectCodecTest {
                             fillOpacity = 0.7f,
                             blendMode = LayerBlendMode.MULTIPLY,
                             masks = listOf(LayerMask(layerId = 3L, invert = true, enabled = false)),
+                            useMasks = false,
                             locked = true,
                             opacityKeys = listOf(OpacityKey(1, 0.25f), OpacityKey(10, 1f)),
                         ),
@@ -179,6 +180,7 @@ class ProjectCodecTest {
         assertEquals(1, looseLayer.masks.size)
         assertEquals(true, looseLayer.masks.single().invert)
         assertEquals(3f, looseLayer.masks.single().expansion)
+        assertTrue(looseLayer.useMasks)
 
         val empty = doc.gpObject(21L)!!
         assertEquals("Empty", empty.name)

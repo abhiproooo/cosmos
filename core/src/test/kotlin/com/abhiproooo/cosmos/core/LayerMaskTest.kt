@@ -103,7 +103,30 @@ class LayerMaskTest {
 
     @Test
     fun `layers are unmasked by default`() {
-        assertTrue(Layer(id = 5L, name = "plain").masks.isEmpty())
+        val layer = Layer(id = 5L, name = "plain")
+        assertTrue(layer.masks.isEmpty())
+        assertTrue(layer.useMasks)
+    }
+
+    @Test
+    fun `layer use mask toggle disables its masks without dropping the list`() {
+        val d = Document(
+            objects = listOf(
+                GpObject(
+                    id = 1L,
+                    name = "Group",
+                    layers = listOf(
+                        Layer(id = 1L, name = "base"),
+                        Layer(id = 2L, name = "shade", masks = listOf(LayerMask(1L))),
+                        Layer(id = 3L, name = "off", masks = listOf(LayerMask(1L)), useMasks = false),
+                    ),
+                ),
+            ),
+        )
+        assertEquals(listOf(1L), d.masksOf(d.layer(2L)!!).map { it.layerId })
+        assertTrue(d.masksOf(d.layer(3L)!!).isEmpty())
+        assertEquals(1, d.layer(3L)!!.masks.size)
+        assertFalse(d.layer(3L)!!.useMasks)
     }
 
     @Test

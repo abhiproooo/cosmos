@@ -139,11 +139,16 @@ data class Layer(
      * Layers in the same document whose drawn content clips this one, with
      * per-entry invert/enable flags. A pixel shows only where every enabled
      * mask has content, matching Blender's multiplicative mask alpha. A mask
-     * layer's own visibility only controls whether it is also drawn normally.
-     * Masks may come from any layer in the document, so moving one object over
-     * another object's mask visibly clips the art.
+     * layer's own layer opacity and blend mode affect only its normal display,
+     * not its mask coverage. Masks may come from any layer in the document, so
+     * moving one object over another object's mask visibly clips the art.
      */
     val masks: List<LayerMask> = emptyList(),
+    /**
+     * Layer-level "Use Mask" toggle (Blender: Use Mask). When false the layer
+     * keeps its [masks] list but is not clipped by any of them.
+     */
+    val useMasks: Boolean = true,
     val locked: Boolean = false,
     val opacityKeys: List<OpacityKey> = emptyList(),
     val drawings: List<DrawingKey> = emptyList(),
@@ -660,6 +665,7 @@ data class Document(
      * as a mask so one object can be dragged across another's mask shape.
      */
     fun masksOf(layer: Layer): List<LayerMask> {
+        if (!layer.useMasks) return emptyList()
         return layer.masks
             .asSequence()
             .filter { it.layerId != layer.id }
