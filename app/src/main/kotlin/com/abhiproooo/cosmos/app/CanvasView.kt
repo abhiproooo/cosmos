@@ -16,6 +16,7 @@ import com.abhiproooo.cosmos.core.StrokeClose
 import com.abhiproooo.cosmos.core.StrokeMode
 import com.abhiproooo.cosmos.core.StrokePoint
 import com.abhiproooo.cosmos.core.StrokeSettings
+import com.abhiproooo.cosmos.core.StrokeResampler
 import com.abhiproooo.cosmos.core.StrokeSimplifier
 import com.abhiproooo.cosmos.core.Vec2
 import com.abhiproooo.cosmos.core.Vec3
@@ -832,7 +833,9 @@ class CanvasView(
         // the committed stroke before clearing the preview, so the released
         // stroke never blinks out while its smooth geometry is rebuilt.
         val simplified = StrokeSimplifier.simplify(toCommit, tolerance)
-        state.addStroke(simplified)
+        val spacing = StrokeResampler.spacingForBrush(simplified.settings.width)
+        val committed = StrokeResampler.resample(simplified, spacing)
+        state.addStroke(committed)
         activeStroke = null
         activePoints.clear()
     }

@@ -150,7 +150,7 @@ fun ToolRail(state: EditorState, modifier: Modifier = Modifier) {
             onClick = { state.selectTool(Tool.INTERPOLATE) },
         )
         RailButton(
-            glyph = Glyph.BRUSH,
+            glyph = Glyph.SMOOTH_BRUSH,
             active = state.activeTool == Tool.SMOOTH_BRUSH,
             onClick = { state.selectTool(Tool.SMOOTH_BRUSH) },
         )
@@ -298,5 +298,5 @@ fun glyphFor(tool: Tool): Glyph = when (tool) {
     Tool.TRIM -> Glyph.TRIM
     Tool.CARVER -> Glyph.CARVER
     Tool.INTERPOLATE -> Glyph.INTERPOLATE
-    Tool.SMOOTH_BRUSH -> Glyph.BRUSH
+    Tool.SMOOTH_BRUSH -> Glyph.SMOOTH_BRUSH
 }

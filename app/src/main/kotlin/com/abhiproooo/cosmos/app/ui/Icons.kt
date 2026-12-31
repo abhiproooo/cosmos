@@ -21,6 +21,7 @@ enum class Glyph {
     SELECT_CIRCLE,
     SELECT_LASSO,
     BRUSH,
+    SMOOTH_BRUSH,
     ERASE,
     FILL,
     SHAPE_BOX,
@@ -176,6 +177,19 @@ private fun DrawScope.drawGlyph(glyph: Glyph, tint: Color, s: Float, w: Float) {
                 close()
             }, filled = true)
             line(0.64f, 0.30f, 0.72f, 0.22f)
+        }
+
+        Glyph.SMOOTH_BRUSH -> {
+            // A flowing smooth curve with a small droplet, distinct from the
+            // angled paintbrush icon used by Brush and Airbrush.
+            path({
+                moveTo(0.16f * s, 0.62f * s)
+                cubicTo(0.30f * s, 0.34f * s, 0.42f * s, 0.86f * s, 0.56f * s, 0.58f * s)
+                cubicTo(0.66f * s, 0.38f * s, 0.78f * s, 0.48f * s, 0.86f * s, 0.34f * s)
+            })
+            circle(0.24f, 0.78f, 0.065f, filled = true)
+            line(0.72f, 0.70f, 0.84f, 0.70f)
+            line(0.78f, 0.64f, 0.78f, 0.76f)
         }
 
         Glyph.ERASE -> {

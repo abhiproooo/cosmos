@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -34,7 +35,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PointMode
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.nativeCanvas
@@ -47,6 +50,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.abhiproooo.cosmos.app.ui.AboutDialog
+import com.abhiproooo.cosmos.app.ui.NumberField
 import com.abhiproooo.cosmos.app.ui.Blender
 import com.abhiproooo.cosmos.app.ui.DatablockHeader
 import com.abhiproooo.cosmos.app.ui.GalleryDialog
@@ -526,6 +530,8 @@ private fun ObjectBoxOverlay(state: EditorState, worldToScreen: (Vec2) -> Vec2) 
     }
 }
 
+private data class EditOverlayDot(val center: Offset, val radius: Float, val selected: Boolean)
+
 @Composable
 private fun PointEditOverlay(state: EditorState, worldToScreen: (Vec2) -> Vec2) {
     if (!state.editMode) return
@@ -540,37 +546,42 @@ private fun PointEditOverlay(state: EditorState, worldToScreen: (Vec2) -> Vec2) 
     val weldAt = state.pointWeldAt
 
     Canvas(modifier = Modifier.fillMaxSize()) {
-        // Draw every stroke in the active layer: thin line through its control
-        // points and a dot on each point. Lines and dots stay screen-sized via
-        // dp units combined with worldToScreen (which applies zoom).
+        val orange = Color(0xFFFF9800)
+        val orangeBright = Color(0xFFFFD27A)
+        val lineWidth = 1.dp.toPx()
+
+        // ---- connecting lines: one batched path for the whole layer ----
+        val linePath = Path()
+        var hasLines = false
         for (stroke in strokes) {
             if (stroke.curve != null || stroke.fillOnly) continue
             val pts = stroke.points
-            if (pts.isEmpty()) continue
-
-            // ---- connecting line (one path per stroke) ----
-            if (pts.size > 1) {
-                val path = Path()
-                val first = worldToScreen(Vec2(pts[0].position.x, pts[0].position.y))
-                path.moveTo(first.x, first.y)
-                for (i in 1 until pts.size) {
-                    val p = pts[i]
-                    val s = worldToScreen(Vec2(p.position.x, p.position.y))
-                    path.lineTo(s.x, s.y)
-                }
-                if (stroke.closed) path.close()
-                drawPath(
-                    path = path,
-                    color = Blender.accentLight.copy(alpha = 0.35f),
-                    style = Stroke(width = 1.dp.toPx()),
-                )
+            if (pts.size < 2) continue
+            val first = worldToScreen(Vec2(pts[0].position.x, pts[0].position.y))
+            linePath.moveTo(first.x, first.y)
+            for (i in 1 until pts.size) {
+                val p = pts[i]
+                val s = worldToScreen(Vec2(p.position.x, p.position.y))
+                linePath.lineTo(s.x, s.y)
             }
+            if (stroke.closed) linePath.close()
+            hasLines = true
+        }
+        if (hasLines) {
+            drawPath(
+                path = linePath,
+                color = orange.copy(alpha = 0.65f),
+                style = Stroke(width = lineWidth),
+            )
+        }
 
-            // ---- selected segments highlighted ----
-            if (stroke.id == editStrokeId && selectedSegments.isNotEmpty()) {
-                val samples = stroke.expandedAnchored()
+        // ---- selected segments highlighted in bright orange ----
+        if (editStrokeId != null && selectedSegments.isNotEmpty()) {
+            val editStroke = strokes.firstOrNull { it.id == editStrokeId }
+            if (editStroke != null) {
+                val samples = editStroke.expandedAnchored()
                 if (samples.size >= 2) {
-                    val pairs = if (stroke.closed) samples.size else samples.size - 1
+                    val pairs = if (editStroke.closed) samples.size else samples.size - 1
                     for (j in 0 until pairs) {
                         if (samples[j].anchorSegment !in selectedSegments) continue
                         val a = samples[j].point
@@ -578,55 +589,119 @@ private fun PointEditOverlay(state: EditorState, worldToScreen: (Vec2) -> Vec2) 
                         val sa = worldToScreen(Vec2(a.position.x, a.position.y))
                         val sb = worldToScreen(Vec2(b.position.x, b.position.y))
                         drawLine(
-                            color = Blender.warning.copy(alpha = 0.9f),
+                            color = orangeBright,
                             start = Offset(sa.x, sa.y),
                             end = Offset(sb.x, sb.y),
                             strokeWidth = 3.dp.toPx(),
+                            cap = StrokeCap.Round,
                         )
                     }
                 }
             }
+        }
 
-            // ---- dots on every point ----
+        // ---- dots on every point, hidden when they would overlap on screen ----
+        val dotRadius = 3.dp.toPx()
+        val selectedRadius = 4.5.dp.toPx()
+
+        val dots = ArrayList<EditOverlayDot>()
+        for (stroke in strokes) {
+            if (stroke.curve != null || stroke.fillOnly) continue
+            val pts = stroke.points
             val isEdit = stroke.id == editStrokeId
             for (i in pts.indices) {
                 val p = pts[i]
-                val screen = worldToScreen(Vec2(p.position.x, p.position.y))
-                val center = Offset(screen.x, screen.y)
-                val grabbing = isEdit && i == pointIndex
-                val picked = isEdit && i in selected
-                val isCorner = p.corner
-
-                // Dot fill colour: bright orange when picked/grabbing, dark when not.
-                val dotColor = when {
-                    grabbing || picked -> Blender.warning
-                    isCorner -> Blender.accent
-                    else -> Blender.accentLight.copy(alpha = 0.6f)
-                }
-
-                // Touch target is ~24dp; visible dot is ~6dp. Draw a larger
-                // invisible hit area is handled by the touch layer; here we
-                // draw the visible dot plus a subtle dark rim for unselected.
-                if (!picked && !grabbing) {
-                    drawCircle(
-                        Color.Black.copy(alpha = 0.35f),
-                        center = center,
-                        radius = 3.dp.toPx(),
+                val s = worldToScreen(Vec2(p.position.x, p.position.y))
+                val picked = isEdit && (i in selected || i == pointIndex)
+                dots.add(
+                    EditOverlayDot(
+                        center = Offset(s.x, s.y),
+                        radius = if (picked) selectedRadius else dotRadius,
+                        selected = picked,
                     )
-                }
-                drawCircle(
-                    color = dotColor,
-                    center = center,
-                    radius = 3.dp.toPx(),
                 )
             }
+        }
+        // Selected dots claim screen space first so an unselected neighbour
+        // cannot hide them when zoomed out.
+        dots.sortByDescending { if (it.selected) 1 else 0 }
+
+        val cell = (selectedRadius * 2f + 1f).coerceAtLeast(1f)
+        val grid = HashMap<Long, ArrayList<EditOverlayDot>>()
+        val visibleUnselected = ArrayList<Offset>()
+        val visibleSelected = ArrayList<Offset>()
+        fun key(cx: Int, cy: Int): Long =
+            (cx.toLong() shl 32) xor (cy.toLong() and 0xffffffffL)
+
+        for (dot in dots) {
+            val cx = floor(dot.center.x / cell).toInt()
+            val cy = floor(dot.center.y / cell).toInt()
+            var overlaps = false
+            var dx = -1
+            while (dx <= 1 && !overlaps) {
+                var dy = -1
+                while (dy <= 1 && !overlaps) {
+                    val bucket = grid[key(cx + dx, cy + dy)]
+                    if (bucket != null) {
+                        for (other in bucket) {
+                            val ddx = dot.center.x - other.center.x
+                            val ddy = dot.center.y - other.center.y
+                            val minDist = dot.radius + other.radius
+                            if (ddx * ddx + ddy * ddy < minDist * minDist) {
+                                overlaps = true
+                                break
+                            }
+                        }
+                    }
+                    dy++
+                }
+                dx++
+            }
+            if (overlaps) continue
+            grid.getOrPut(key(cx, cy)) { ArrayList() }.add(dot)
+            if (dot.selected) visibleSelected.add(dot.center) else visibleUnselected.add(dot.center)
+        }
+
+        val dotWidth = dotRadius * 2f
+        val selectedWidth = selectedRadius * 2f
+        if (visibleUnselected.isNotEmpty()) {
+            drawPoints(
+                points = visibleUnselected,
+                pointMode = PointMode.Points,
+                color = Color.Black.copy(alpha = 0.35f),
+                strokeWidth = dotWidth + 2.dp.toPx(),
+                cap = StrokeCap.Round,
+            )
+            drawPoints(
+                points = visibleUnselected,
+                pointMode = PointMode.Points,
+                color = orange,
+                strokeWidth = dotWidth,
+                cap = StrokeCap.Round,
+            )
+        }
+        if (visibleSelected.isNotEmpty()) {
+            drawPoints(
+                points = visibleSelected,
+                pointMode = PointMode.Points,
+                color = Color.Black.copy(alpha = 0.35f),
+                strokeWidth = selectedWidth + 2.dp.toPx(),
+                cap = StrokeCap.Round,
+            )
+            drawPoints(
+                points = visibleSelected,
+                pointMode = PointMode.Points,
+                color = orangeBright,
+                strokeWidth = selectedWidth,
+                cap = StrokeCap.Round,
+            )
         }
 
         // Weld cue target ring.
         weldAt?.let { target ->
             val center = worldToScreen(target).toOffset()
             drawCircle(
-                color = Blender.warning,
+                color = orangeBright,
                 center = center,
                 radius = 11.dp.toPx(),
                 style = Stroke(width = 2.dp.toPx()),
@@ -868,6 +943,8 @@ private fun CurveBar(state: EditorState, canvas: CanvasView) {
 @Composable
 private fun EditPointBar(state: EditorState) {
     if (!state.editMode) return
+    var resampleSpacing by remember { mutableStateOf(20f) }
+    var smoothStrength by remember { mutableStateOf(0.5f) }
     val editing = state.editStrokeId != null
     val selectedStrokes = state.selectedStrokeIds.size
     val mode = state.editSelectMode
@@ -941,8 +1018,26 @@ private fun EditPointBar(state: EditorState) {
                         EditBarButton("All", onClick = { state.selectAllPoints() })
                         EditBarButton("None", onClick = { state.clearPointSelection() })
                         EditBarButton("Delete", onClick = { state.deleteSelectedPoints() })
-                        EditBarButton("Resample", onClick = { state.resampleEditStroke(20f) })
-                        EditBarButton("Smooth", onClick = { state.smoothSelectedPoints(0.5f) })
+                        EditBarButton("Resample", onClick = { state.resampleEditStroke(resampleSpacing) })
+                        NumberField(
+                            value = resampleSpacing,
+                            onChange = { resampleSpacing = it },
+                            modifier = Modifier.width(58.dp),
+                            min = 1f,
+                            max = 200f,
+                            step = 1f,
+                            decimals = 0,
+                        )
+                        EditBarButton("Smooth", onClick = { state.smoothSelectedPoints(smoothStrength) })
+                        NumberField(
+                            value = smoothStrength,
+                            onChange = { smoothStrength = it },
+                            modifier = Modifier.width(58.dp),
+                            min = 0f,
+                            max = 1f,
+                            step = 0.05f,
+                            decimals = 2,
+                        )
                         Text(
                             text = if (mode == EditSelectMode.SEGMENTS) "$pickedSegments" else "$pickedPoints",
                             fontSize = 10.sp,

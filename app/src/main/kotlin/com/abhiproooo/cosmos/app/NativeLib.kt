@@ -276,6 +276,7 @@ object NativeLib {
             userLocked[i] = locked(s)
         }
 
+        val originals = strokes.associateBy { it.id }
         return trim(
             ids, pointCounts, px, py, pz, pressures,
             closed, materialIds,
@@ -283,7 +284,12 @@ object NativeLib {
             fillOnly, outlineOnly, modes,
             userLocked,
             lassoX, lassoY, threshold, flatCaps,
-        ).map { it.toStroke() }
+        ).map { ns ->
+            // Native cutter leaves untouched and locked strokes with their
+            // original id and sets modified pieces to id 0. Return the exact
+            // original object so smooth/curve/corner data is preserved.
+            if (ns.id != 0L) originals[ns.id] ?: ns.toStroke() else ns.toStroke()
+        }
     }
 
     fun carveStrokes(
@@ -346,6 +352,7 @@ object NativeLib {
             userLocked[i] = locked(s)
         }
 
+        val originals = strokes.associateBy { it.id }
         return carve(
             ids, pointCounts, px, py, pz, pressures,
             closed, materialIds,
@@ -355,6 +362,8 @@ object NativeLib {
             userOutline,
             userLocked,
             lassoX, lassoY,
-        ).map { it.toStroke() }
+        ).map { ns ->
+            if (ns.id != 0L) originals[ns.id] ?: ns.toStroke() else ns.toStroke()
+        }
     }
 }

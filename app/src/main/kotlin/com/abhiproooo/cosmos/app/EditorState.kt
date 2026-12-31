@@ -77,6 +77,7 @@ import com.abhiproooo.cosmos.core.expandedAnchored
 import com.abhiproooo.cosmos.core.expandedPoints
 import kotlin.math.abs
 import kotlin.math.atan2
+import kotlin.math.ceil
 import kotlin.math.cos
 import kotlin.math.round
 import kotlin.math.sin
@@ -422,6 +423,7 @@ class EditorState {
     private var smoothBase: Document? = null
     private var smoothLayerId: Long? = null
     private var smoothFrame: Int = 1
+    private var smoothMoved = false
 
     /** Starts one smooth-brush drag; the whole drag commits as one undo step. */
     fun beginSmoothDrag(): Boolean {
@@ -437,10 +439,16 @@ class EditorState {
         smoothBase = document
         smoothLayerId = layer.id
         smoothFrame = currentFrame
+        smoothMoved = false
         return true
     }
 
-    /** Applies brush smoothing along the drag from [from] to [to]. */
+    /**
+     * Applies brush smoothing along the drag path from [from] to [to]. Stamps
+     * are spaced along the segment so a fast drag covers the whole path, not
+     * just its midpoint. Only updates the document (and later the undo stack)
+     * when at least one point actually moved.
+     */
     fun dragSmooth(from: Vec2, to: Vec2) {
         val layerId = smoothLayerId ?: return
         val layer = document.layer(layerId) ?: return
@@ -448,40 +456,58 @@ class EditorState {
         val strength = smoothBrushStrength
         if (radius <= 0f || strength <= 0f) return
 
-        val center = Vec2((from.x + to.x) * 0.5f, (from.y + to.y) * 0.5f)
+        val stamps = smoothPathStamps(from, to, radius)
+        val working = strokesOf(layer).toMutableList()
         var changed = false
-        val rebuilt = ArrayList<Stroke>(strokesOf(layer).size)
-        for (stroke in strokesOf(layer)) {
-            if (stroke.curve != null || stroke.fillOnly) {
-                rebuilt.add(stroke)
-                continue
+        for (center in stamps) {
+            for (i in working.indices) {
+                val stroke = working[i]
+                if (stroke.curve != null || stroke.fillOnly) continue
+                if (materialForStroke(layer, stroke)?.locked == true) continue
+                val smoothed = StrokePointSmoothing.smoothWithBrush(
+                    stroke.points,
+                    center,
+                    radius,
+                    strength,
+                    closed = stroke.closed,
+                )
+                if (smoothed !== stroke.points) {
+                    working[i] = stroke.copy(points = smoothed)
+                    changed = true
+                }
             }
-            if (materialForStroke(layer, stroke)?.locked == true) {
-                rebuilt.add(stroke)
-                continue
-            }
-            val smoothed = StrokePointSmoothing.smoothWithBrush(
-                stroke.points,
-                center,
-                radius,
-                strength,
-            )
-            if (smoothed !== stroke.points) changed = true
-            rebuilt.add(stroke.copy(points = smoothed))
         }
         if (!changed) return
-        val result = rebuilt.toList()
+        val result = working.toList()
         document = document.editDrawing(layerId, smoothFrame) { result }
+        smoothMoved = true
         revision++
         selectedStrokeIds = selectedStrokeIds.intersect(result.map { it.id }.toSet())
     }
 
-    /** Finishes one smooth-brush drag as a single undo step. */
+    /** Stamps covering the segment from [from] to [to], excluding [from]. */
+    private fun smoothPathStamps(from: Vec2, to: Vec2, radius: Float): List<Vec2> {
+        val dx = to.x - from.x
+        val dy = to.y - from.y
+        val dist = sqrt(dx * dx + dy * dy)
+        if (dist <= 1e-4f) return listOf(to)
+        val step = maxOf(radius * 0.5f, 0.5f)
+        val count = ceil(dist / step).toInt().coerceAtLeast(1)
+        val out = ArrayList<Vec2>(count)
+        for (i in 1..count) {
+            val t = i.toFloat() / count.toFloat()
+            out.add(Vec2(from.x + dx * t, from.y + dy * t))
+        }
+        return out
+    }
+
+    /** Finishes one smooth-brush drag as a single undo step, only if points moved. */
     fun endSmoothBrush() {
         val base = smoothBase ?: return
         smoothBase = null
         smoothLayerId = null
-        if (document !== base) pushUndo(base)
+        if (smoothMoved && document !== base) pushUndo(base)
+        smoothMoved = false
     }
 
     /** Aborts an in-progress smooth-brush drag and restores the pre-drag document. */
@@ -489,10 +515,11 @@ class EditorState {
         val base = smoothBase ?: return
         smoothBase = null
         smoothLayerId = null
-        if (document !== base) {
+        if (smoothMoved && document !== base) {
             document = base
             revision++
         }
+        smoothMoved = false
     }
 
     /** One-shot smooth for callers without their own drag state. */
@@ -523,7 +550,7 @@ class EditorState {
             return false
         }
         val resampled = StrokeResampler.resample(stroke, spacing)
-        if (resampled.points.size == stroke.points.size) {
+        if (resampled == stroke) {
             notice = "Already at target spacing"
             return false
         }
@@ -569,8 +596,12 @@ class EditorState {
                 continue
             }
             val resampled = StrokeResampler.resample(stroke, spacing)
-            if (resampled.points.size != stroke.points.size) changed = true
-            rebuilt.add(resampled.copy(id = stroke.id))
+            if (resampled != stroke) {
+                changed = true
+                rebuilt.add(resampled.copy(id = stroke.id))
+            } else {
+                rebuilt.add(stroke)
+            }
         }
         if (!changed) {
             notice = "Nothing resampled"
@@ -598,26 +629,15 @@ class EditorState {
         }
         val s = strength.coerceIn(0f, 1f)
         if (s <= 0f) return false
-        val n = stroke.points.size
-        val updated = ArrayList<StrokePoint>(n)
-        for (i in stroke.points.indices) {
-            if (i !in editSelectedPoints || i == 0 || i == n - 1) {
-                updated.add(stroke.points[i])
-                continue
-            }
-            val prev = stroke.points[i - 1].position
-            val cur = stroke.points[i].position
-            val next = stroke.points[i + 1].position
-            val avg = Vec2((prev.x + next.x) * 0.5f, (prev.y + next.y) * 0.5f)
-            updated.add(
-                stroke.points[i].copy(
-                    position = Vec3(
-                        cur.x + (avg.x - cur.x) * s,
-                        cur.y + (avg.y - cur.y) * s,
-                        cur.z,
-                    ),
-                )
-            )
+        val updated = StrokePointSmoothing.smoothSelected(
+            stroke.points,
+            editSelectedPoints,
+            s,
+            closed = stroke.closed,
+        )
+        if (updated === stroke.points) {
+            notice = "No points moved"
+            return false
         }
         val res = stroke.copy(points = updated)
         mutate { doc ->
@@ -5117,7 +5137,13 @@ class EditorState {
         } catch (e: Exception) {
             notice = "Trim failed: ${e.message}"
             return
-        }.map { s -> s.copy(id = newStrokeId(), curve = null, smooth = false) }
+        }.map { s ->
+            if (s.id == 0L) {
+                s.copy(id = newStrokeId(), curve = null, smooth = false)
+            } else {
+                s
+            }
+        }
         // Fills are separate objects in Cosmos. Drop a fill once its outline
         // has been trimmed, instead of leaving a stale filled shape behind.
         val outlinePoints = result.filterNot { it.fillOnly }.map { it.points }.toSet()
@@ -5167,7 +5193,13 @@ class EditorState {
             } catch (e: Exception) {
                 notice = "Carve failed: ${e.message}"
                 return
-            }.map { s -> s.copy(id = newStrokeId(), curve = null, smooth = false) }
+            }.map { s ->
+                if (s.id == 0L) {
+                    s.copy(id = newStrokeId(), curve = null, smooth = false)
+                } else {
+                    s
+                }
+            }
             if (result != before) edited.add(layer.id to result)
         }
 

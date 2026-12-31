@@ -4,6 +4,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import kotlin.test.assertFalse
+import kotlin.test.assertSame
 
 class StrokeCutterTest {
 
@@ -107,6 +108,53 @@ class StrokeCutterTest {
             outlines = { false },
         )
         assertTrue(result.size >= 2, "expected the stroke to split: $result")
+    }
+    @Test
+    fun `trim leaves uncut and locked strokes exactly unchanged`() {
+        val uncut = stroke(1L, listOf(0f to 0f, 10f to 0f))
+        val locked = stroke(2L, listOf(5f to 5f, 15f to 5f))
+        val lasso = listOf(Vec2(4f, 4f), Vec2(16f, 4f), Vec2(16f, 6f), Vec2(4f, 6f))
+        val result = StrokeCutter.trim(
+            strokes = listOf(uncut, locked),
+            lasso = lasso,
+            newId = { 100L },
+            flatCaps = false,
+            locked = { it.id == 2L },
+        )
+        assertEquals(2, result.size)
+        assertSame(uncut, result[0])
+        assertSame(locked, result[1])
+    }
+
+    @Test
+    fun `trim with lasso missing everything keeps same stroke instances`() {
+        val result = StrokeCutter.trim(
+            strokes = crossingScene,
+            lasso = listOf(Vec2(100f, 100f), Vec2(120f, 100f), Vec2(120f, 120f), Vec2(100f, 120f)),
+            newId = { 100L },
+            flatCaps = false,
+        )
+        assertEquals(2, result.size)
+        assertSame(crossingScene[0], result[0])
+        assertSame(crossingScene[1], result[1])
+    }
+
+    @Test
+    fun `carve leaves uncut and locked strokes exactly unchanged`() {
+        val uncut = stroke(1L, listOf(0f to 0f, 10f to 0f))
+        val locked = stroke(2L, listOf(5f to 5f, 15f to 5f))
+        val lasso = listOf(Vec2(4f, 4f), Vec2(16f, 4f), Vec2(16f, 6f), Vec2(4f, 6f))
+        val result = StrokeCutter.carve(
+            strokes = listOf(uncut, locked),
+            lasso = lasso,
+            newId = { 100L },
+            fills = { false },
+            outlines = { false },
+            locked = { it.id == 2L },
+        )
+        assertEquals(2, result.size)
+        assertSame(uncut, result[0])
+        assertSame(locked, result[1])
     }
 }
 
