@@ -26,7 +26,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -81,8 +80,8 @@ fun CosmosApp(state: EditorState) {
     var showSaveAs by remember { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
-    var resampleSpacing by remember { mutableFloatStateOf(20f) }
-    var smoothStrength by remember { mutableFloatStateOf(0.5f) }
+    var resampleSpacing by remember { mutableStateOf(20f) }
+    var smoothStrength by remember { mutableStateOf(0.5f) }
 
     fun saveProject(name: String, asNew: Boolean) {
         if (saving) return
