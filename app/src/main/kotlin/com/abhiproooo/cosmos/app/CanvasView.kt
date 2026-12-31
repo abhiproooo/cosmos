@@ -96,6 +96,9 @@ class CanvasView(
     /** Previous erase capsule end; null when no erase drag is active. */
     private var lastEraseWorld: Vec2? = null
 
+    /** Previous smooth-brush position; null when no smooth drag is active. */
+    private var lastSmoothWorld: Vec2? = null
+
     /** True once the current touch sequence added a polyline point. */
     private var polylineAddedThisTouch = false
 
@@ -172,6 +175,8 @@ class CanvasView(
                 cancelActiveStroke()
                 state.cancelEraseDrag()
                 lastEraseWorld = null
+                state.cancelSmoothBrush()
+                lastSmoothWorld = null
                 state.cancelCurve()
                 resetCurveInput()
                 state.cancelShapeTweak()
@@ -202,6 +207,10 @@ class CanvasView(
         if (state.activeTool == Tool.ERASE) {
             state.cancelEraseDrag()
             lastEraseWorld = null
+        }
+        if (state.activeTool == Tool.SMOOTH_BRUSH) {
+            state.cancelSmoothBrush()
+            lastSmoothWorld = null
         }
         if (state.curve.hasCurve) {
             state.curve.endDrag()
@@ -325,6 +334,13 @@ class CanvasView(
                     state.eraseAt(world, world, eraseRadius())
                 }
             }
+            Tool.SMOOTH_BRUSH -> {
+                lastSmoothWorld = null
+                if (state.beginSmoothDrag()) {
+                    lastSmoothWorld = world
+                    state.dragSmooth(world, world)
+                }
+            }
             Tool.FILL -> {
                 // Blender click-drag fill: the gesture path supplies one seed
                 // per region crossed; a tap supplies a single seed.
@@ -416,6 +432,13 @@ class CanvasView(
                     lastEraseWorld = world
                 }
             }
+            Tool.SMOOTH_BRUSH -> {
+                val from = lastSmoothWorld
+                if (from != null) {
+                    state.dragSmooth(from, world)
+                    lastSmoothWorld = world
+                }
+            }
             Tool.FILL -> {
                 // Record the drag path; add points only when the finger moved
                 // far enough to avoid jitter. Publish a snapshot: assigning the
@@ -475,6 +498,10 @@ class CanvasView(
             Tool.ERASE -> {
                 state.endEraseDrag()
                 lastEraseWorld = null
+            }
+            Tool.SMOOTH_BRUSH -> {
+                state.endSmoothBrush()
+                lastSmoothWorld = null
             }
             Tool.SHAPE_BOX, Tool.SHAPE_CIRCLE, Tool.SHAPE_LINE -> {
                 if (state.shapeTweakHandle != null) {
@@ -1162,6 +1189,7 @@ class CanvasView(
         state.marquee = null
         marqueeScreen.clear()
         lastEraseWorld = null
+        lastSmoothWorld = null
         // Cancellation (ACTION_CANCEL or a second finger) drops the live
         // airbrush spray instead of leaving a partial drag behind.
         if (airbrushActive) {

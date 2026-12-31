@@ -27,6 +27,7 @@ enum class Tool(val label: String) {
     SHAPE_CURVE("Curve"),
     EYEDROPPER("Eyedropper"),
     INTERPOLATE("Interpolate"),
+    SMOOTH_BRUSH("Smooth Brush"),
     ;
 
     val isSelect: Boolean
@@ -51,7 +52,7 @@ enum class Tool(val label: String) {
             SHAPE_BOX, SHAPE_CIRCLE, SHAPE_LINE, SHAPE_POLYLINE, SHAPE_CURVE,
         )
         val drawTools = listOf(BRUSH, ERASE, FILL, AIRBRUSH, TRIM, CARVER)
-        val total = 18
+        val total = 19
     }
 }
 

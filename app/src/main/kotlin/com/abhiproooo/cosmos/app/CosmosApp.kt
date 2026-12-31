@@ -8,6 +8,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.FileProvider
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Slider
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -78,6 +79,8 @@ fun CosmosApp(state: EditorState) {
     var showSaveAs by remember { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
+    var resampleSpacing by remember { mutableFloatStateOf(20f) }
+    var smoothStrength by remember { mutableFloatStateOf(0.5f) }
 
     fun saveProject(name: String, asNew: Boolean) {
         if (saving) return
@@ -528,74 +531,102 @@ private fun ObjectBoxOverlay(state: EditorState, worldToScreen: (Vec2) -> Vec2) 
 
 @Composable
 private fun PointEditOverlay(state: EditorState, worldToScreen: (Vec2) -> Vec2) {
-    val strokeId = state.editStrokeId ?: return
-    val pointIndex = state.editPointIndex
+    if (!state.editMode) return
     val layer = state.activeLayer() ?: return
-    val stroke = state.strokesOf(layer).firstOrNull { it.id == strokeId } ?: return
+    val strokes = state.strokesOf(layer)
+    if (strokes.isEmpty()) return
 
+    val editStrokeId = state.editStrokeId
+    val pointIndex = state.editPointIndex
     val selected = state.editSelectedPoints
     val selectedSegments = state.editSelectedSegments
-    val smoothPath = stroke.expandedPoints()
+    val weldAt = state.pointWeldAt
 
     Canvas(modifier = Modifier.fillMaxSize()) {
-        if (smoothPath.size > 1) {
-            val path = Path()
-            val first = worldToScreen(Vec2(smoothPath[0].position.x, smoothPath[0].position.y))
-            path.moveTo(first.x, first.y)
-            for (i in 1 until smoothPath.size) {
-                val p = smoothPath[i]
-                val s = worldToScreen(Vec2(p.position.x, p.position.y))
-                path.lineTo(s.x, s.y)
+        // Draw every stroke in the active layer: thin line through its control
+        // points and a dot on each point. Lines and dots stay screen-sized via
+        // dp units combined with worldToScreen (which applies zoom).
+        for (stroke in strokes) {
+            if (stroke.curve != null || stroke.fillOnly) continue
+            val pts = stroke.points
+            if (pts.isEmpty()) continue
+
+            // ---- connecting line (one path per stroke) ----
+            if (pts.size > 1) {
+                val path = Path()
+                val first = worldToScreen(Vec2(pts[0].position.x, pts[0].position.y))
+                path.moveTo(first.x, first.y)
+                for (i in 1 until pts.size) {
+                    val p = pts[i]
+                    val s = worldToScreen(Vec2(p.position.x, p.position.y))
+                    path.lineTo(s.x, s.y)
+                }
+                if (stroke.closed) path.close()
+                drawPath(
+                    path = path,
+                    color = Blender.accentLight.copy(alpha = 0.35f),
+                    style = Stroke(width = 1.dp.toPx()),
+                )
             }
-            if (stroke.closed) path.close()
-            drawPath(
-                path = path,
-                color = Blender.accentLight.copy(alpha = 0.5f),
-                style = Stroke(width = 1.2.dp.toPx()),
-            )
-        }
-        if (selectedSegments.isNotEmpty()) {
-            val samples = stroke.expandedAnchored()
-            if (samples.size >= 2) {
-                val pairs = if (stroke.closed) samples.size else samples.size - 1
-                for (j in 0 until pairs) {
-                    if (samples[j].anchorSegment !in selectedSegments) continue
-                    val a = samples[j].point
-                    val b = samples[(j + 1) % samples.size].point
-                    val sa = worldToScreen(Vec2(a.position.x, a.position.y))
-                    val sb = worldToScreen(Vec2(b.position.x, b.position.y))
-                    drawLine(
-                        color = Blender.warning.copy(alpha = 0.9f),
-                        start = Offset(sa.x, sa.y),
-                        end = Offset(sb.x, sb.y),
-                        strokeWidth = 3.dp.toPx(),
-                    )
+
+            // ---- selected segments highlighted ----
+            if (stroke.id == editStrokeId && selectedSegments.isNotEmpty()) {
+                val samples = stroke.expandedAnchored()
+                if (samples.size >= 2) {
+                    val pairs = if (stroke.closed) samples.size else samples.size - 1
+                    for (j in 0 until pairs) {
+                        if (samples[j].anchorSegment !in selectedSegments) continue
+                        val a = samples[j].point
+                        val b = samples[(j + 1) % samples.size].point
+                        val sa = worldToScreen(Vec2(a.position.x, a.position.y))
+                        val sb = worldToScreen(Vec2(b.position.x, b.position.y))
+                        drawLine(
+                            color = Blender.warning.copy(alpha = 0.9f),
+                            start = Offset(sa.x, sa.y),
+                            end = Offset(sb.x, sb.y),
+                            strokeWidth = 3.dp.toPx(),
+                        )
+                    }
                 }
             }
-        }
-        for (i in stroke.points.indices) {
-            val p = stroke.points[i]
-            val screen = worldToScreen(Vec2(p.position.x, p.position.y))
-            val center = Offset(screen.x, screen.y)
-            val grabbing = i == pointIndex
-            val picked = i in selected
-            val radius = if (grabbing) 7.5.dp.toPx() else if (picked) 6.dp.toPx() else 4.5.dp.toPx()
-            // Dark rim first so the handle stays readable on light artwork.
-            drawCircle(Blender.window, center = center, radius = radius + 1.2.dp.toPx())
-            drawCircle(
-                color = when {
+
+            // ---- dots on every point ----
+            val isEdit = stroke.id == editStrokeId
+            for (i in pts.indices) {
+                val p = pts[i]
+                val screen = worldToScreen(Vec2(p.position.x, p.position.y))
+                val center = Offset(screen.x, screen.y)
+                val grabbing = isEdit && i == pointIndex
+                val picked = isEdit && i in selected
+                val isCorner = p.corner
+
+                // Dot fill colour: bright orange when picked/grabbing, dark when not.
+                val dotColor = when {
                     grabbing || picked -> Blender.warning
-                    p.corner -> Blender.accent
-                    else -> Blender.accentLight
-                },
-                center = center,
-                radius = radius,
-            )
-            if (!picked && !grabbing) {
-                drawCircle(Blender.window, center = center, radius = 1.6.dp.toPx())
+                    isCorner -> Blender.accent
+                    else -> Blender.accentLight.copy(alpha = 0.6f)
+                }
+
+                // Touch target is ~24dp; visible dot is ~6dp. Draw a larger
+                // invisible hit area is handled by the touch layer; here we
+                // draw the visible dot plus a subtle dark rim for unselected.
+                if (!picked && !grabbing) {
+                    drawCircle(
+                        Color.Black.copy(alpha = 0.35f),
+                        center = center,
+                        radius = 3.dp.toPx(),
+                    )
+                }
+                drawCircle(
+                    color = dotColor,
+                    center = center,
+                    radius = 3.dp.toPx(),
+                )
             }
         }
-        state.pointWeldAt?.let { target ->
+
+        // Weld cue target ring.
+        weldAt?.let { target ->
             val center = worldToScreen(target).toOffset()
             drawCircle(
                 color = Blender.warning,
@@ -913,6 +944,30 @@ private fun EditPointBar(state: EditorState) {
                         EditBarButton("All", onClick = { state.selectAllPoints() })
                         EditBarButton("None", onClick = { state.clearPointSelection() })
                         EditBarButton("Delete", onClick = { state.deleteSelectedPoints() })
+                        EditBarButton("Resample", onClick = { state.resampleEditStroke(resampleSpacing) })
+                        Slider(
+                            value = resampleSpacing,
+                            onValueChange = { resampleSpacing = it },
+                            valueRange = 1f..200f,
+                        )
+                        Text(
+                            text = "${resampleSpacing.roundToInt()}px",
+                            fontSize = 10.sp,
+                            color = Blender.textDim,
+                            modifier = Modifier.padding(horizontal = 2.dp).width(32.dp),
+                        )
+                        EditBarButton("Smooth", onClick = { state.smoothSelectedPoints(smoothStrength) })
+                        Slider(
+                            value = smoothStrength,
+                            onValueChange = { smoothStrength = it },
+                            valueRange = 0f..1f,
+                        )
+                        Text(
+                            text = "${(smoothStrength * 100).roundToInt()}%",
+                            fontSize = 10.sp,
+                            color = Blender.textDim,
+                            modifier = Modifier.padding(horizontal = 2.dp).width(32.dp),
+                        )
                         Text(
                             text = if (mode == EditSelectMode.SEGMENTS) "$pickedSegments" else "$pickedPoints",
                             fontSize = 10.sp,

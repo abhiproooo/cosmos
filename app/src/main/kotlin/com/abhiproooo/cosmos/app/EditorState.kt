@@ -409,6 +409,224 @@ class EditorState {
     private var editOrigin: Vec2? = null
     private var pointEditWasSelected = false
 
+    // ------------------------------------------------------- smooth brush
+
+    /** Radius of the smooth brush in world units. */
+    var smoothBrushRadius by mutableFloatStateOf(40f)
+
+    /** Strength of the smooth brush (0..1). */
+    var smoothBrushStrength by mutableFloatStateOf(0.5f)
+
+    private var smoothBase: Document? = null
+    private var smoothLayerId: Long? = null
+    private var smoothFrame: Int = 1
+
+    /** Starts one smooth-brush drag; the whole drag commits as one undo step. */
+    fun beginSmoothDrag(): Boolean {
+        val layer = activeLayer() ?: return false
+        if (layerLocked(layer)) {
+            notice = "Layer is locked"
+            return false
+        }
+        if (layer.isReference) {
+            notice = "Reference layer — draw on a drawing layer"
+            return false
+        }
+        smoothBase = document
+        smoothLayerId = layer.id
+        smoothFrame = currentFrame
+        return true
+    }
+
+    /** Applies brush smoothing along the drag from [from] to [to]. */
+    fun dragSmooth(from: Vec2, to: Vec2) {
+        val layerId = smoothLayerId ?: return
+        val layer = document.layer(layerId) ?: return
+        val radius = smoothBrushRadius
+        val strength = smoothBrushStrength
+        if (radius <= 0f || strength <= 0f) return
+
+        val center = Vec2((from.x + to.x) * 0.5f, (from.y + to.y) * 0.5f)
+        var changed = false
+        val rebuilt = ArrayList<Stroke>(strokesOf(layer).size)
+        for (stroke in strokesOf(layer)) {
+            if (stroke.curve != null || stroke.fillOnly) {
+                rebuilt.add(stroke)
+                continue
+            }
+            if (materialForStroke(layer, stroke)?.locked == true) {
+                rebuilt.add(stroke)
+                continue
+            }
+            val smoothed = StrokePointSmoothing.smoothWithBrush(
+                stroke.points,
+                center,
+                radius,
+                strength,
+            )
+            if (smoothed !== stroke.points) changed = true
+            rebuilt.add(stroke.copy(points = smoothed))
+        }
+        if (!changed) return
+        val result = rebuilt.toList()
+        document = document.editDrawing(layerId, smoothFrame) { result }
+        revision++
+        selectedStrokeIds = selectedStrokeIds.intersect(result.map { it.id }.toSet())
+    }
+
+    /** Finishes one smooth-brush drag as a single undo step. */
+    fun endSmoothBrush() {
+        val base = smoothBase ?: return
+        smoothBase = null
+        smoothLayerId = null
+        if (document !== base) pushUndo(base)
+    }
+
+    /** Aborts an in-progress smooth-brush drag and restores the pre-drag document. */
+    fun cancelSmoothBrush() {
+        val base = smoothBase ?: return
+        smoothBase = null
+        smoothLayerId = null
+        if (document !== base) {
+            document = base
+            revision++
+        }
+    }
+
+    /** One-shot smooth for callers without their own drag state. */
+    fun smoothAt(world: Vec2, radius: Float, strength: Float) {
+        if (smoothBase == null) {
+            if (!beginSmoothDrag()) return
+            dragSmooth(world, world)
+            endSmoothBrush()
+            return
+        }
+        dragSmooth(world, world)
+    }
+
+    // ------------------------------------------------------- resample
+
+    /**
+     * Resamples the open edit stroke at [spacing] world-unit intervals.
+     * Returns false when nothing could be resampled.
+     */
+    fun resampleEditStroke(spacing: Float): Boolean {
+        val stroke = editStroke() ?: return false
+        if (stroke.curve != null || stroke.fillOnly) {
+            notice = "Cannot resample curves or fill-only shapes"
+            return false
+        }
+        if (materialForStroke(activeLayer()!!, stroke)?.locked == true) {
+            notice = "Stroke is material-locked"
+            return false
+        }
+        val resampled = StrokeResampler.resample(stroke, spacing)
+        if (resampled.points.size == stroke.points.size) {
+            notice = "Already at target spacing"
+            return false
+        }
+        val layer = activeLayer() ?: return false
+        mutate { doc ->
+            doc.editDrawing(layer.id, currentFrame) { list ->
+                list.map { if (it.id == stroke.id) resampled.copy(id = stroke.id) else it }
+            }
+        }
+        notice = "Resampled to ${resampled.points.size} points"
+        return true
+    }
+
+    /** Resamples every selected plain stroke at [spacing] intervals. */
+    fun resampleSelectedStrokes(spacing: Float): Boolean {
+        val layer = activeLayer() ?: return false
+        if (layerLocked(layer)) {
+            notice = "Layer is locked"
+            return false
+        }
+        if (layer.isReference) {
+            notice = "Reference layer — draw on a drawing layer"
+            return false
+        }
+        val selected = selectedStrokeIds
+        if (selected.isEmpty()) {
+            notice = "Select strokes to resample"
+            return false
+        }
+        var changed = false
+        val rebuilt = ArrayList<Stroke>(strokesOf(layer).size)
+        for (stroke in strokesOf(layer)) {
+            if (stroke.id !in selected) {
+                rebuilt.add(stroke)
+                continue
+            }
+            if (stroke.curve != null || stroke.fillOnly) {
+                rebuilt.add(stroke)
+                continue
+            }
+            if (materialForStroke(layer, stroke)?.locked == true) {
+                rebuilt.add(stroke)
+                continue
+            }
+            val resampled = StrokeResampler.resample(stroke, spacing)
+            if (resampled.points.size != stroke.points.size) changed = true
+            rebuilt.add(resampled.copy(id = stroke.id))
+        }
+        if (!changed) {
+            notice = "Nothing resampled"
+            return false
+        }
+        mutate { doc ->
+            doc.editDrawing(layer.id, currentFrame) { rebuilt }
+        }
+        notice = "Resampled selected strokes"
+        return true
+    }
+
+    /** Smooths only the selected points of the open edit stroke. */
+    fun smoothSelectedPoints(strength: Float): Boolean {
+        val stroke = editStroke() ?: return false
+        if (stroke.curve != null || stroke.fillOnly) return false
+        if (editSelectedPoints.isEmpty()) {
+            notice = "Select points to smooth"
+            return false
+        }
+        val layer = activeLayer() ?: return false
+        if (materialForStroke(layer, stroke)?.locked == true) {
+            notice = "Stroke is material-locked"
+            return false
+        }
+        val s = strength.coerceIn(0f, 1f)
+        if (s <= 0f) return false
+        val n = stroke.points.size
+        val updated = ArrayList<StrokePoint>(n)
+        for (i in stroke.points.indices) {
+            if (i !in editSelectedPoints || i == 0 || i == n - 1) {
+                updated.add(stroke.points[i])
+                continue
+            }
+            val prev = stroke.points[i - 1].position
+            val cur = stroke.points[i].position
+            val next = stroke.points[i + 1].position
+            val avg = Vec2((prev.x + next.x) * 0.5f, (prev.y + next.y) * 0.5f)
+            updated.add(
+                stroke.points[i].copy(
+                    position = Vec3(
+                        cur.x + (avg.x - cur.x) * s,
+                        cur.y + (avg.y - cur.y) * s,
+                        cur.z,
+                    ),
+                )
+            )
+        }
+        val res = stroke.copy(points = updated)
+        mutate { doc ->
+            doc.editDrawing(layer.id, currentFrame) { list ->
+                list.map { if (it.id == stroke.id) res.copy(id = stroke.id) else it }
+            }
+        }
+        notice = "Smoothed ${editSelectedPoints.size} point(s)"
+        return true
+    }
+
     /** The stroke currently open for point editing, or null. */
     fun editStroke(): Stroke? {
         val strokeId = editStrokeId ?: return null

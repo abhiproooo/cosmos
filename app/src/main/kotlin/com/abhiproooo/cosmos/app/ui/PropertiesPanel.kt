@@ -2096,6 +2096,38 @@ private fun ToolTab(state: EditorState) {
             )
         }
 
+        Tool.SMOOTH_BRUSH -> {
+            PropertyRow("Radius") {
+                NumberField(
+                    value = state.smoothBrushRadius,
+                    onChange = { state.smoothBrushRadius = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    min = 5f,
+                    max = 200f,
+                    step = 1f,
+                    decimals = 0,
+                    suffix = " px",
+                )
+            }
+            PropertyRow("Strength") {
+                NumberField(
+                    value = state.smoothBrushStrength,
+                    onChange = { state.smoothBrushStrength = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    min = 0f,
+                    max = 1f,
+                    step = 0.05f,
+                    decimals = 2,
+                )
+            }
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = "Drag over strokes to move points toward the average of their neighbours. Stronger at the brush centre. Open endpoints stay fixed.",
+                fontSize = 10.sp,
+                color = Blender.textFaint,
+            )
+        }
+
         Tool.SHAPE_CURVE -> {
             val curve = state.curve
             SectionHeader("Curve")
