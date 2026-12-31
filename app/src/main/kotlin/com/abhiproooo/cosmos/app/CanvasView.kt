@@ -8,6 +8,7 @@ import android.opengl.GLSurfaceView
 import android.os.Handler
 import android.os.Looper
 import android.view.MotionEvent
+import com.abhiproooo.cosmos.core.AirbrushParticleAccumulator
 import com.abhiproooo.cosmos.core.Mat4
 import com.abhiproooo.cosmos.core.CurveStroke
 import com.abhiproooo.cosmos.core.Stroke
@@ -82,6 +83,8 @@ class CanvasView(
     private var marqueeScreen = ArrayList<Vec2>()
 
     private var gesturing = false
+    /** A pinch/gesture owns the pointers until the last finger lifts. */
+    private var gestureLocked = false
     private var lastCentroidX = 0f
     private var lastCentroidY = 0f
     private var lastSpan = 0f
@@ -90,9 +93,16 @@ class CanvasView(
     /** Free loop fill: points captured while dragging with the Fill tool. */
     private var fillLoopPoints = ArrayList<Vec2>()
 
+    /** Previous erase capsule end; null when no erase drag is active. */
+    private var lastEraseWorld: Vec2? = null
+
+    /** True once the current touch sequence added a polyline point. */
+    private var polylineAddedThisTouch = false
+
     // Airbrush state
     private var airbrushLastSprayTime = 0L
     private var airbrushActive = false
+    private val airbrushAccumulator = AirbrushParticleAccumulator()
 
     init {
         setEGLContextClientVersion(3)
@@ -111,6 +121,8 @@ class CanvasView(
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 gesturing = false
+                gestureLocked = false
+                polylineAddedThisTouch = false
                 downScreenX = event.x
                 downScreenY = event.y
                 lastScreenX = event.x
@@ -124,53 +136,98 @@ class CanvasView(
             }
 
             MotionEvent.ACTION_MOVE -> {
-                if (gesturing) updateGesture(event) else updateTool(event)
+                when {
+                    gestureLocked -> if (event.pointerCount >= 2 && gesturing) updateGesture(event)
+                    gesturing -> updateGesture(event)
+                    else -> updateTool(event)
+                }
             }
 
             MotionEvent.ACTION_POINTER_DOWN -> {
-                if (state.curve.hasCurve) {
-                    state.curve.endDrag()
-                    curveDragging = false
-                } else if (state.shapeTweak != null) {
-                    state.endShapeHandleDrag()
-                } else {
-                    cancelActiveStroke()
+                if (!gestureLocked) {
+                    cancelPendingForGesture()
+                    gestureLocked = true
                 }
-                state.cancelInterpolation()
                 startGesture(event)
             }
 
             MotionEvent.ACTION_POINTER_UP -> {
-                if (event.pointerCount - 1 < 2) {
-                    gesturing = false
-                } else {
+                if (event.pointerCount - 1 >= 2) {
                     startGesture(event)
+                } else {
+                    gesturing = false
                 }
+                // gestureLocked stays true so the remaining finger cannot
+                // resume the tool; only the final ACTION_UP ends the gesture.
             }
 
             MotionEvent.ACTION_UP -> {
-                if (!gesturing) endTool(event)
+                if (!gestureLocked && !gesturing) endTool(event)
+                polylineAddedThisTouch = false
                 gesturing = false
+                gestureLocked = false
             }
 
             MotionEvent.ACTION_CANCEL -> {
                 cancelActiveStroke()
+                state.cancelEraseDrag()
+                lastEraseWorld = null
                 state.cancelCurve()
                 resetCurveInput()
                 state.cancelShapeTweak()
                 state.cancelInterpolation()
                 state.cancelPointEdit()
                 state.cancelObjectMove()
+                state.cancelTweakDrag()
                 state.marquee = null
                 marqueeScreen = ArrayList()
                 state.clearFillPreview()
                 lastFillPreview = null
                 state.cancelTransform()
                 state.endTweakDrag()
+                polylineAddedThisTouch = false
                 gesturing = false
+                gestureLocked = false
             }
         }
         return true
+    }
+
+    /**
+     * Drops any single-finger interaction that was pending when a second
+     * finger lands. An unfinished erase/airbrush drag, marquee, transform, or
+     * polyline point is cancelled cleanly instead of leaking into the pinch.
+     */
+    private fun cancelPendingForGesture() {
+        if (state.activeTool == Tool.ERASE) {
+            state.cancelEraseDrag()
+            lastEraseWorld = null
+        }
+        if (state.curve.hasCurve) {
+            state.curve.endDrag()
+            curveDragging = false
+        } else if (state.shapeTweak != null) {
+            state.endShapeHandleDrag()
+        }
+        if (state.isTransformActive()) state.cancelTransform()
+        if (state.isObjectMoveActive()) state.cancelObjectMove()
+        state.cancelPointEdit()
+        state.cancelTweakDrag()
+        state.cancelInterpolation()
+        if (polylineAddedThisTouch) {
+            if (polylinePoints.isNotEmpty()) polylinePoints.removeAt(polylinePoints.lastIndex)
+            polylineAddedThisTouch = false
+            lastPolylineTap = 0L
+        }
+        cancelActiveStroke()
+        state.marquee = null
+        marqueeScreen.clear()
+        when {
+            state.shapeTweak != null -> refreshShapeTweakPreview()
+            state.curve.hasCurve -> refreshCurvePreview()
+            polylinePoints.isNotEmpty() -> updatePolylinePreview()
+            else -> activeStroke = null
+        }
     }
 
     /**
@@ -261,7 +318,13 @@ class CanvasView(
         when (state.activeTool) {
             Tool.BRUSH -> beginFreehand(event)
             Tool.SHAPE_CURVE -> beginCurveInput(event, world)
-            Tool.ERASE -> state.eraseAt(world, eraseRadius())
+            Tool.ERASE -> {
+                lastEraseWorld = null
+                if (state.beginEraseDrag()) {
+                    lastEraseWorld = world
+                    state.eraseAt(world, world, eraseRadius())
+                }
+            }
             Tool.FILL -> {
                 // Blender click-drag fill: the gesture path supplies one seed
                 // per region crossed; a tap supplies a single seed.
@@ -346,7 +409,13 @@ class CanvasView(
         when (state.activeTool) {
             Tool.BRUSH -> appendFreehand(event)
             Tool.SHAPE_CURVE -> updateCurveInput(event, world)
-            Tool.ERASE -> state.eraseAt(world, eraseRadius())
+            Tool.ERASE -> {
+                val from = lastEraseWorld
+                if (from != null) {
+                    state.eraseAt(from, world, eraseRadius())
+                    lastEraseWorld = world
+                }
+            }
             Tool.FILL -> {
                 // Record the drag path; add points only when the finger moved
                 // far enough to avoid jitter. Publish a snapshot: assigning the
@@ -403,6 +472,10 @@ class CanvasView(
         when (state.activeTool) {
             Tool.BRUSH -> commitFreehand()
             Tool.SHAPE_CURVE -> endCurveInput(world)
+            Tool.ERASE -> {
+                state.endEraseDrag()
+                lastEraseWorld = null
+            }
             Tool.SHAPE_BOX, Tool.SHAPE_CIRCLE, Tool.SHAPE_LINE -> {
                 if (state.shapeTweakHandle != null) {
                     state.endShapeHandleDrag()
@@ -741,10 +814,14 @@ class CanvasView(
 
     /** Starts airbrush spraying on finger down. */
     private fun beginAirbrush(event: MotionEvent) {
-        captureAppearance()
-        airbrushActive = true
+        airbrushAccumulator.reset()
         airbrushLastSprayTime = System.currentTimeMillis()
-        sprayAirbrush(event, System.currentTimeMillis())
+        if (!state.beginAirbrushStroke()) {
+            airbrushActive = false
+            return
+        }
+        airbrushActive = true
+        sprayAirbrush(event, airbrushLastSprayTime)
     }
 
     /** Sprays airbrush particles while dragging. */
@@ -755,10 +832,12 @@ class CanvasView(
         airbrushLastSprayTime = now
     }
 
-    /** Stops airbrush spraying on finger up. */
+    /** Stops airbrush spraying on finger up and commits one undo step. */
     private fun endAirbrush() {
+        if (airbrushActive) state.endAirbrushStroke()
         airbrushActive = false
         airbrushLastSprayTime = 0L
+        airbrushAccumulator.reset()
     }
 
     /** Sprays airbrush particles around the cursor based on flow rate. Each particle is its own fill dot stroke. */
@@ -767,15 +846,13 @@ class CanvasView(
         if (flow <= 0f) return
 
         val dt = (now - airbrushLastSprayTime).coerceAtLeast(0L)
-        val seconds = dt / 1000f
-        val particleCount = (flow * seconds).toInt()
+        val particleCount = airbrushAccumulator.emit(flow, dt / 1000f)
         if (particleCount <= 0) return
 
         val world = camera.screenToWorld(event.x, event.y)
         val radius = state.airbrushRadius
         val material = state.activeMaterial() ?: return
-        val layer = state.activeLayer() ?: return
-        val slot = state.prepareActiveMaterialForNewStroke()
+        val slot = state.airbrushMaterialSlot()
         val strokeSettings = state.strokeSettings()
 
         val random = Random
@@ -802,14 +879,8 @@ class CanvasView(
             )
         }
 
-        // Batch all airbrush dots into one undo step.
-        state.mutate { doc ->
-            var next = doc
-            for (stroke in strokes) {
-                next = next.addStroke(stroke, layer.id, state.currentFrame)
-            }
-            next
-        }
+        // All particles stay in the drag's single undo step at release.
+        state.appendAirbrushStrokes(strokes)
     }
 
     // --------------------------------------------------------------- shapes
@@ -880,6 +951,7 @@ class CanvasView(
             captureAppearance()
             activeStrokeId = state.newStrokeId()
             polylinePoints.add(StrokePoint(Vec3(world.x, world.y, 0f), 1f))
+            polylineAddedThisTouch = true
             lastPolylineTap = now
             updatePolylinePreview()
             return
@@ -897,6 +969,7 @@ class CanvasView(
             val last = polylinePoints.last().position
             val snapped = state.snapShapePoint(Vec2(last.x, last.y), world)
             polylinePoints.add(StrokePoint(Vec3(snapped.x, snapped.y, 0f), 1f))
+            polylineAddedThisTouch = true
             lastPolylineTap = now
             updatePolylinePreview()
         }
@@ -916,6 +989,7 @@ class CanvasView(
     }
 
     private fun commitPolyline(closed: Boolean) {
+        polylineAddedThisTouch = false
         if (polylinePoints.size < 2) {
             polylinePoints.clear()
             activeStroke = null
@@ -1007,9 +1081,16 @@ class CanvasView(
 
     private fun startGesture(event: MotionEvent) {
         gesturing = true
-        lastCentroidX = centroidX(event)
-        lastCentroidY = centroidY(event)
-        lastSpan = span(event)
+        // ACTION_POINTER_UP still carries the lifted pointer in the event.
+        // Exclude it so the remaining finger does not cause a sudden jump.
+        val skip = if (event.actionMasked == MotionEvent.ACTION_POINTER_UP) {
+            event.actionIndex
+        } else {
+            -1
+        }
+        lastCentroidX = centroidX(event, skip)
+        lastCentroidY = centroidY(event, skip)
+        lastSpan = span(event, skip)
     }
 
     private fun updateGesture(event: MotionEvent) {
@@ -1028,29 +1109,41 @@ class CanvasView(
         syncViewCenter()
     }
 
-    private fun centroidX(event: MotionEvent): Float {
+    private fun centroidX(event: MotionEvent, skip: Int = -1): Float {
         var sum = 0f
-        for (i in 0 until event.pointerCount) sum += event.getX(i)
-        return sum / event.pointerCount
+        var count = 0
+        for (i in 0 until event.pointerCount) {
+            if (i == skip) continue
+            sum += event.getX(i)
+            count++
+        }
+        return if (count > 0) sum / count else 0f
     }
 
-    private fun centroidY(event: MotionEvent): Float {
+    private fun centroidY(event: MotionEvent, skip: Int = -1): Float {
         var sum = 0f
-        for (i in 0 until event.pointerCount) sum += event.getY(i)
-        return sum / event.pointerCount
+        var count = 0
+        for (i in 0 until event.pointerCount) {
+            if (i == skip) continue
+            sum += event.getY(i)
+            count++
+        }
+        return if (count > 0) sum / count else 0f
     }
 
-    private fun span(event: MotionEvent): Float {
-        if (event.pointerCount < 2) return 0f
-        val cx = centroidX(event)
-        val cy = centroidY(event)
+    private fun span(event: MotionEvent, skip: Int = -1): Float {
+        val count = event.pointerCount - (if (skip in 0 until event.pointerCount) 1 else 0)
+        if (count < 2) return 0f
+        val cx = centroidX(event, skip)
+        val cy = centroidY(event, skip)
         var sum = 0f
         for (i in 0 until event.pointerCount) {
+            if (i == skip) continue
             val dx = event.getX(i) - cx
             val dy = event.getY(i) - cy
             sum += sqrt(dx * dx + dy * dy)
         }
-        return sum / event.pointerCount
+        return sum / count
     }
 
     private fun eraseRadius(): Float = max(state.brushSize * 0.9f, 5f)
@@ -1067,7 +1160,16 @@ class CanvasView(
         state.clearFillPreview()
         lastFillPreview = null
         state.marquee = null
-        endAirbrush()
+        marqueeScreen.clear()
+        lastEraseWorld = null
+        // Cancellation (ACTION_CANCEL or a second finger) drops the live
+        // airbrush spray instead of leaving a partial drag behind.
+        if (airbrushActive) {
+            state.cancelAirbrushStroke()
+            airbrushActive = false
+        }
+        airbrushLastSprayTime = 0L
+        airbrushAccumulator.reset()
     }
 
     /** Rebuilds the live Curve-tool preview from the editor state. */

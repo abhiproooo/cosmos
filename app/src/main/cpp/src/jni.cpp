@@ -82,6 +82,14 @@ std::vector<bool> fromBooleanArray(JNIEnv* env, jbooleanArray arr) {
     return v;
 }
 
+cosmos::StrokeMode toStrokeMode(int32_t value) {
+    switch (value) {
+        case 0: return cosmos::StrokeMode::STROKE;
+        case 1: return cosmos::StrokeMode::FILL;
+        default: return cosmos::StrokeMode::BOTH;
+    }
+}
+
 // ------------------------------------------------------------------ object creation
 
 jobject createNativeMesh(JNIEnv* env, const cosmos::MeshData& mesh) {
@@ -120,9 +128,9 @@ jobject createNativeStroke(JNIEnv* env, const cosmos::Stroke& s) {
         pr[i] = s.points[i].pressure;
     }
 
-    // Signature: (JI[F[F[F[FZIFIFFFFZZI[I[F[F)V
+    // Signature: (JI[F[F[F[FZIFIFFFFZZZII[I[F[F)V
     jmethodID init = env->GetMethodID(cls, "<init>",
-        "(JI[F[F[F[FZIFIFFFFZZI[I[F[F)V");
+        "(JI[F[F[F[FZIFIFFFFZZZII[I[F[F)V");
     if (!init) return nullptr;
 
     jfloatArray pxArr = toFloatArray(env, px);
@@ -148,6 +156,7 @@ jobject createNativeStroke(JNIEnv* env, const cosmos::Stroke& s) {
         s.settings.capRound ? JNI_TRUE : JNI_FALSE,
         s.fillOnly ? JNI_TRUE : JNI_FALSE,
         s.outlineOnly ? JNI_TRUE : JNI_FALSE,
+        static_cast<jint>(s.mode),
         static_cast<jint>(s.holes.size()),
         holeCountsArr,
         holeXArr,
@@ -184,6 +193,7 @@ cosmos::Stroke readNativeStroke(JNIEnv* env, jobject obj) {
     jfieldID fidCapRound = env->GetFieldID(cls, "capRound", "Z");
     jfieldID fidFillOnly = env->GetFieldID(cls, "fillOnly", "Z");
     jfieldID fidOutlineOnly = env->GetFieldID(cls, "outlineOnly", "Z");
+    jfieldID fidMode = env->GetFieldID(cls, "mode", "I");
     jfieldID fidHoleCount = env->GetFieldID(cls, "holeCount", "I");
     jfieldID fidHoleCounts = env->GetFieldID(cls, "holePointCounts", "[I");
     jfieldID fidHoleX = env->GetFieldID(cls, "holeX", "[F");
@@ -226,6 +236,7 @@ cosmos::Stroke readNativeStroke(JNIEnv* env, jobject obj) {
     s.settings.capRound = env->GetBooleanField(obj, fidCapRound);
     s.fillOnly = env->GetBooleanField(obj, fidFillOnly);
     s.outlineOnly = env->GetBooleanField(obj, fidOutlineOnly);
+    s.mode = toStrokeMode(env->GetIntField(obj, fidMode));
 
     jint holeCount = env->GetIntField(obj, fidHoleCount);
     jintArray hcArr = static_cast<jintArray>(env->GetObjectField(obj, fidHoleCounts));
@@ -385,6 +396,9 @@ Java_com_abhiproooo_cosmos_app_NativeLib_trim(JNIEnv* env, jobject /*thiz*/,
                                                jfloatArray minPressureScales, jfloatArray opacities,
                                                jfloatArray roughnesses, jfloatArray bleeds,
                                                jbooleanArray capRounds,
+                                               jbooleanArray fillOnly,
+                                               jbooleanArray outlineOnly,
+                                               jintArray modes,
                                                jbooleanArray userLocked,
                                                jfloatArray lassoX, jfloatArray lassoY,
                                                jfloat threshold, jboolean flatCaps) {
@@ -403,6 +417,9 @@ Java_com_abhiproooo_cosmos_app_NativeLib_trim(JNIEnv* env, jobject /*thiz*/,
     auto rgVec = fromFloatArray(env, roughnesses);
     auto blVec = fromFloatArray(env, bleeds);
     auto crVec = fromBooleanArray(env, capRounds);
+    auto foVec = fromBooleanArray(env, fillOnly);
+    auto ooVec = fromBooleanArray(env, outlineOnly);
+    auto modeVec = fromIntArray(env, modes);
     auto ulVec = fromBooleanArray(env, userLocked);
     auto lxVec = fromFloatArray(env, lassoX);
     auto lyVec = fromFloatArray(env, lassoY);
@@ -431,6 +448,9 @@ Java_com_abhiproooo_cosmos_app_NativeLib_trim(JNIEnv* env, jobject /*thiz*/,
         s.settings.roughness = rgVec[i];
         s.settings.bleed = blVec[i];
         s.settings.capRound = crVec[i];
+        s.fillOnly = foVec[i];
+        s.outlineOnly = ooVec[i];
+        s.mode = toStrokeMode(i < modeVec.size() ? modeVec[i] : 2);
         s.userLocked = ulVec[i];
         strokes.push_back(std::move(s));
     }
@@ -456,6 +476,8 @@ Java_com_abhiproooo_cosmos_app_NativeLib_carve(JNIEnv* env, jobject /*thiz*/,
                                                jfloatArray roughnesses, jfloatArray bleeds,
                                                jbooleanArray capRounds,
                                                jbooleanArray fillOnly,
+                                               jbooleanArray outlineOnly,
+                                               jintArray modes,
                                                jbooleanArray userFillable,
                                                jbooleanArray userOutline,
                                                jbooleanArray userLocked,
@@ -476,6 +498,8 @@ Java_com_abhiproooo_cosmos_app_NativeLib_carve(JNIEnv* env, jobject /*thiz*/,
     auto blVec = fromFloatArray(env, bleeds);
     auto crVec = fromBooleanArray(env, capRounds);
     auto foVec = fromBooleanArray(env, fillOnly);
+    auto ooVec = fromBooleanArray(env, outlineOnly);
+    auto modeVec = fromIntArray(env, modes);
     auto ufVec = fromBooleanArray(env, userFillable);
     auto uoVec = fromBooleanArray(env, userOutline);
     auto ulVec = fromBooleanArray(env, userLocked);
@@ -507,6 +531,8 @@ Java_com_abhiproooo_cosmos_app_NativeLib_carve(JNIEnv* env, jobject /*thiz*/,
         s.settings.bleed = blVec[i];
         s.settings.capRound = crVec[i];
         s.fillOnly = foVec[i];
+        s.outlineOnly = ooVec[i];
+        s.mode = toStrokeMode(i < modeVec.size() ? modeVec[i] : 2);
         s.userFillable = ufVec[i];
         s.userOutline = uoVec[i];
         s.userLocked = ulVec[i];

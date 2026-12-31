@@ -1,6 +1,7 @@
 package com.abhiproooo.cosmos.app
 
 import com.abhiproooo.cosmos.core.Stroke
+import com.abhiproooo.cosmos.core.StrokeMode
 import com.abhiproooo.cosmos.core.StrokePoint
 import com.abhiproooo.cosmos.core.StrokeSettings
 import com.abhiproooo.cosmos.core.Vec3
@@ -28,6 +29,7 @@ class NativeStroke(
     val capRound: Boolean = true,
     val fillOnly: Boolean = false,
     val outlineOnly: Boolean = false,
+    val mode: Int = StrokeMode.BOTH.ordinal,
     val holeCount: Int = 0,
     val holePointCounts: IntArray = intArrayOf(),
     val holeX: FloatArray = floatArrayOf(),
@@ -69,6 +71,7 @@ class NativeStroke(
             closed = closed,
             fillOnly = fillOnly,
             outlineOnly = outlineOnly,
+            mode = StrokeMode.values().getOrElse(mode) { StrokeMode.BOTH },
             holes = holes,
         )
     }
@@ -98,6 +101,7 @@ class NativeStroke(
                 capRound = s.settings.capRound,
                 fillOnly = s.fillOnly,
                 outlineOnly = s.outlineOnly,
+                mode = s.mode.ordinal,
                 holeCount = s.holes.size,
                 holePointCounts = holeCounts,
                 holeX = allHoleX,
@@ -148,6 +152,9 @@ object NativeLib {
         widths: FloatArray, colors: IntArray, minPressureScales: FloatArray, opacities: FloatArray,
         roughnesses: FloatArray, bleeds: FloatArray,
         capRounds: BooleanArray,
+        fillOnly: BooleanArray,
+        outlineOnly: BooleanArray,
+        modes: IntArray,
         userLocked: BooleanArray,
         lassoX: FloatArray, lassoY: FloatArray,
         threshold: Float, flatCaps: Boolean,
@@ -161,6 +168,8 @@ object NativeLib {
         widths: FloatArray, colors: IntArray, minPressureScales: FloatArray, opacities: FloatArray,
         roughnesses: FloatArray, bleeds: FloatArray, capRounds: BooleanArray,
         fillOnly: BooleanArray,
+        outlineOnly: BooleanArray,
+        modes: IntArray,
         userFillable: BooleanArray,
         userOutline: BooleanArray,
         userLocked: BooleanArray,
@@ -236,6 +245,9 @@ object NativeLib {
         val roughnesses = FloatArray(n)
         val bleeds = FloatArray(n)
         val capRounds = BooleanArray(n)
+        val fillOnly = BooleanArray(n)
+        val outlineOnly = BooleanArray(n)
+        val modes = IntArray(n)
         val userLocked = BooleanArray(n)
 
         var offset = 0
@@ -258,6 +270,9 @@ object NativeLib {
             roughnesses[i] = s.settings.roughness
             bleeds[i] = s.settings.bleed
             capRounds[i] = s.settings.capRound
+            fillOnly[i] = s.fillOnly
+            outlineOnly[i] = s.outlineOnly
+            modes[i] = s.mode.ordinal
             userLocked[i] = locked(s)
         }
 
@@ -265,6 +280,7 @@ object NativeLib {
             ids, pointCounts, px, py, pz, pressures,
             closed, materialIds,
             widths, colors, minPressureScales, opacities, roughnesses, bleeds, capRounds,
+            fillOnly, outlineOnly, modes,
             userLocked,
             lassoX, lassoY, threshold, flatCaps,
         ).map { it.toStroke() }
@@ -296,6 +312,8 @@ object NativeLib {
         val bleeds = FloatArray(n)
         val capRounds = BooleanArray(n)
         val fillOnly = BooleanArray(n)
+        val outlineOnly = BooleanArray(n)
+        val modes = IntArray(n)
         val userFillable = BooleanArray(n)
         val userOutline = BooleanArray(n)
         val userLocked = BooleanArray(n)
@@ -321,6 +339,8 @@ object NativeLib {
             bleeds[i] = s.settings.bleed
             capRounds[i] = s.settings.capRound
             fillOnly[i] = s.fillOnly
+            outlineOnly[i] = s.outlineOnly
+            modes[i] = s.mode.ordinal
             userFillable[i] = fills(s)
             userOutline[i] = outlines(s)
             userLocked[i] = locked(s)
@@ -330,7 +350,7 @@ object NativeLib {
             ids, pointCounts, px, py, pz, pressures,
             closed, materialIds,
             widths, colors, minPressureScales, opacities, roughnesses, bleeds, capRounds,
-            fillOnly,
+            fillOnly, outlineOnly, modes,
             userFillable,
             userOutline,
             userLocked,

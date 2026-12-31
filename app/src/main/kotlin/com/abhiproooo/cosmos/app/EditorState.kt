@@ -15,6 +15,7 @@ import com.abhiproooo.cosmos.core.CurvePrimitive
 import com.abhiproooo.cosmos.core.CurvePrimitives
 import com.abhiproooo.cosmos.core.CurveStroke
 import com.abhiproooo.cosmos.core.Document
+import com.abhiproooo.cosmos.core.EraserGeometry
 import com.abhiproooo.cosmos.core.ImageRef
 import com.abhiproooo.cosmos.core.FlipMode
 import com.abhiproooo.cosmos.core.InterpolationSettings
@@ -3777,67 +3778,163 @@ class EditorState {
         selectedStrokeIds = emptySet()
     }
 
-    /** Point-level erase: removes samples under the eraser and splits the rest. */
-    fun eraseAt(world: Vec2, radius: Float) {
-        val layer = activeLayer() ?: return
+    // ---------------------------------------------------------------- erase
+
+    private var eraseBase: Document? = null
+    private var eraseLayerId: Long? = null
+    private var eraseFrame: Int = 1
+
+    /** Starts one erase drag; the whole drag commits as a single undo step. */
+    fun beginEraseDrag(): Boolean {
+        val layer = activeLayer() ?: return false
         if (layerLocked(layer)) {
             notice = "Layer is locked"
-            return
+            return false
         }
         if (layer.isReference) {
             notice = "Reference layer — draw on a drawing layer"
+            return false
+        }
+        eraseBase = document
+        eraseLayerId = layer.id
+        eraseFrame = currentFrame
+        return true
+    }
+
+    /** Finishes an erase drag, adding one undo step only if something changed. */
+    fun endEraseDrag() {
+        val base = eraseBase ?: return
+        eraseBase = null
+        eraseLayerId = null
+        if (document !== base) pushUndo(base)
+    }
+
+    /** Aborts an in-progress erase drag and restores the pre-drag document. */
+    fun cancelEraseDrag() {
+        val base = eraseBase ?: return
+        eraseBase = null
+        eraseLayerId = null
+        if (document !== base) {
+            document = base
+            revision++
+        }
+    }
+
+    /** One-shot erase convenience used by callers without their own drag state. */
+    fun eraseAt(world: Vec2, radius: Float) {
+        if (eraseBase == null) {
+            if (!beginEraseDrag()) return
+            eraseAt(world, world, radius)
+            endEraseDrag()
             return
         }
+        eraseAt(world, world, radius)
+    }
+
+    /**
+     * Geometry-level erase along the capsule from [from] to [to]. The edit
+     * stays uncommitted until [endEraseDrag], so a whole finger drag shares
+     * one undo step and erasing nothing adds none.
+     */
+    fun eraseAt(from: Vec2, to: Vec2, radius: Float) {
+        val layerId = eraseLayerId ?: return
+        val frame = eraseFrame
+        val layer = document.layer(layerId) ?: return
         var changed = false
         val rebuilt = ArrayList<Stroke>(strokesOf(layer).size)
-
-        fun emitRun(source: Stroke, run: List<StrokePoint>) {
-            if (run.size >= 2) {
-                rebuilt.add(
-                    source.copy(
-                        id = newStrokeId(),
-                        points = run,
-                        closed = false,
-                        curve = null,
-                        smooth = false,
-                    )
-                )
-            }
-        }
-
         for (stroke in strokesOf(layer)) {
             val material = materialForStroke(layer, stroke)
             if (material?.locked == true) {
                 rebuilt.add(stroke)
                 continue
             }
-            val points = stroke.expandedPoints()
-            val keep = points.map { p ->
-                val dx = p.position.x - world.x
-                val dy = p.position.y - world.y
-                dx * dx + dy * dy > radius * radius
-            }
-            if (keep.all { it }) {
-                rebuilt.add(stroke)
-                continue
-            }
-            changed = true
-            var run = ArrayList<StrokePoint>()
-            for (i in points.indices) {
-                if (keep[i]) {
-                    run.add(points[i])
-                } else if (run.isNotEmpty()) {
-                    emitRun(stroke, run)
-                    run = ArrayList()
-                }
-            }
-            emitRun(stroke, run)
+            val result = EraserGeometry.eraseStroke(
+                stroke = stroke,
+                from = from,
+                to = to,
+                radius = radius,
+                newId = { newStrokeId() },
+            )
+            if (result.changed) changed = true
+            rebuilt.addAll(result.strokes)
         }
+        if (!changed) return
+        val result = rebuilt.toList()
+        document = document.editDrawing(layerId, frame) { result }
+        revision++
+        selectedStrokeIds = selectedStrokeIds.intersect(result.map { it.id }.toSet())
+    }
 
-        if (changed) {
-            val result = rebuilt.toList()
-            mutate { it.editDrawing(layer.id, currentFrame) { result } }
-            selectedStrokeIds = selectedStrokeIds.intersect(result.map { it.id }.toSet())
+    // ------------------------------------------------------------- airbrush
+
+    private var airbrushBase: Document? = null
+    private var airbrushLayerId: Long? = null
+    private var airbrushFrame: Int = 1
+    private var airbrushSlot: Int = 0
+
+    /**
+     * Starts one airbrush spray stroke. Refuses locked layers, reference
+     * layers and locked materials before any particles are emitted.
+     */
+    fun beginAirbrushStroke(): Boolean {
+        val layer = activeLayer() ?: return false
+        if (layerLocked(layer)) {
+            notice = "Layer is locked"
+            return false
+        }
+        if (layer.isReference) {
+            notice = "Reference layer — draw on a drawing layer"
+            return false
+        }
+        if (activeMaterial()?.locked == true) {
+            notice = "Material is locked"
+            return false
+        }
+        val slot = prepareActiveMaterialForNewStroke()
+        val probe = Stroke(id = 0L, points = emptyList(), materialSlot = slot)
+        if (materialForStroke(layer, probe)?.locked == true) {
+            notice = "Material is locked"
+            return false
+        }
+        airbrushBase = document
+        airbrushLayerId = layer.id
+        airbrushFrame = currentFrame
+        airbrushSlot = slot
+        return true
+    }
+
+    fun airbrushMaterialSlot(): Int = airbrushSlot
+
+    /** Appends sprayed dots live; the drag's single undo step is pushed at end. */
+    fun appendAirbrushStrokes(strokes: List<Stroke>) {
+        if (airbrushBase == null || strokes.isEmpty()) return
+        val layerId = airbrushLayerId ?: return
+        var next = document
+        for (stroke in strokes) {
+            next = next.addStroke(stroke, layerId, airbrushFrame)
+        }
+        if (next !== document) {
+            document = next
+            revision++
+        }
+    }
+
+    /** Finishes one airbrush drag as a single undo step. */
+    fun endAirbrushStroke() {
+        val base = airbrushBase ?: return
+        airbrushBase = null
+        airbrushLayerId = null
+        if (document !== base) pushUndo(base)
+    }
+
+    /** Aborts an in-progress airbrush stroke and restores the pre-drag document. */
+    fun cancelAirbrushStroke() {
+        val base = airbrushBase ?: return
+        airbrushBase = null
+        airbrushLayerId = null
+        if (document !== base) {
+            document = base
+            revision++
         }
     }
 
@@ -4514,6 +4611,17 @@ class EditorState {
         pushUndo(base)
         if (next !== document) {
             document = next
+            revision++
+        }
+    }
+
+    /** Restores the pre-drag document and drops an in-progress tweak drag. */
+    fun cancelTweakDrag() {
+        val base = tweakBase ?: return
+        tweakBase = null
+        tweakOrigin = null
+        if (document !== base) {
+            document = base
             revision++
         }
     }

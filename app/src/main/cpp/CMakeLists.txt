@@ -6,7 +6,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
 # Android NDK toolchain sets ANDROID_ABI, ANDROID_PLATFORM, etc.
-add_library(cosmos STATIC
+add_library(cosmos SHARED
     src/math.cpp
     src/tessellation.cpp
     src/cutter.cpp
