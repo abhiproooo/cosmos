@@ -19,7 +19,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -47,7 +46,6 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import com.abhiproooo.cosmos.app.ui.NumberField
 import com.abhiproooo.cosmos.app.ui.AboutDialog
 import com.abhiproooo.cosmos.app.ui.Blender
 import com.abhiproooo.cosmos.app.ui.DatablockHeader
@@ -80,8 +78,6 @@ fun CosmosApp(state: EditorState) {
     var showSaveAs by remember { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
-    var resampleSpacing = 20f
-    var smoothStrength = 0.5f
 
     fun saveProject(name: String, asNew: Boolean) {
         if (saving) return
@@ -945,20 +941,8 @@ private fun EditPointBar(state: EditorState) {
                         EditBarButton("All", onClick = { state.selectAllPoints() })
                         EditBarButton("None", onClick = { state.clearPointSelection() })
                         EditBarButton("Delete", onClick = { state.deleteSelectedPoints() })
-                        EditBarButton("Resample", onClick = { state.resampleEditStroke(resampleSpacing) })
-                        NumberField(
-                            value = resampleSpacing,
-                            onChange = { resampleSpacing = it },
-                            modifier = Modifier.width(60.dp),
-                            min = 1f, max = 200f, step = 1f, decimals = 0,
-                        )
-                        EditBarButton("Smooth", onClick = { state.smoothSelectedPoints(smoothStrength) })
-                        NumberField(
-                            value = smoothStrength,
-                            onChange = { smoothStrength = it },
-                            modifier = Modifier.width(60.dp),
-                            min = 0f, max = 1f, step = 0.05f, decimals = 2,
-                        )
+                        EditBarButton("Resample", onClick = { state.resampleEditStroke(20f) })
+                        EditBarButton("Smooth", onClick = { state.smoothSelectedPoints(0.5f) })
                         Text(
                             text = if (mode == EditSelectMode.SEGMENTS) "$pickedSegments" else "$pickedPoints",
                             fontSize = 10.sp,
