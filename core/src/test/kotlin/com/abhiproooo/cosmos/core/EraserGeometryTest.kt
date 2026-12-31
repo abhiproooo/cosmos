@@ -161,8 +161,8 @@ class EraserGeometryTest {
 
         val erasedInterior = EraserGeometry.eraseStroke(
             fill,
-            from = Vec2(5f, 5f),
-            to = Vec2(5f, 5f),
+            from = Vec2(5f, 2f),
+            to = Vec2(5f, 2f),
             radius = 0.5f,
             newId = { 100L },
         )
