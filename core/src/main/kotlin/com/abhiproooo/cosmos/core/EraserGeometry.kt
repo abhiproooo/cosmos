@@ -42,7 +42,7 @@ object EraserGeometry {
 
         // Single-point dots (including single-point airbrush fill dots).
         if (points.size == 1) {
-            val hit = distanceSqToSegment(points[0].position.xy(), from, to) <= r * r + 1e-6f
+            val hit = distanceSqToSegment(points[0].xy(), from, to) <= r * r + 1e-6f
             return if (hit) Result(emptyList(), true) else Result(listOf(stroke), false)
         }
 
@@ -55,7 +55,7 @@ object EraserGeometry {
         val closed = stroke.closed
         val geometry = if (closed) dropClosingDuplicate(points) else points
         if (geometry.size <= 1) {
-            val hit = distanceSqToSegment(geometry.first().position.xy(), from, to) <= r * r + 1e-6f
+            val hit = distanceSqToSegment(geometry.first().xy(), from, to) <= r * r + 1e-6f
             return if (hit) Result(emptyList(), true) else Result(listOf(stroke), false)
         }
 
@@ -88,16 +88,16 @@ object EraserGeometry {
     ): Boolean {
         if (ring.isEmpty()) return false
         if (ring.size == 1) {
-            return distanceSqToSegment(ring[0].position.xy(), from, to) <= radius * radius + 1e-6f
+            return distanceSqToSegment(ring[0].xy(), from, to) <= radius * radius + 1e-6f
         }
         // Fill rings and hole rings are implicitly closed even when the stroke
         // flag is not set. Touching any boundary erases the fill atomically.
         val rings = ArrayList<List<Vec2>>(1 + holes.size)
-        rings.add(ring.map { it.position.xy() })
+        rings.add(ring.map { it.xy() })
         for (hole in holes) {
             val cleaned = dropClosingDuplicate(hole)
             if (cleaned.size >= 2) {
-                val polygon = cleaned.map { it.position.xy() }
+                val polygon = cleaned.map { it.xy() }
                 rings.add(polygon)
                 for (i in polygon.indices) {
                     val a = polygon[i]
@@ -140,8 +140,8 @@ object EraserGeometry {
             val a = points[i]
             val b = points[(i + 1) % n]
             val hit = clipSegmentToCapsule(
-                a.position.xy(),
-                b.position.xy(),
+                a.xy(),
+                b.xy(),
                 from,
                 to,
                 radius,
