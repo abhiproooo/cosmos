@@ -68,6 +68,8 @@ import com.abhiproooo.cosmos.core.StrokeClose
 import com.abhiproooo.cosmos.core.StrokeMode
 import com.abhiproooo.cosmos.core.StrokePoint
 import com.abhiproooo.cosmos.core.StrokeSimplifier
+import com.abhiproooo.cosmos.core.StrokeResampler
+import com.abhiproooo.cosmos.core.StrokePointSmoothing
 import com.abhiproooo.cosmos.core.Vec2
 import com.abhiproooo.cosmos.core.Vec3
 import com.abhiproooo.cosmos.core.WeldTopology
