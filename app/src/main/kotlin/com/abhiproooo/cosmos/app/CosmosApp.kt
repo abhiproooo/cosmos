@@ -8,7 +8,6 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.FileProvider
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.Slider
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -49,6 +48,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.abhiproooo.cosmos.app.ui.NumberField
 import com.abhiproooo.cosmos.app.ui.AboutDialog
 import com.abhiproooo.cosmos.app.ui.Blender
 import com.abhiproooo.cosmos.app.ui.DatablockHeader
@@ -69,7 +69,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import kotlin.math.floor
-import kotlin.math.roundToInt
 
 @Composable
 fun CosmosApp(state: EditorState) {
@@ -948,28 +947,18 @@ private fun EditPointBar(state: EditorState) {
                         EditBarButton("None", onClick = { state.clearPointSelection() })
                         EditBarButton("Delete", onClick = { state.deleteSelectedPoints() })
                         EditBarButton("Resample", onClick = { state.resampleEditStroke(resampleSpacing) })
-                        Slider(
+                        NumberField(
                             value = resampleSpacing,
-                            onValueChange = { resampleSpacing = it },
-                            valueRange = 1f..200f,
-                        )
-                        Text(
-                            text = "${resampleSpacing.roundToInt()}px",
-                            fontSize = 10.sp,
-                            color = Blender.textDim,
-                            modifier = Modifier.padding(horizontal = 2.dp).width(32.dp),
+                            onChange = { resampleSpacing = it },
+                            modifier = Modifier.width(60.dp),
+                            min = 1f, max = 200f, step = 1f, decimals = 0,
                         )
                         EditBarButton("Smooth", onClick = { state.smoothSelectedPoints(smoothStrength) })
-                        Slider(
+                        NumberField(
                             value = smoothStrength,
-                            onValueChange = { smoothStrength = it },
-                            valueRange = 0f..1f,
-                        )
-                        Text(
-                            text = "${(smoothStrength * 100).roundToInt()}%",
-                            fontSize = 10.sp,
-                            color = Blender.textDim,
-                            modifier = Modifier.padding(horizontal = 2.dp).width(32.dp),
+                            onChange = { smoothStrength = it },
+                            modifier = Modifier.width(60.dp),
+                            min = 0f, max = 1f, step = 0.05f, decimals = 2,
                         )
                         Text(
                             text = if (mode == EditSelectMode.SEGMENTS) "$pickedSegments" else "$pickedPoints",
