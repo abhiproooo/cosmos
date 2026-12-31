@@ -80,8 +80,8 @@ fun CosmosApp(state: EditorState) {
     var showSaveAs by remember { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
-    var resampleSpacing by remember { mutableStateOf(20f) }
-    var smoothStrength by remember { mutableStateOf(0.5f) }
+    var resampleSpacing = 20f
+    var smoothStrength = 0.5f
 
     fun saveProject(name: String, asNew: Boolean) {
         if (saving) return
