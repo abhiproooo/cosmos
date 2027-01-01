@@ -15,6 +15,12 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.abhiproooo.cosmos.core.AirbrushParticleAccumulator
+import com.abhiproooo.cosmos.core.CanvasPointerAction
+import com.abhiproooo.cosmos.core.CanvasPointerEvent
+import com.abhiproooo.cosmos.core.CanvasPointerRouter
+import com.abhiproooo.cosmos.core.CanvasPointerTool
+import com.abhiproooo.cosmos.core.CanvasToolAction
+import com.abhiproooo.cosmos.core.CanvasGestureAction
 import com.abhiproooo.cosmos.core.Mat4
 import com.abhiproooo.cosmos.core.MultiFingerTapGestureDetector
 import com.abhiproooo.cosmos.core.CurveStroke
@@ -44,12 +50,14 @@ import kotlin.math.sqrt
 class BrushCursorState {
     var x by mutableFloatStateOf(0f)
     var y by mutableFloatStateOf(0f)
+    var radiusPx by mutableFloatStateOf(0f)
     var visible by mutableStateOf(false)
     var previewToken by mutableIntStateOf(0)
 
-    fun show(screenX: Float, screenY: Float) {
+    fun show(screenX: Float, screenY: Float, radius: Float) {
         x = screenX
         y = screenY
+        radiusPx = radius
         visible = true
     }
 
@@ -142,11 +150,8 @@ class CanvasView(
         maxMovementPx = ViewConfiguration.get(context).scaledTouchSlop.toFloat(),
     )
 
-    /** Pointer currently driving a canvas tool, or -1 for the primary pointer. */
-    private var toolPointerId = -1
-
-    /** Stylus/eraser pointer id, used to keep palm pointers from cancelling a stroke. */
-    private var penPointerId = -1
+    /** Pure pointer ownership / palm / gesture state machine. */
+    private val pointerRouter = CanvasPointerRouter()
 
     /** True once the current touch sequence added a polyline point. */
     private var polylineAddedThisTouch = false
@@ -175,11 +180,9 @@ class CanvasView(
             // The second/third pointer already cancelled any pending tool work
             // when it landed. Reset all gesture ownership without committing.
             cancelPendingForGesture()
-            polylineAddedThisTouch = false
+            pointerRouter.reset()
             gesturing = false
             gestureLocked = false
-            toolPointerId = -1
-            penPointerId = -1
             brushCursor.hide()
             when (tapGesture) {
                 MultiFingerTapGestureDetector.Gesture.UNDO -> state.undoFromGesture()
@@ -189,159 +192,101 @@ class CanvasView(
             return true
         }
 
-        when (event.actionMasked) {
-            MotionEvent.ACTION_DOWN -> {
-                gesturing = false
-                gestureLocked = false
-                polylineAddedThisTouch = false
-                toolPointerId = event.getPointerId(0)
-                val stylus = isPenPointer(event, 0)
-                if (stylus) penPointerId = toolPointerId else penPointerId = -1
-                val sx = event.getX(0)
-                val sy = event.getY(0)
-                downScreenX = sx
-                downScreenY = sy
-                lastScreenX = sx
-                lastScreenY = sy
-                downWorld = camera.screenToWorld(sx, sy)
-                state.updateFillViewport(
-                    camera.screenToWorld(0f, 0f),
-                    camera.screenToWorld(surfaceWidth.toFloat(), surfaceHeight.toFloat()),
-                )
+        val route = pointerRouter.route(event.toCorePointerEvent(), state.stylusOnlyDrawing)
+        gesturing = route.gesturing
+        gestureLocked = route.gestureLocked
+        val explicitCancellation = event.actionMasked == MotionEvent.ACTION_CANCEL ||
+            (event.flags and MotionEvent.FLAG_CANCELED) != 0
 
-                if (state.stylusOnlyDrawing && !stylus) {
-                    // A finger is navigation-only in Stylus Only mode.
-                    toolPointerId = -1
-                    gesturing = true
-                    gestureLocked = false
-                    startGesture(event)
-                    brushCursor.hide()
+        // An explicit palm/system cancellation discards the pen interaction.
+        // An ordinary second finger uses the lighter gesture-interruption path.
+        if (route.tool == CanvasToolAction.CANCEL && explicitCancellation) {
+            cancelAllTouchInteractions()
+        } else if (route.tool == CanvasToolAction.CANCEL ||
+            route.gesture == CanvasGestureAction.CANCEL
+        ) {
+            cancelPendingForGesture()
+        }
+
+        when (route.tool) {
+            CanvasToolAction.BEGIN -> {
+                if (route.replaceExistingTool) cancelPendingForGesture()
+                if (route.resetAnchor) {
+                    downScreenX = route.toolX
+                    downScreenY = route.toolY
+                    lastScreenX = route.toolX
+                    lastScreenY = route.toolY
+                    downWorld = camera.screenToWorld(route.toolX, route.toolY)
+                    state.updateFillViewport(
+                        camera.screenToWorld(0f, 0f),
+                        camera.screenToWorld(surfaceWidth.toFloat(), surfaceHeight.toFloat()),
+                    )
+                }
+                if (route.temporaryEraser) {
+                    beginTemporaryEraser(event)
                 } else {
                     beginTool(event)
-                    updateBrushCursor(event)
                 }
+                updateBrushCursor(event, route.temporaryEraser)
             }
 
-            MotionEvent.ACTION_MOVE -> {
-                updateBrushCursor(event)
-                when {
-                    gestureLocked && gesturing -> updateGesture(event)
-                    gesturing -> updateGesture(event)
-                    else -> updateTool(event)
+            CanvasToolAction.UPDATE -> {
+                if (route.temporaryEraser) {
+                    updateTemporaryEraser(event)
+                } else {
+                    updateTool(event)
                 }
+                updateBrushCursor(event, route.temporaryEraser)
             }
 
-            MotionEvent.ACTION_POINTER_DOWN -> {
-                val index = event.actionIndex
-                val pointerId = event.getPointerId(index)
-                val stylus = isPenPointer(event, index)
-
-                if (state.stylusOnlyDrawing && !stylus && penPointerId != -1) {
-                    // A resting palm/finger while the pen is active must not
-                    // cancel or redirect the pen stroke.
-                    return true
-                }
-
-                if (state.stylusOnlyDrawing && stylus && penPointerId == -1) {
-                    // Pen touched after finger navigation started. Switch the
-                    // gesture into a real tool interaction.
-                    cancelPendingForGesture()
-                    gesturing = false
-                    gestureLocked = false
-                    penPointerId = pointerId
-                    toolPointerId = pointerId
-                    beginTool(event)
-                    updateBrushCursor(event)
-                    return true
-                }
-
-                if (!gestureLocked) {
-                    cancelPendingForGesture()
-                    gestureLocked = true
-                }
-                startGesture(event)
-            }
-
-            MotionEvent.ACTION_POINTER_UP -> {
-                val index = event.actionIndex
-                val pointerId = event.getPointerId(index)
-                val pointerCancelled =
-                    (event.flags and MotionEvent.FLAG_CANCELED) != 0
-
-                if (pointerId == penPointerId || pointerId == toolPointerId) {
+            CanvasToolAction.COMMIT -> {
+                if (route.temporaryEraser) {
+                    endTemporaryEraser(cancel = false)
+                } else {
                     endTool(event)
-                    if (pointerId == penPointerId) penPointerId = -1
-                    toolPointerId = -1
-                    brushCursor.hide()
-                    // Remaining palm/finger pointers do not own a new gesture.
-                    gesturing = false
-                    gestureLocked = false
-                } else if (state.stylusOnlyDrawing && penPointerId != -1) {
-                    // Palm/finger lift around an active pen: leave the pen
-                    // gesture and document state untouched.
-                } else if (event.pointerCount - 1 >= 2) {
-                    startGesture(event)
-                } else {
-                    gesturing = state.stylusOnlyDrawing &&
-                        event.pointerCount - 1 == 1 &&
-                        !pointerCancelled
-                    if (gesturing) startGesture(event)
                 }
-                // gestureLocked stays true for ordinary multi-touch so the
-                // remaining finger cannot resume the cancelled tool.
-            }
-
-            MotionEvent.ACTION_UP -> {
-                if (!gestureLocked && !gesturing) endTool(event)
-                polylineAddedThisTouch = false
-                gesturing = false
-                gestureLocked = false
-                toolPointerId = -1
-                penPointerId = -1
                 brushCursor.hide()
             }
 
-            MotionEvent.ACTION_CANCEL -> {
-                tapGestures.cancel()
-                cancelActiveStroke()
-                state.cancelEraseDrag()
-                lastEraseWorld = null
-                state.cancelSmoothBrush()
-                lastSmoothWorld = null
-                state.cancelCurve()
-                resetCurveInput()
-                state.cancelShapeTweak()
-                state.cancelInterpolation()
-                state.cancelPointEdit()
-                state.cancelObjectMove()
-                state.cancelTweakDrag()
-                state.marquee = null
-                marqueeScreen = ArrayList()
-                state.clearFillPreview()
-                lastFillPreview = null
-                state.cancelTransform()
-                state.endTweakDrag()
-                polylineAddedThisTouch = false
-                gesturing = false
-                gestureLocked = false
-                toolPointerId = -1
-                penPointerId = -1
+            CanvasToolAction.CANCEL -> {
+                // cancelPendingForGesture() above performs the document/state
+                // cleanup. A temporary eraser session still needs its drag state
+                // closed so it cannot commit later.
+                if (route.temporaryEraser) endTemporaryEraser(cancel = true)
                 brushCursor.hide()
             }
+
+            CanvasToolAction.NONE -> Unit
+        }
+
+        when (route.gesture) {
+            CanvasGestureAction.BEGIN -> startGesture(event)
+            CanvasGestureAction.UPDATE -> updateGesture(event)
+            CanvasGestureAction.END, CanvasGestureAction.CANCEL, CanvasGestureAction.NONE -> Unit
         }
         return true
     }
 
     override fun onHoverEvent(event: MotionEvent): Boolean {
-        if (state.activeTool != Tool.ERASE && state.activeTool != Tool.SMOOTH_BRUSH) {
+        val index = event.actionIndex.coerceIn(0, event.pointerCount - 1)
+        val eraserHover = event.isEraserTool(index)
+        val showBrush = state.activeTool == Tool.ERASE ||
+            state.activeTool == Tool.SMOOTH_BRUSH ||
+            eraserHover
+
+        if (!showBrush) {
             brushCursor.hide()
             return super.onHoverEvent(event)
         }
+
         when (event.actionMasked) {
             MotionEvent.ACTION_HOVER_ENTER, MotionEvent.ACTION_HOVER_MOVE -> {
-                if (isPenPointer(event, event.actionIndex)) {
-                    brushCursor.show(event.x, event.y)
+                val radius = when {
+                    eraserHover || state.activeTool == Tool.ERASE -> state.eraserSize
+                    state.activeTool == Tool.SMOOTH_BRUSH -> state.smoothBrushRadius
+                    else -> 0f
                 }
+                if (radius > 0f) brushCursor.show(event.getX(index), event.getY(index), radius)
             }
             MotionEvent.ACTION_HOVER_EXIT -> brushCursor.hide()
         }
@@ -351,7 +296,9 @@ class CanvasView(
     private fun feedTapGestureDetector(event: MotionEvent): MultiFingerTapGestureDetector.Gesture {
         // While a pen/stylus owns the interaction, finger contacts are palm
         // or navigation contacts and must not form undo/redo taps.
-        if (penPointerId != -1 && event.actionMasked != MotionEvent.ACTION_CANCEL) {
+        if (pointerRouter.penLikePointerId != null &&
+            event.actionMasked != MotionEvent.ACTION_CANCEL
+        ) {
             return MultiFingerTapGestureDetector.Gesture.NONE
         }
         return when (event.actionMasked) {
@@ -405,28 +352,94 @@ class CanvasView(
         }
     }
 
-    private fun isPenPointer(event: MotionEvent, index: Int): Boolean {
-        if (index !in 0 until event.pointerCount) return false
-        val tool = event.getToolType(index)
-        return tool == MotionEvent.TOOL_TYPE_STYLUS || tool == MotionEvent.TOOL_TYPE_ERASER
+    private fun MotionEvent.toCorePointerEvent(): CanvasPointerEvent {
+        val action = when (actionMasked) {
+            MotionEvent.ACTION_DOWN -> CanvasPointerAction.DOWN
+            MotionEvent.ACTION_POINTER_DOWN -> CanvasPointerAction.POINTER_DOWN
+            MotionEvent.ACTION_MOVE -> CanvasPointerAction.MOVE
+            MotionEvent.ACTION_POINTER_UP -> CanvasPointerAction.POINTER_UP
+            MotionEvent.ACTION_UP -> CanvasPointerAction.UP
+            MotionEvent.ACTION_CANCEL -> CanvasPointerAction.CANCEL
+            else -> CanvasPointerAction.MOVE
+        }
+        val pointers = ArrayList<com.abhiproooo.cosmos.core.CanvasPointer>(pointerCount)
+        for (i in 0 until pointerCount) {
+            pointers.add(
+                com.abhiproooo.cosmos.core.CanvasPointer(
+                    id = getPointerId(i),
+                    x = getX(i),
+                    y = getY(i),
+                    tool = when (getToolType(i)) {
+                        MotionEvent.TOOL_TYPE_FINGER -> CanvasPointerTool.FINGER
+                        MotionEvent.TOOL_TYPE_STYLUS -> CanvasPointerTool.STYLUS
+                        MotionEvent.TOOL_TYPE_ERASER -> CanvasPointerTool.ERASER
+                        MotionEvent.TOOL_TYPE_MOUSE -> CanvasPointerTool.MOUSE
+                        else -> CanvasPointerTool.UNKNOWN
+                    },
+                ),
+            )
+        }
+        val actionPointerId = when (actionMasked) {
+            MotionEvent.ACTION_DOWN,
+            MotionEvent.ACTION_POINTER_DOWN,
+            MotionEvent.ACTION_UP,
+            MotionEvent.ACTION_POINTER_UP,
+            -> getPointerId(actionIndex)
+            else -> null
+        }
+        return CanvasPointerEvent(
+            action = action,
+            pointers = pointers,
+            actionPointerId = actionPointerId,
+            canceled = actionMasked == MotionEvent.ACTION_CANCEL ||
+                (flags and MotionEvent.FLAG_CANCELED) != 0,
+        )
     }
 
+    private fun MotionEvent.isEraserTool(index: Int): Boolean =
+        index in 0 until pointerCount && getToolType(index) == MotionEvent.TOOL_TYPE_ERASER
+
     private fun activeToolPointerIndex(event: MotionEvent): Int {
-        var index = event.findPointerIndex(toolPointerId)
-        if (index < 0) index = event.findPointerIndex(penPointerId)
+        val id = pointerRouter.toolPointerId ?: pointerRouter.penLikePointerId
+        var index = if (id != null) event.findPointerIndex(id) else -1
         if (index < 0) index = 0
         return index.coerceIn(0, event.pointerCount - 1)
     }
 
-    private fun updateBrushCursor(event: MotionEvent) {
-        if (state.activeTool != Tool.ERASE && state.activeTool != Tool.SMOOTH_BRUSH ||
-            (toolPointerId == -1 && penPointerId == -1)
-        ) {
+    private fun updateBrushCursor(event: MotionEvent, temporaryEraser: Boolean = false) {
+        val eraserActive = state.activeTool == Tool.ERASE ||
+            temporaryEraser ||
+            pointerRouter.eraserPointerId != null
+        val smoothActive = state.activeTool == Tool.SMOOTH_BRUSH
+        if ((!eraserActive && !smoothActive) || pointerRouter.toolPointerId == null) {
             brushCursor.hide()
             return
         }
         val index = activeToolPointerIndex(event)
-        brushCursor.show(event.getX(index), event.getY(index))
+        val radius = if (eraserActive) state.eraserSize else state.smoothBrushRadius
+        brushCursor.show(event.getX(index), event.getY(index), radius)
+    }
+
+    private fun beginTemporaryEraser(event: MotionEvent) {
+        lastEraseWorld = null
+        if (!state.beginEraseDrag()) return
+        val index = activeToolPointerIndex(event)
+        val world = camera.screenToWorld(event.getX(index), event.getY(index))
+        lastEraseWorld = world
+        state.eraseAt(world, world, eraseRadius())
+    }
+
+    private fun updateTemporaryEraser(event: MotionEvent) {
+        val from = lastEraseWorld ?: return
+        val index = activeToolPointerIndex(event)
+        val world = camera.screenToWorld(event.getX(index), event.getY(index))
+        state.eraseAt(from, world, eraseRadius())
+        lastEraseWorld = world
+    }
+
+    private fun endTemporaryEraser(cancel: Boolean) {
+        if (cancel) state.cancelEraseDrag() else state.endEraseDrag()
+        lastEraseWorld = null
     }
 
     /**
@@ -462,8 +475,6 @@ class CanvasView(
         cancelActiveStroke()
         state.marquee = null
         marqueeScreen.clear()
-        toolPointerId = -1
-        penPointerId = -1
         brushCursor.hide()
         when {
             state.shapeTweak != null -> refreshShapeTweakPreview()
@@ -471,6 +482,30 @@ class CanvasView(
             polylinePoints.isNotEmpty() -> updatePolylinePreview()
             else -> activeStroke = null
         }
+    }
+
+    /** Full cleanup for ACTION_CANCEL or FLAG_CANCELED pen/eraser contacts. */
+    private fun cancelAllTouchInteractions() {
+        cancelActiveStroke()
+        state.cancelEraseDrag()
+        lastEraseWorld = null
+        state.cancelSmoothBrush()
+        lastSmoothWorld = null
+        state.cancelCurve()
+        resetCurveInput()
+        state.cancelShapeTweak()
+        state.cancelInterpolation()
+        state.cancelPointEdit()
+        state.cancelObjectMove()
+        state.cancelTweakDrag()
+        state.marquee = null
+        marqueeScreen = ArrayList()
+        state.clearFillPreview()
+        lastFillPreview = null
+        state.cancelTransform()
+        state.endTweakDrag()
+        polylineAddedThisTouch = false
+        brushCursor.hide()
     }
 
     /**

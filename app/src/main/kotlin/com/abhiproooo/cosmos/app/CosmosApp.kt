@@ -544,16 +544,15 @@ private fun BrushCursorOverlay(state: EditorState, canvasView: CanvasView) {
         }
     }
 
-    if (tool != Tool.ERASE && tool != Tool.SMOOTH_BRUSH) return
-
-    val radiusPx = when (tool) {
+    val previewRadiusPx = when (tool) {
         Tool.ERASE -> state.eraserSize
         Tool.SMOOTH_BRUSH -> state.smoothBrushRadius
         else -> 0f
     }.coerceAtLeast(1f)
 
     Canvas(modifier = Modifier.fillMaxSize()) {
-        fun drawOutline(center: Offset, alpha: Float) {
+        fun drawOutline(center: Offset, radiusPx: Float, alpha: Float) {
+            if (radiusPx <= 0f) return
             // Dark underlay keeps the thin light ring visible on both dark and
             // light artwork; both strokes are centred on the exact radius.
             drawCircle(
@@ -570,11 +569,17 @@ private fun BrushCursorOverlay(state: EditorState, canvasView: CanvasView) {
             )
         }
 
-        if (cursor.visible) {
-            drawOutline(Offset(cursor.x, cursor.y), 1f)
+        // cursor.radiusPx also covers a temporary eraser-end touch while the
+        // previously selected tool remains active in the toolbar.
+        if (cursor.visible && cursor.radiusPx > 0f) {
+            drawOutline(Offset(cursor.x, cursor.y), cursor.radiusPx, 1f)
         }
-        if (previewVisible) {
-            drawOutline(Offset(size.width * 0.5f, size.height * 0.5f), 0.95f)
+        if (previewVisible && (tool == Tool.ERASE || tool == Tool.SMOOTH_BRUSH)) {
+            drawOutline(
+                Offset(size.width * 0.5f, size.height * 0.5f),
+                previewRadiusPx,
+                0.95f,
+            )
         }
     }
 }
