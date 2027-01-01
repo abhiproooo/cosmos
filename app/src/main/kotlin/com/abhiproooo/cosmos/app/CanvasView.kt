@@ -8,8 +8,15 @@ import android.opengl.GLSurfaceView
 import android.os.Handler
 import android.os.Looper
 import android.view.MotionEvent
+import android.view.ViewConfiguration
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import com.abhiproooo.cosmos.core.AirbrushParticleAccumulator
 import com.abhiproooo.cosmos.core.Mat4
+import com.abhiproooo.cosmos.core.MultiFingerTapGestureDetector
 import com.abhiproooo.cosmos.core.CurveStroke
 import com.abhiproooo.cosmos.core.Stroke
 import com.abhiproooo.cosmos.core.StrokeClose
@@ -32,6 +39,28 @@ import kotlin.math.min
 import kotlin.math.sin
 import kotlin.random.Random
 import kotlin.math.sqrt
+
+/** Observable screen-space position for the Eraser/Smooth Brush outline. */
+class BrushCursorState {
+    var x by mutableFloatStateOf(0f)
+    var y by mutableFloatStateOf(0f)
+    var visible by mutableStateOf(false)
+    var previewToken by mutableIntStateOf(0)
+
+    fun show(screenX: Float, screenY: Float) {
+        x = screenX
+        y = screenY
+        visible = true
+    }
+
+    fun hide() {
+        visible = false
+    }
+
+    fun pulsePreview() {
+        previewToken++
+    }
+}
 
 /**
  * Canvas surface. One finger runs the active tool; two fingers pan and zoom.
@@ -89,6 +118,11 @@ class CanvasView(
     private var lastCentroidX = 0f
     private var lastCentroidY = 0f
     private var lastSpan = 0f
+    private var gestureTravelPx = 0f
+    private var gestureSlopReached = false
+    private val gestureTouchSlopPx by lazy {
+        ViewConfiguration.get(context).scaledTouchSlop.toFloat()
+    }
     private var lastFillPreview: Vec2? = null
 
     /** Free loop fill: points captured while dragging with the Fill tool. */
@@ -99,6 +133,20 @@ class CanvasView(
 
     /** Previous smooth-brush position; null when no smooth drag is active. */
     private var lastSmoothWorld: Vec2? = null
+
+    /** Screen-space cursor outline state observed by the Compose overlay. */
+    val brushCursor = BrushCursorState()
+
+    /** Two-finger undo / three-finger redo detector. */
+    private val tapGestures = MultiFingerTapGestureDetector(
+        maxMovementPx = ViewConfiguration.get(context).scaledTouchSlop.toFloat(),
+    )
+
+    /** Pointer currently driving a canvas tool, or -1 for the primary pointer. */
+    private var toolPointerId = -1
+
+    /** Stylus/eraser pointer id, used to keep palm pointers from cancelling a stroke. */
+    private var penPointerId = -1
 
     /** True once the current touch sequence added a polyline point. */
     private var polylineAddedThisTouch = false
@@ -122,32 +170,91 @@ class CanvasView(
     // --------------------------------------------------------------- input
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
+        val tapGesture = feedTapGestureDetector(event)
+        if (tapGesture != MultiFingerTapGestureDetector.Gesture.NONE) {
+            // The second/third pointer already cancelled any pending tool work
+            // when it landed. Reset all gesture ownership without committing.
+            cancelPendingForGesture()
+            polylineAddedThisTouch = false
+            gesturing = false
+            gestureLocked = false
+            toolPointerId = -1
+            penPointerId = -1
+            brushCursor.hide()
+            when (tapGesture) {
+                MultiFingerTapGestureDetector.Gesture.UNDO -> state.undoFromGesture()
+                MultiFingerTapGestureDetector.Gesture.REDO -> state.redoFromGesture()
+                MultiFingerTapGestureDetector.Gesture.NONE -> Unit
+            }
+            return true
+        }
+
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 gesturing = false
                 gestureLocked = false
                 polylineAddedThisTouch = false
-                downScreenX = event.x
-                downScreenY = event.y
-                lastScreenX = event.x
-                lastScreenY = event.y
-                downWorld = camera.screenToWorld(event.x, event.y)
+                toolPointerId = event.getPointerId(0)
+                val stylus = isPenPointer(event, 0)
+                if (stylus) penPointerId = toolPointerId else penPointerId = -1
+                val sx = event.getX(0)
+                val sy = event.getY(0)
+                downScreenX = sx
+                downScreenY = sy
+                lastScreenX = sx
+                lastScreenY = sy
+                downWorld = camera.screenToWorld(sx, sy)
                 state.updateFillViewport(
                     camera.screenToWorld(0f, 0f),
                     camera.screenToWorld(surfaceWidth.toFloat(), surfaceHeight.toFloat()),
                 )
-                beginTool(event)
+
+                if (state.stylusOnlyDrawing && !stylus) {
+                    // A finger is navigation-only in Stylus Only mode.
+                    toolPointerId = -1
+                    gesturing = true
+                    gestureLocked = false
+                    startGesture(event)
+                    brushCursor.hide()
+                } else {
+                    beginTool(event)
+                    updateBrushCursor(event)
+                }
             }
 
             MotionEvent.ACTION_MOVE -> {
+                updateBrushCursor(event)
                 when {
-                    gestureLocked -> if (event.pointerCount >= 2 && gesturing) updateGesture(event)
+                    gestureLocked && gesturing -> updateGesture(event)
                     gesturing -> updateGesture(event)
                     else -> updateTool(event)
                 }
             }
 
             MotionEvent.ACTION_POINTER_DOWN -> {
+                val index = event.actionIndex
+                val pointerId = event.getPointerId(index)
+                val stylus = isPenPointer(event, index)
+
+                if (state.stylusOnlyDrawing && !stylus && penPointerId != -1) {
+                    // A resting palm/finger while the pen is active must not
+                    // cancel or redirect the pen stroke.
+                    return true
+                }
+
+                if (state.stylusOnlyDrawing && stylus && penPointerId == -1) {
+                    // Pen touched after finger navigation started. Switch the
+                    // gesture into a real tool interaction.
+                    cancelPendingForGesture()
+                    gesturing = false
+                    gestureLocked = false
+                    penPointerId = pointerId
+                    toolPointerId = pointerId
+                    beginTool(event)
+                    updateBrushCursor(event)
+                    return true
+                }
+
                 if (!gestureLocked) {
                     cancelPendingForGesture()
                     gestureLocked = true
@@ -156,13 +263,32 @@ class CanvasView(
             }
 
             MotionEvent.ACTION_POINTER_UP -> {
-                if (event.pointerCount - 1 >= 2) {
+                val index = event.actionIndex
+                val pointerId = event.getPointerId(index)
+                val pointerCancelled =
+                    (event.flags and MotionEvent.FLAG_CANCELED) != 0
+
+                if (pointerId == penPointerId || pointerId == toolPointerId) {
+                    endTool(event)
+                    if (pointerId == penPointerId) penPointerId = -1
+                    toolPointerId = -1
+                    brushCursor.hide()
+                    // Remaining palm/finger pointers do not own a new gesture.
+                    gesturing = false
+                    gestureLocked = false
+                } else if (state.stylusOnlyDrawing && penPointerId != -1) {
+                    // Palm/finger lift around an active pen: leave the pen
+                    // gesture and document state untouched.
+                } else if (event.pointerCount - 1 >= 2) {
                     startGesture(event)
                 } else {
-                    gesturing = false
+                    gesturing = state.stylusOnlyDrawing &&
+                        event.pointerCount - 1 == 1 &&
+                        !pointerCancelled
+                    if (gesturing) startGesture(event)
                 }
-                // gestureLocked stays true so the remaining finger cannot
-                // resume the tool; only the final ACTION_UP ends the gesture.
+                // gestureLocked stays true for ordinary multi-touch so the
+                // remaining finger cannot resume the cancelled tool.
             }
 
             MotionEvent.ACTION_UP -> {
@@ -170,9 +296,13 @@ class CanvasView(
                 polylineAddedThisTouch = false
                 gesturing = false
                 gestureLocked = false
+                toolPointerId = -1
+                penPointerId = -1
+                brushCursor.hide()
             }
 
             MotionEvent.ACTION_CANCEL -> {
+                tapGestures.cancel()
                 cancelActiveStroke()
                 state.cancelEraseDrag()
                 lastEraseWorld = null
@@ -194,9 +324,109 @@ class CanvasView(
                 polylineAddedThisTouch = false
                 gesturing = false
                 gestureLocked = false
+                toolPointerId = -1
+                penPointerId = -1
+                brushCursor.hide()
             }
         }
         return true
+    }
+
+    override fun onHoverEvent(event: MotionEvent): Boolean {
+        if (state.activeTool != Tool.ERASE && state.activeTool != Tool.SMOOTH_BRUSH) {
+            brushCursor.hide()
+            return super.onHoverEvent(event)
+        }
+        when (event.actionMasked) {
+            MotionEvent.ACTION_HOVER_ENTER, MotionEvent.ACTION_HOVER_MOVE -> {
+                if (isPenPointer(event, event.actionIndex)) {
+                    brushCursor.show(event.x, event.y)
+                }
+            }
+            MotionEvent.ACTION_HOVER_EXIT -> brushCursor.hide()
+        }
+        return true
+    }
+
+    private fun feedTapGestureDetector(event: MotionEvent): MultiFingerTapGestureDetector.Gesture {
+        // While a pen/stylus owns the interaction, finger contacts are palm
+        // or navigation contacts and must not form undo/redo taps.
+        if (penPointerId != -1 && event.actionMasked != MotionEvent.ACTION_CANCEL) {
+            return MultiFingerTapGestureDetector.Gesture.NONE
+        }
+        return when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
+                val index = event.actionIndex
+                if (event.getToolType(index) == MotionEvent.TOOL_TYPE_FINGER) {
+                    tapGestures.onPointerDown(
+                        event.getPointerId(index),
+                        event.getX(index),
+                        event.getY(index),
+                        event.eventTime,
+                    )
+                }
+                MultiFingerTapGestureDetector.Gesture.NONE
+            }
+
+            MotionEvent.ACTION_MOVE -> {
+                for (i in 0 until event.pointerCount) {
+                    if (event.getToolType(i) == MotionEvent.TOOL_TYPE_FINGER) {
+                        tapGestures.onPointerMove(
+                            event.getPointerId(i),
+                            event.getX(i),
+                            event.getY(i),
+                        )
+                    }
+                }
+                MultiFingerTapGestureDetector.Gesture.NONE
+            }
+
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> {
+                val index = event.actionIndex
+                if (event.getToolType(index) == MotionEvent.TOOL_TYPE_FINGER) {
+                    val id = event.getPointerId(index)
+                    if ((event.flags and MotionEvent.FLAG_CANCELED) != 0) {
+                        tapGestures.cancel(id)
+                        MultiFingerTapGestureDetector.Gesture.NONE
+                    } else {
+                        tapGestures.onPointerUp(id, event.eventTime)
+                    }
+                } else {
+                    MultiFingerTapGestureDetector.Gesture.NONE
+                }
+            }
+
+            MotionEvent.ACTION_CANCEL -> {
+                tapGestures.cancel()
+                MultiFingerTapGestureDetector.Gesture.NONE
+            }
+
+            else -> MultiFingerTapGestureDetector.Gesture.NONE
+        }
+    }
+
+    private fun isPenPointer(event: MotionEvent, index: Int): Boolean {
+        if (index !in 0 until event.pointerCount) return false
+        val tool = event.getToolType(index)
+        return tool == MotionEvent.TOOL_TYPE_STYLUS || tool == MotionEvent.TOOL_TYPE_ERASER
+    }
+
+    private fun activeToolPointerIndex(event: MotionEvent): Int {
+        var index = event.findPointerIndex(toolPointerId)
+        if (index < 0) index = event.findPointerIndex(penPointerId)
+        if (index < 0) index = 0
+        return index.coerceIn(0, event.pointerCount - 1)
+    }
+
+    private fun updateBrushCursor(event: MotionEvent) {
+        if (state.activeTool != Tool.ERASE && state.activeTool != Tool.SMOOTH_BRUSH ||
+            (toolPointerId == -1 && penPointerId == -1)
+        ) {
+            brushCursor.hide()
+            return
+        }
+        val index = activeToolPointerIndex(event)
+        brushCursor.show(event.getX(index), event.getY(index))
     }
 
     /**
@@ -232,6 +462,9 @@ class CanvasView(
         cancelActiveStroke()
         state.marquee = null
         marqueeScreen.clear()
+        toolPointerId = -1
+        penPointerId = -1
+        brushCursor.hide()
         when {
             state.shapeTweak != null -> refreshShapeTweakPreview()
             state.curve.hasCurve -> refreshCurvePreview()
@@ -315,7 +548,8 @@ class CanvasView(
         // confirmed or cancelled shape before the tool builds a new one.
         if (state.shapeTweak == null && !state.curve.hasCurve) activeStroke = null
 
-        val world = camera.screenToWorld(event.x, event.y)
+        val pointerIndex = activeToolPointerIndex(event)
+        val world = camera.screenToWorld(event.getX(pointerIndex), event.getY(pointerIndex))
         val layer = state.activeLayer()
         if (layer?.isReference == true &&
             state.activeTool != Tool.CURSOR &&
@@ -339,7 +573,7 @@ class CanvasView(
                 lastSmoothWorld = null
                 if (state.beginSmoothDrag()) {
                     lastSmoothWorld = world
-                    state.dragSmooth(world, world)
+                    state.dragSmooth(world, world, smoothRadiusWorld())
                 }
             }
             Tool.FILL -> {
@@ -420,9 +654,12 @@ class CanvasView(
     }
 
     private fun updateTool(event: MotionEvent) {
-        val world = camera.screenToWorld(event.x, event.y)
-        lastScreenX = event.x
-        lastScreenY = event.y
+        val pointerIndex = activeToolPointerIndex(event)
+        val screenX = event.getX(pointerIndex)
+        val screenY = event.getY(pointerIndex)
+        val world = camera.screenToWorld(screenX, screenY)
+        lastScreenX = screenX
+        lastScreenY = screenY
         when (state.activeTool) {
             Tool.BRUSH -> appendFreehand(event)
             Tool.SHAPE_CURVE -> updateCurveInput(event, world)
@@ -436,7 +673,7 @@ class CanvasView(
             Tool.SMOOTH_BRUSH -> {
                 val from = lastSmoothWorld
                 if (from != null) {
-                    state.dragSmooth(from, world)
+                    state.dragSmooth(from, world, smoothRadiusWorld())
                     lastSmoothWorld = world
                 }
             }
@@ -490,9 +727,12 @@ class CanvasView(
     }
 
     private fun endTool(event: MotionEvent) {
-        lastScreenX = event.x
-        lastScreenY = event.y
-        val world = camera.screenToWorld(event.x, event.y)
+        val pointerIndex = activeToolPointerIndex(event)
+        val screenX = event.getX(pointerIndex)
+        val screenY = event.getY(pointerIndex)
+        lastScreenX = screenX
+        lastScreenY = screenY
+        val world = camera.screenToWorld(screenX, screenY)
         when (state.activeTool) {
             Tool.BRUSH -> commitFreehand()
             Tool.SHAPE_CURVE -> endCurveInput(world)
@@ -725,14 +965,19 @@ class CanvasView(
     }
 
     private fun appendFreehand(event: MotionEvent) {
+        val pointerIndex = activeToolPointerIndex(event)
         for (h in 0 until event.historySize) {
             addFreehandSample(
-                event.getHistoricalX(0, h),
-                event.getHistoricalY(0, h),
-                event.getHistoricalPressure(0, h),
+                event.getHistoricalX(pointerIndex, h),
+                event.getHistoricalY(pointerIndex, h),
+                event.getHistoricalPressure(pointerIndex, h),
             )
         }
-        addFreehandSample(event.x, event.y, event.getPressure(0))
+        addFreehandSample(
+            event.getX(pointerIndex),
+            event.getY(pointerIndex),
+            event.getPressure(pointerIndex),
+        )
     }
 
     private fun addFreehandSample(screenX: Float, screenY: Float, pressure: Float) {
@@ -885,7 +1130,8 @@ class CanvasView(
         val particleCount = airbrushAccumulator.emit(flow, dt / 1000f)
         if (particleCount <= 0) return
 
-        val world = camera.screenToWorld(event.x, event.y)
+        val pointerIndex = activeToolPointerIndex(event)
+        val world = camera.screenToWorld(event.getX(pointerIndex), event.getY(pointerIndex))
         val radius = state.airbrushRadius
         val material = state.activeMaterial() ?: return
         val slot = state.airbrushMaterialSlot()
@@ -898,7 +1144,11 @@ class CanvasView(
             val dist = kotlin.math.sqrt(random.nextFloat()) * radius
             val px = world.x + kotlin.math.cos(angle).toFloat() * dist
             val py = world.y + kotlin.math.sin(angle).toFloat() * dist
-            val pressure = if (state.pressureEnabled) event.pressure.coerceIn(0f, 1f) else 1f
+            val pressure = if (state.pressureEnabled) {
+                event.getPressure(pointerIndex).coerceIn(0f, 1f)
+            } else {
+                1f
+            }
             strokes.add(
                 Stroke(
                     id = state.newStrokeId(),
@@ -1127,21 +1377,38 @@ class CanvasView(
         lastCentroidX = centroidX(event, skip)
         lastCentroidY = centroidY(event, skip)
         lastSpan = span(event, skip)
+        gestureTravelPx = 0f
+        gestureSlopReached = false
     }
 
     private fun updateGesture(event: MotionEvent) {
         val cx = centroidX(event)
         val cy = centroidY(event)
         val s = span(event)
-
-        if (lastSpan > 1f && s > 1f) {
-            camera.zoomBy(s / lastSpan, cx, cy)
-        }
-        camera.panBy(cx - lastCentroidX, cy - lastCentroidY)
+        val dx = cx - lastCentroidX
+        val dy = cy - lastCentroidY
+        val oldSpan = lastSpan
+        val spanDelta = abs(s - oldSpan)
 
         lastCentroidX = cx
         lastCentroidY = cy
         lastSpan = s
+
+        // Treat the first few pixels as tap slop so a two/three-finger tap does
+        // not pan or zoom the canvas before it is recognized as a tap.
+        if (!gestureSlopReached) {
+            gestureTravelPx += sqrt(dx * dx + dy * dy)
+            if (gestureTravelPx < gestureTouchSlopPx && spanDelta < gestureTouchSlopPx) {
+                return
+            }
+            gestureSlopReached = true
+            return
+        }
+
+        if (oldSpan > 1f && s > 1f) {
+            camera.zoomBy(s / oldSpan, cx, cy)
+        }
+        camera.panBy(dx, dy)
         syncViewCenter()
     }
 
@@ -1182,7 +1449,11 @@ class CanvasView(
         return sum / count
     }
 
-    private fun eraseRadius(): Float = max(state.brushSize * 0.9f, 5f)
+    /** Eraser setting is screen pixels; geometry works in world units. */
+    private fun eraseRadius(): Float = state.eraserSize / camera.zoom
+
+    /** Smooth Brush setting is screen pixels; geometry works in world units. */
+    private fun smoothRadiusWorld(): Float = state.smoothBrushRadius / camera.zoom
 
     private fun cancelActiveStroke() {
         activeStroke = null

@@ -1750,6 +1750,15 @@ private fun BrushTab(state: EditorState) {
         )
     }
     CheckRow("Pressure", state.pressureEnabled) { state.pressureEnabled = !state.pressureEnabled }
+    CheckRow("Stylus Only", state.stylusOnlyDrawing) {
+        state.stylusOnlyDrawing = !state.stylusOnlyDrawing
+    }
+    Text(
+        text = "When on, fingers only pan and zoom. Stylus and eraser-end input draw and edit; palm touches are ignored.",
+        fontSize = 9.sp,
+        color = Blender.textFaint,
+        modifier = Modifier.padding(top = 2.dp, bottom = 6.dp),
+    )
     PropertyRow("Stroke Mode") {
         ChoiceField(
             value = when (state.strokeMode) {
@@ -2037,6 +2046,27 @@ private fun ToolTab(state: EditorState) {
             )
         }
 
+        Tool.ERASE -> {
+            PropertyRow("Size") {
+                NumberField(
+                    value = state.eraserSize,
+                    onChange = { state.eraserSize = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    min = 1f,
+                    max = 240f,
+                    step = 1f,
+                    decimals = 0,
+                    suffix = " px",
+                )
+            }
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = "Eraser radius in screen pixels. The circle on the canvas shows the exact capsule radius at the current zoom; the size is saved between sessions.",
+                fontSize = 10.sp,
+                color = Blender.textFaint,
+            )
+        }
+
         Tool.CARVER -> {
             CheckRow("Active Layer", state.carverActiveLayerOnly) {
                 state.carverActiveLayerOnly = !state.carverActiveLayerOnly
@@ -2103,7 +2133,7 @@ private fun ToolTab(state: EditorState) {
                     onChange = { state.smoothBrushRadius = it },
                     modifier = Modifier.fillMaxWidth(),
                     min = 5f,
-                    max = 200f,
+                    max = 240f,
                     step = 1f,
                     decimals = 0,
                     suffix = " px",
@@ -2122,7 +2152,7 @@ private fun ToolTab(state: EditorState) {
             }
             Spacer(modifier = Modifier.height(4.dp))
             Text(
-                text = "Drag over strokes to move points toward the average of their neighbours. Stronger at the brush centre. Open endpoints stay fixed.",
+                text = "Radius is in screen pixels and the canvas ring shows the exact affected radius at the current zoom. Drag over strokes to move points toward the average of their neighbours; stronger at the brush centre. Open endpoints stay fixed.",
                 fontSize = 10.sp,
                 color = Blender.textFaint,
             )

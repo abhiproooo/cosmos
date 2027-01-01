@@ -26,7 +26,8 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             CosmosTheme {
-                val state = remember { EditorState() }
+                val preferences = remember { AppPreferences(this) }
+                val state = remember { EditorState(preferences) }
                 Surface(
                     modifier = Modifier.fillMaxSize(),
                     color = com.abhiproooo.cosmos.app.ui.Blender.window,

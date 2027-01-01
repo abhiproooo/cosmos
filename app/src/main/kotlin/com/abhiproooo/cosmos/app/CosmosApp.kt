@@ -257,6 +257,7 @@ fun CosmosApp(state: EditorState) {
                 TransformBoxOverlay(state, canvasView::worldToScreen)
                 ObjectBoxOverlay(state, canvasView::worldToScreen)
                 PointEditOverlay(state, canvasView::worldToScreen)
+                BrushCursorOverlay(state, canvasView)
                 CurveOverlay(state, canvasView::worldToScreen)
                 ShapeTweakOverlay(state, canvasView::worldToScreen)
                 CurveBar(state, canvasView)
@@ -526,6 +527,54 @@ private fun ObjectBoxOverlay(state: EditorState, worldToScreen: (Vec2) -> Vec2) 
         for (c in listOf(Offset(left, top), Offset(right, top), Offset(left, bottom), Offset(right, bottom))) {
             drawCircle(Blender.window, radius = grip + 1.dp.toPx(), center = c)
             drawCircle(Blender.accentText, radius = grip, center = c)
+        }
+    }
+}
+
+@Composable
+private fun BrushCursorOverlay(state: EditorState, canvasView: CanvasView) {
+    val tool = state.activeTool
+    val cursor = canvasView.brushCursor
+    var previewVisible by remember { mutableStateOf(false) }
+    LaunchedEffect(state.brushSizePreviewToken) {
+        if (state.brushSizePreviewToken > 0) {
+            previewVisible = true
+            delay(850)
+            previewVisible = false
+        }
+    }
+
+    if (tool != Tool.ERASE && tool != Tool.SMOOTH_BRUSH) return
+
+    val radiusPx = when (tool) {
+        Tool.ERASE -> state.eraserSize
+        Tool.SMOOTH_BRUSH -> state.smoothBrushRadius
+        else -> 0f
+    }.coerceAtLeast(1f)
+
+    Canvas(modifier = Modifier.fillMaxSize()) {
+        fun drawOutline(center: Offset, alpha: Float) {
+            // Dark underlay keeps the thin light ring visible on both dark and
+            // light artwork; both strokes are centred on the exact radius.
+            drawCircle(
+                color = Color.Black.copy(alpha = 0.38f * alpha),
+                radius = radiusPx,
+                center = center,
+                style = Stroke(width = 3.2.dp.toPx()),
+            )
+            drawCircle(
+                color = Color.White.copy(alpha = 0.92f * alpha),
+                radius = radiusPx,
+                center = center,
+                style = Stroke(width = 1.25.dp.toPx()),
+            )
+        }
+
+        if (cursor.visible) {
+            drawOutline(Offset(cursor.x, cursor.y), 1f)
+        }
+        if (previewVisible) {
+            drawOutline(Offset(size.width * 0.5f, size.height * 0.5f), 0.95f)
         }
     }
 }

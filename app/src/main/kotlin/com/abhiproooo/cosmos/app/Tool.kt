@@ -42,7 +42,7 @@ enum class Tool(val label: String) {
 
     /** Tools with their own settings section in the Tool properties tab. */
     val hasToolSettings: Boolean
-        get() = this == TRIM || this == CARVER || this == SMOOTH_BRUSH ||
+        get() = this == ERASE || this == TRIM || this == CARVER || this == SMOOTH_BRUSH ||
             this == INTERPOLATE || this == SHAPE_BOX || this == SHAPE_CIRCLE ||
             this == SHAPE_LINE || this == SHAPE_POLYLINE || this == SHAPE_CURVE
 

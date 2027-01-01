@@ -103,7 +103,9 @@ data class BrushPreset(
  * [revision] is bumped on every document change so Compose can observe the
  * otherwise immutable document without diffing it.
  */
-class EditorState {
+class EditorState(
+    private val preferences: AppPreferences? = null,
+) {
 
     var document by mutableStateOf(Document())
         private set
@@ -184,6 +186,34 @@ class EditorState {
 
     /** Stroke width in world units (px at zoom 1). */
     var brushSize by mutableFloatStateOf(6f)
+
+    private val eraserSizeState = mutableFloatStateOf(preferences?.eraserSize ?: 16f)
+
+    /** Eraser capsule radius in screen pixels at zoom 1; CanvasView converts by zoom. */
+    var eraserSize: Float
+        get() = eraserSizeState.floatValue
+        set(value) {
+            val clamped = value.coerceIn(1f, 240f)
+            eraserSizeState.floatValue = clamped
+            preferences?.eraserSize = clamped
+            brushSizePreviewTokenState.intValue++
+        }
+
+    private val stylusOnlyState = mutableStateOf(preferences?.stylusOnlyDrawing ?: false)
+
+    /** When enabled, finger input navigates; only stylus/eraser pointers edit. */
+    var stylusOnlyDrawing: Boolean
+        get() = stylusOnlyState.value
+        set(value) {
+            stylusOnlyState.value = value
+            preferences?.stylusOnlyDrawing = value
+        }
+
+    private val brushSizePreviewTokenState = mutableIntStateOf(0)
+
+    /** Increments when a canvas brush radius changes so the view can flash its outline. */
+    val brushSizePreviewToken: Int
+        get() = brushSizePreviewTokenState.intValue
 
     /** Minimum distance between samples as a % of brush size (0 = every sample). */
     var brushSpacing by mutableFloatStateOf(0f)
@@ -414,8 +444,15 @@ class EditorState {
 
     // ------------------------------------------------------- smooth brush
 
-    /** Radius of the smooth brush in world units. */
-    var smoothBrushRadius by mutableFloatStateOf(40f)
+    private val smoothBrushRadiusState = mutableFloatStateOf(40f)
+
+    /** Radius of the smooth brush in screen pixels at zoom 1. */
+    var smoothBrushRadius: Float
+        get() = smoothBrushRadiusState.floatValue
+        set(value) {
+            smoothBrushRadiusState.floatValue = value.coerceIn(5f, 240f)
+            brushSizePreviewTokenState.intValue++
+        }
 
     /** Strength of the smooth brush (0..1). */
     var smoothBrushStrength by mutableFloatStateOf(0.5f)
@@ -449,10 +486,10 @@ class EditorState {
      * just its midpoint. Only updates the document (and later the undo stack)
      * when at least one point actually moved.
      */
-    fun dragSmooth(from: Vec2, to: Vec2) {
+    fun dragSmooth(from: Vec2, to: Vec2, radiusWorld: Float) {
         val layerId = smoothLayerId ?: return
         val layer = document.layer(layerId) ?: return
-        val radius = smoothBrushRadius
+        val radius = radiusWorld
         val strength = smoothBrushStrength
         if (radius <= 0f || strength <= 0f) return
 
@@ -523,14 +560,14 @@ class EditorState {
     }
 
     /** One-shot smooth for callers without their own drag state. */
-    fun smoothAt(world: Vec2, radius: Float, strength: Float) {
+    fun smoothAt(world: Vec2, radiusWorld: Float, strength: Float) {
         if (smoothBase == null) {
             if (!beginSmoothDrag()) return
-            dragSmooth(world, world)
+            dragSmooth(world, world, radiusWorld)
             endSmoothBrush()
             return
         }
-        dragSmooth(world, world)
+        dragSmooth(world, world, radiusWorld)
     }
 
     // ------------------------------------------------------- resample
@@ -2029,6 +2066,18 @@ class EditorState {
         document = next
         revision++
         ensureValidRefs()
+    }
+
+    /** Two-finger canvas tap: perform undo and show the gesture notice. */
+    fun undoFromGesture() {
+        undo()
+        notice = "Undo"
+    }
+
+    /** Three-finger canvas tap: perform redo and show the gesture notice. */
+    fun redoFromGesture() {
+        redo()
+        notice = "Redo"
     }
 
     // ---------------------------------------------------------------- tools
