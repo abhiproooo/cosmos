@@ -223,18 +223,18 @@ class CanvasView(
                     )
                 }
                 if (route.temporaryEraser) {
-                    beginTemporaryEraser(event)
+                    beginTemporaryEraser(event, route.toolPointerId)
                 } else {
-                    beginTool(event)
+                    beginTool(event, route.toolPointerId)
                 }
                 updateBrushCursor(event, route.temporaryEraser)
             }
 
             CanvasToolAction.UPDATE -> {
                 if (route.temporaryEraser) {
-                    updateTemporaryEraser(event)
+                    updateTemporaryEraser(event, route.toolPointerId)
                 } else {
-                    updateTool(event)
+                    updateTool(event, route.toolPointerId)
                 }
                 updateBrushCursor(event, route.temporaryEraser)
             }
@@ -243,7 +243,7 @@ class CanvasView(
                 if (route.temporaryEraser) {
                     endTemporaryEraser(cancel = false)
                 } else {
-                    endTool(event)
+                    endTool(event, route.toolPointerId)
                 }
                 brushCursor.hide()
             }
@@ -399,8 +399,10 @@ class CanvasView(
     private fun MotionEvent.isEraserTool(index: Int): Boolean =
         index in 0 until pointerCount && getToolType(index) == MotionEvent.TOOL_TYPE_ERASER
 
-    private fun activeToolPointerIndex(event: MotionEvent): Int {
-        val id = pointerRouter.toolPointerId ?: pointerRouter.penLikePointerId
+    private fun activeToolPointerIndex(event: MotionEvent, pointerId: Int? = null): Int {
+        val id = pointerId
+            ?: pointerRouter.toolPointerId
+            ?: pointerRouter.penLikePointerId
         var index = if (id != null) event.findPointerIndex(id) else -1
         if (index < 0) index = 0
         return index.coerceIn(0, event.pointerCount - 1)
@@ -420,18 +422,18 @@ class CanvasView(
         brushCursor.show(event.getX(index), event.getY(index), radius)
     }
 
-    private fun beginTemporaryEraser(event: MotionEvent) {
+    private fun beginTemporaryEraser(event: MotionEvent, pointerId: Int?) {
         lastEraseWorld = null
         if (!state.beginEraseDrag()) return
-        val index = activeToolPointerIndex(event)
+        val index = activeToolPointerIndex(event, pointerId)
         val world = camera.screenToWorld(event.getX(index), event.getY(index))
         lastEraseWorld = world
         state.eraseAt(world, world, eraseRadius())
     }
 
-    private fun updateTemporaryEraser(event: MotionEvent) {
+    private fun updateTemporaryEraser(event: MotionEvent, pointerId: Int?) {
         val from = lastEraseWorld ?: return
-        val index = activeToolPointerIndex(event)
+        val index = activeToolPointerIndex(event, pointerId)
         val world = camera.screenToWorld(event.getX(index), event.getY(index))
         state.eraseAt(from, world, eraseRadius())
         lastEraseWorld = world
@@ -575,7 +577,7 @@ class CanvasView(
         }
     }
 
-    private fun beginTool(event: MotionEvent) {
+    private fun beginTool(event: MotionEvent, pointerId: Int? = null) {
         if (state.activeTool != Tool.SHAPE_POLYLINE && polylinePoints.isNotEmpty()) {
             commitPolyline(closed = false)
         }
@@ -583,8 +585,10 @@ class CanvasView(
         // confirmed or cancelled shape before the tool builds a new one.
         if (state.shapeTweak == null && !state.curve.hasCurve) activeStroke = null
 
-        val pointerIndex = activeToolPointerIndex(event)
-        val world = camera.screenToWorld(event.getX(pointerIndex), event.getY(pointerIndex))
+        val pointerIndex = activeToolPointerIndex(event, pointerId)
+        val screenX = event.getX(pointerIndex)
+        val screenY = event.getY(pointerIndex)
+        val world = camera.screenToWorld(screenX, screenY)
         val layer = state.activeLayer()
         if (layer?.isReference == true &&
             state.activeTool != Tool.CURSOR &&
@@ -595,8 +599,8 @@ class CanvasView(
             return
         }
         when (state.activeTool) {
-            Tool.BRUSH -> beginFreehand(event)
-            Tool.SHAPE_CURVE -> beginCurveInput(event, world)
+            Tool.BRUSH -> beginFreehand(event, pointerId)
+            Tool.SHAPE_CURVE -> beginCurveInput(event, world, screenX, screenY)
             Tool.ERASE -> {
                 lastEraseWorld = null
                 if (state.beginEraseDrag()) {
@@ -660,12 +664,12 @@ class CanvasView(
                 }
             }
             Tool.SELECT_BOX, Tool.SELECT_CIRCLE, Tool.SELECT_LASSO -> {
-                marqueeScreen = arrayListOf(Vec2(event.x, event.y))
-                updateMarquee(Vec2(event.x, event.y))
+                marqueeScreen = arrayListOf(Vec2(screenX, screenY))
+                updateMarquee(Vec2(screenX, screenY))
             }
             Tool.TRIM, Tool.CARVER -> {
-                marqueeScreen = arrayListOf(Vec2(event.x, event.y))
-                updateMarquee(Vec2(event.x, event.y))
+                marqueeScreen = arrayListOf(Vec2(screenX, screenY))
+                updateMarquee(Vec2(screenX, screenY))
             }
             Tool.INTERPOLATE -> state.beginInterpolation()
             Tool.SHAPE_POLYLINE -> beginPolyline(world)
@@ -680,24 +684,24 @@ class CanvasView(
                     captureAppearance()
                     activeStrokeId = state.newStrokeId()
                     activePoints.clear()
-                    lastScreenX = event.x
-                    lastScreenY = event.y
+                    lastScreenX = screenX
+                    lastScreenY = screenY
                     activeStroke = previewShape(downWorld, downWorld)
                 }
             }
         }
     }
 
-    private fun updateTool(event: MotionEvent) {
-        val pointerIndex = activeToolPointerIndex(event)
+    private fun updateTool(event: MotionEvent, pointerId: Int? = null) {
+        val pointerIndex = activeToolPointerIndex(event, pointerId)
         val screenX = event.getX(pointerIndex)
         val screenY = event.getY(pointerIndex)
         val world = camera.screenToWorld(screenX, screenY)
         lastScreenX = screenX
         lastScreenY = screenY
         when (state.activeTool) {
-            Tool.BRUSH -> appendFreehand(event)
-            Tool.SHAPE_CURVE -> updateCurveInput(event, world)
+            Tool.BRUSH -> appendFreehand(event, pointerId)
+            Tool.SHAPE_CURVE -> updateCurveInput(event, world, screenX, screenY)
             Tool.ERASE -> {
                 val from = lastEraseWorld
                 if (from != null) {
@@ -748,21 +752,21 @@ class CanvasView(
                     activeStroke = previewShape(downWorld, world)
                 }
             }
-            Tool.SELECT_BOX, Tool.SELECT_CIRCLE -> updateMarquee(Vec2(event.x, event.y))
+            Tool.SELECT_BOX, Tool.SELECT_CIRCLE -> updateMarquee(Vec2(screenX, screenY))
             Tool.SELECT_LASSO, Tool.TRIM, Tool.CARVER -> {
-                marqueeScreen.add(Vec2(event.x, event.y))
-                updateMarquee(Vec2(event.x, event.y))
+                marqueeScreen.add(Vec2(screenX, screenY))
+                updateMarquee(Vec2(screenX, screenY))
             }
             Tool.INTERPOLATE -> {
                 val span = (surfaceWidth * 0.75f).coerceAtLeast(1f)
-                state.setInterpolationFactor((event.x - downScreenX) / span)
+                state.setInterpolationFactor((screenX - downScreenX) / span)
             }
             else -> Unit
         }
     }
 
-    private fun endTool(event: MotionEvent) {
-        val pointerIndex = activeToolPointerIndex(event)
+    private fun endTool(event: MotionEvent, pointerId: Int? = null) {
+        val pointerIndex = activeToolPointerIndex(event, pointerId)
         val screenX = event.getX(pointerIndex)
         val screenY = event.getY(pointerIndex)
         lastScreenX = screenX
@@ -863,7 +867,7 @@ class CanvasView(
     }
 
     /** Press: pick a point or handle, add a point, or arm an insert. */
-    private fun beginCurveInput(event: MotionEvent, world: Vec2) {
+    private fun beginCurveInput(event: MotionEvent, world: Vec2, screenX: Float, screenY: Float) {
         curveDownTime = System.currentTimeMillis()
         curveDownWorld = world
         curvePendingInsert = false
@@ -873,8 +877,8 @@ class CanvasView(
 
         if (state.curve.boxMode) {
             lastCurveTapPoint = null
-            marqueeScreen = arrayListOf(Vec2(event.x, event.y))
-            updateMarquee(Vec2(event.x, event.y))
+            marqueeScreen = arrayListOf(Vec2(screenX, screenY))
+            updateMarquee(Vec2(screenX, screenY))
             return
         }
 
@@ -929,10 +933,15 @@ class CanvasView(
     }
 
     /** Move: drag the pick, pull a point off the curve, or grow the marquee. */
-    private fun updateCurveInput(event: MotionEvent, world: Vec2) {
+    private fun updateCurveInput(
+        event: MotionEvent,
+        world: Vec2,
+        screenX: Float,
+        screenY: Float,
+    ) {
         if (state.curve.boxMode) {
-            marqueeScreen.add(Vec2(event.x, event.y))
-            updateMarquee(Vec2(event.x, event.y))
+            marqueeScreen.add(Vec2(screenX, screenY))
+            updateMarquee(Vec2(screenX, screenY))
             return
         }
         if (curveDragging) {
@@ -988,7 +997,7 @@ class CanvasView(
         activeMaterialSlot = state.prepareActiveMaterialForNewStroke()
     }
 
-    private fun beginFreehand(event: MotionEvent) {
+    private fun beginFreehand(event: MotionEvent, pointerId: Int? = null) {
         captureAppearance()
         activeStrokeId = state.newStrokeId()
         activePoints.clear()
@@ -996,11 +1005,11 @@ class CanvasView(
         stabilizeTarget = null
         stabilizePosition = null
         stabilizeLastPoint = null
-        appendFreehand(event)
+        appendFreehand(event, pointerId)
     }
 
-    private fun appendFreehand(event: MotionEvent) {
-        val pointerIndex = activeToolPointerIndex(event)
+    private fun appendFreehand(event: MotionEvent, pointerId: Int? = null) {
+        val pointerIndex = activeToolPointerIndex(event, pointerId)
         for (h in 0 until event.historySize) {
             addFreehandSample(
                 event.getHistoricalX(pointerIndex, h),

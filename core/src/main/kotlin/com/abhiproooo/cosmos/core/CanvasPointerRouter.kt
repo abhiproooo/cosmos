@@ -296,7 +296,16 @@ class CanvasPointerRouter {
         temporaryEraser: Boolean,
     ) {
         toolPointerId = pointer.id
-        penLikePointerId = pointer.id
+        // A finger drives the active tool in default mode, but it is not a pen
+        // pointer; otherwise the tap detector would ignore the second finger.
+        penLikePointerId = if (
+            pointer.tool == CanvasPointerTool.STYLUS ||
+            pointer.tool == CanvasPointerTool.ERASER
+        ) {
+            pointer.id
+        } else {
+            null
+        }
         eraserPointerId = if (temporaryEraser) pointer.id else null
         gesturing = false
         gestureLocked = false

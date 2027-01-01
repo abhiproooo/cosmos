@@ -255,4 +255,151 @@ class CanvasPointerRouterTest {
         )
         assertEquals(CanvasToolAction.CANCEL, cancel.tool)
     }
+
+    @Test
+    fun `finger taps pass through router guard and tap detector in view order`() {
+        for (stylusOnly in listOf(false, true)) {
+            for (fingerCount in listOf(2, 3)) {
+                val router = CanvasPointerRouter()
+                val detector = MultiFingerTapGestureDetector()
+                val t0 = 10_000L
+
+                fun feed(event: CanvasPointerEvent, time: Long): MultiFingerTapGestureDetector.Gesture {
+                    // CanvasView feeds the tap detector before routing, but its
+                    // pen guard reads router state from the previous event.
+                    if (router.penLikePointerId != null &&
+                        event.action != CanvasPointerAction.CANCEL
+                    ) {
+                        return MultiFingerTapGestureDetector.Gesture.NONE
+                    }
+                    return when (event.action) {
+                        CanvasPointerAction.DOWN, CanvasPointerAction.POINTER_DOWN -> {
+                            val p = event.pointers.first { it.id == event.actionPointerId }
+                            detector.onPointerDown(p.id, p.x, p.y, time)
+                            MultiFingerTapGestureDetector.Gesture.NONE
+                        }
+                        CanvasPointerAction.MOVE -> {
+                            event.pointers.forEach { detector.onPointerMove(it.id, it.x, it.y) }
+                            MultiFingerTapGestureDetector.Gesture.NONE
+                        }
+                        CanvasPointerAction.UP, CanvasPointerAction.POINTER_UP ->
+                            detector.onPointerUp(event.actionPointerId!!, time)
+                        CanvasPointerAction.CANCEL -> {
+                            detector.cancel()
+                            MultiFingerTapGestureDetector.Gesture.NONE
+                        }
+                    }
+                }
+
+                val downPointers = (0 until fingerCount).map {
+                    pointer(it, 10f + it * 40f, 20f)
+                }
+
+                var event = event(CanvasPointerAction.DOWN, listOf(downPointers.first()))
+                assertEquals(MultiFingerTapGestureDetector.Gesture.NONE, feed(event, t0))
+                router.route(event, stylusOnly)
+                assertNull(router.penLikePointerId)
+
+                for (i in 1 until fingerCount) {
+                    event = event(
+                        CanvasPointerAction.POINTER_DOWN,
+                        downPointers.take(i + 1),
+                        actionPointerId = i,
+                    )
+                    assertEquals(MultiFingerTapGestureDetector.Gesture.NONE, feed(event, t0 + i * 10L))
+                    router.route(event, stylusOnly)
+                    assertNull(router.penLikePointerId)
+                }
+
+                event = event(
+                    CanvasPointerAction.MOVE,
+                    downPointers.map { it.copy(x = it.x + 2f, y = it.y + 1f) },
+                )
+                assertEquals(MultiFingerTapGestureDetector.Gesture.NONE, feed(event, t0 + 80L))
+                router.route(event, stylusOnly)
+
+                var result = MultiFingerTapGestureDetector.Gesture.NONE
+                for (i in 0 until fingerCount - 1) {
+                    event = event(
+                        CanvasPointerAction.POINTER_UP,
+                        downPointers,
+                        actionPointerId = i,
+                    )
+                    result = feed(event, t0 + 120L + i * 5L)
+                    router.route(event, stylusOnly)
+                    assertEquals(MultiFingerTapGestureDetector.Gesture.NONE, result)
+                }
+
+                event = event(
+                    CanvasPointerAction.UP,
+                    downPointers,
+                    actionPointerId = fingerCount - 1,
+                )
+                result = feed(event, t0 + 160L)
+
+                val expected = if (fingerCount == 2) {
+                    MultiFingerTapGestureDetector.Gesture.UNDO
+                } else {
+                    MultiFingerTapGestureDetector.Gesture.REDO
+                }
+                assertEquals(expected, result, "stylusOnly=$stylusOnly fingers=$fingerCount")
+            }
+        }
+    }
+
+    @Test
+    fun `palm first then pen commit keeps pen id and position when pen lifts first`() {
+        val router = CanvasPointerRouter()
+
+        val palmDown = router.route(
+            event(CanvasPointerAction.DOWN, listOf(pointer(0, 120f, 140f))),
+            stylusOnlyDrawing = true,
+        )
+        assertEquals(CanvasToolAction.NONE, palmDown.tool)
+
+        val penDown = router.route(
+            event(
+                CanvasPointerAction.POINTER_DOWN,
+                listOf(
+                    pointer(0, 120f, 140f),
+                    pointer(9, 42f, 24f, CanvasPointerTool.STYLUS),
+                ),
+                actionPointerId = 9,
+            ),
+            stylusOnlyDrawing = true,
+        )
+        assertEquals(CanvasToolAction.BEGIN, penDown.tool)
+        assertEquals(9, penDown.toolPointerId)
+
+        // The pen lifts before the palm/finger. The router clears its own active
+        // id after building the decision, but the COMMIT decision must retain
+        // the pen id/coordinates for CanvasView.endTool(...).
+        val penUp = router.route(
+            event(
+                CanvasPointerAction.POINTER_UP,
+                listOf(
+                    pointer(0, 120f, 140f),
+                    pointer(9, 44f, 26f, CanvasPointerTool.STYLUS),
+                ),
+                actionPointerId = 9,
+            ),
+            stylusOnlyDrawing = true,
+        )
+
+        assertEquals(CanvasToolAction.COMMIT, penUp.tool)
+        assertEquals(9, penUp.toolPointerId)
+        assertEquals(44f, penUp.toolX)
+        assertEquals(26f, penUp.toolY)
+        assertNull(router.toolPointerId)
+
+        val palmMove = router.route(
+            event(
+                CanvasPointerAction.MOVE,
+                listOf(pointer(0, 128f, 146f)),
+            ),
+            stylusOnlyDrawing = true,
+        )
+        assertEquals(CanvasToolAction.NONE, palmMove.tool)
+        assertEquals(CanvasGestureAction.UPDATE, palmMove.gesture)
+    }
 }
