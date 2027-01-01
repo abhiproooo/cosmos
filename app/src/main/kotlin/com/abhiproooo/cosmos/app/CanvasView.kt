@@ -833,7 +833,13 @@ class CanvasView(
         // the committed stroke before clearing the preview, so the released
         // stroke never blinks out while its smooth geometry is rebuilt.
         val simplified = StrokeSimplifier.simplify(toCommit, tolerance)
-        val spacing = StrokeResampler.spacingForBrush(simplified.settings.width)
+        // Keep editable control points about 24 screen pixels apart at the
+        // current zoom. The resampler follows the simplified smooth curve and
+        // preserves its smooth rendering flag, corners and end anchors.
+        val spacing = StrokeResampler.worldSpacingForScreenPixels(
+            StrokeResampler.FREEHAND_SCREEN_SPACING_PX,
+            camera.zoom,
+        )
         val committed = StrokeResampler.resample(simplified, spacing)
         state.addStroke(committed)
         activeStroke = null

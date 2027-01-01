@@ -53,10 +53,17 @@ Algorithm (`StrokeSimplifier`):
 7. Every simplified stroke is marked `smooth = true`, with `corner = true` only
    on the detected sharp tips.
 
-The stored control points remain the editable anchors. Editing operations that
-convert geometry to a plain polyline (erase runs, trim, carve, welded joins)
-either expand first or set `smooth = false` so expanded samples are never
-expanded twice.
+The stored control points remain the editable anchors. After simplification,
+freehand commits run `StrokeResampler` with a screen-space target of about
+24 pixels (`24 / camera.zoom` world units). The resampler measures spacing along
+`expandedPoints()`, keeps the fitted spline anchors and corner anchors as
+sampling boundaries, and writes the result back with `smooth = true`; sharp
+corners and endpoints remain exact. This gives Edit Mode a manageable point
+density without converting the stroke to a dense plain polyline.
+
+Editing operations that convert geometry to a plain polyline (erase runs, trim,
+carve, welded joins) either expand first or set `smooth = false` so expanded
+samples are never expanded twice.
 
 ## Edit Mode select modes
 

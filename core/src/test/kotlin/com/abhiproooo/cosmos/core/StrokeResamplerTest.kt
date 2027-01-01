@@ -109,7 +109,7 @@ class StrokeResamplerTest {
     }
 
     @Test
-    fun `resample smooth stroke follows expanded curve and becomes plain`() {
+    fun `resample smooth stroke follows expanded curve and stays smooth`() {
         val stroke = Stroke(
             id = 1L,
             points = listOf(pt(0f, 0f), pt(10f, 10f), pt(20f, 0f)),
@@ -117,18 +117,144 @@ class StrokeResamplerTest {
         )
         val expanded = stroke.expandedPoints()
         val result = StrokeResampler.resample(stroke, spacing = 2f)
-        assertFalse(result.smooth)
+        assertTrue(result.smooth)
         assertTrue(result.points.size > 5)
-        // Every resampled point must lie on the smooth expanded path.
+        // Every resampled control point must lie on the smooth expanded path.
         for (p in result.points) {
-            var best = Float.MAX_VALUE
-            for (i in 0 until expanded.size - 1) {
-                val a = expanded[i].xy()
-                val b = expanded[i + 1].xy()
-                best = minOf(best, distanceToSegment(p.xy(), a, b))
-            }
+            val best = distanceToPolyline(p.xy(), expanded)
             assertTrue(best < 0.05f, "point ${p.xy()} left the smooth curve by $best")
         }
+    }
+
+    @Test
+    fun `resampled smooth controls reproduce the rendered curve`() {
+        val stroke = Stroke(
+            id = 1L,
+            points = listOf(
+                pt(0f, 0f),
+                pt(28f, 36f),
+                pt(72f, 12f),
+                pt(118f, 54f),
+                pt(170f, 18f),
+                pt(210f, 42f),
+            ),
+            smooth = true,
+        )
+        val originalRender = stroke.expandedPoints()
+        val result = StrokeResampler.resample(stroke, spacing = 24f)
+
+        assertTrue(result.smooth)
+        assertTrue(result.points.size in 8..14, "unexpected control count: ${result.points.size}")
+        val resultRender = result.expandedPoints()
+
+        var maxError = 0f
+        for (p in resultRender) {
+            maxError = maxOf(maxError, distanceToPolyline(p.xy(), originalRender))
+        }
+        for (p in originalRender) {
+            maxError = maxOf(maxError, distanceToPolyline(p.xy(), resultRender))
+        }
+        // At zoom 1 this is under one screen pixel, so the spline looks unchanged.
+        assertTrue(maxError < 1f, "smooth curve changed by $maxError world units")
+    }
+
+    @Test
+    fun `resampled smooth stroke keeps sharp corner exact and broken`() {
+        val stroke = Stroke(
+            id = 1L,
+            points = listOf(
+                pt(0f, 0f),
+                pt(40f, 0f, corner = true),
+                pt(40f, 40f),
+            ),
+            smooth = true,
+        )
+        val result = StrokeResampler.resample(stroke, spacing = 24f)
+
+        assertTrue(result.smooth)
+        val corner = result.points.first { it.corner }
+        assertEquals(40f, corner.position.x, 1e-4f)
+        assertEquals(0f, corner.position.y, 1e-4f)
+        assertEquals(0f, result.points.first().position.x, 1e-4f)
+        assertEquals(40f, result.points.last().position.y, 1e-4f)
+
+        val originalRender = stroke.expandedPoints()
+        val resultRender = result.expandedPoints()
+        var maxError = 0f
+        for (p in resultRender) maxError = maxOf(maxError, distanceToPolyline(p.xy(), originalRender))
+        assertTrue(maxError < 0.05f, "sharp corner shape changed by $maxError")
+    }
+
+    @Test
+    fun `screen spacing converts through camera zoom`() {
+        assertEquals(24f, StrokeResampler.worldSpacingForScreenPixels(24f, 1f), 1e-5f)
+        assertEquals(12f, StrokeResampler.worldSpacingForScreenPixels(24f, 2f), 1e-5f)
+        assertEquals(48f, StrokeResampler.worldSpacingForScreenPixels(24f, 0.5f), 1e-5f)
+    }
+
+    @Test
+    fun `freehand simplification then screen resample preserves curve and sharp tips`() {
+        val raw = denseFreehandWithSharpDetail()
+        val simplified = StrokeSimplifier.simplify(Stroke(id = 1L, points = raw), tolerance = 2.5f)
+        assertTrue(simplified.smooth)
+        assertTrue(simplified.points.any { it.corner })
+
+        val spacing = StrokeResampler.worldSpacingForScreenPixels(
+            StrokeResampler.FREEHAND_SCREEN_SPACING_PX,
+            zoom = 1f,
+        )
+        val result = StrokeResampler.resample(simplified, spacing)
+
+        assertTrue(result.smooth)
+        assertEquals(simplified.closed, result.closed)
+        assertEquals(
+            simplified.points.count { it.corner },
+            result.points.count { it.corner },
+        )
+        for (corner in simplified.points.filter { it.corner }) {
+            assertTrue(
+                result.points.any {
+                    it.corner &&
+                        abs(it.position.x - corner.position.x) < 1e-4f &&
+                        abs(it.position.y - corner.position.y) < 1e-4f
+                },
+                "sharp corner ${corner.xy()} was not preserved",
+            )
+        }
+
+        val before = simplified.expandedPoints()
+        val after = result.expandedPoints()
+        var maxError = 0f
+        for (p in after) maxError = maxOf(maxError, distanceToPolyline(p.xy(), before))
+        for (p in before) maxError = maxOf(maxError, distanceToPolyline(p.xy(), after))
+        assertTrue(maxError < 1.25f, "freehand shape changed by $maxError px")
+        // The old brush-width spacing produced a dense polyline; screen-space
+        // control spacing should leave a manageable editable set.
+        assertTrue(result.points.size < before.size / 2)
+    }
+
+    private fun denseFreehandWithSharpDetail(): List<StrokePoint> {
+        val points = ArrayList<StrokePoint>()
+        fun line(x0: Float, y0: Float, x1: Float, y1: Float) {
+            val length = kotlin.math.hypot(x1 - x0, y1 - y0)
+            val steps = kotlin.math.ceil(length / 2f).toInt().coerceAtLeast(1)
+            for (i in 0..steps) {
+                val t = i.toFloat() / steps
+                points.add(pt(x0 + (x1 - x0) * t, y0 + (y1 - y0) * t))
+            }
+        }
+        for (i in 0..60) {
+            val x = i * 2f
+            points.add(pt(x, 55f + 18f * kotlin.math.sin(x / 22f)))
+        }
+        line(120f, 55f, 145f, 18f)
+        line(145f, 18f, 165f, 72f)
+        line(165f, 72f, 190f, 45f)
+        for (i in 1..55) {
+            val x = 190f + i * 2f
+            points.add(pt(x, 45f + 20f * kotlin.math.sin((x - 190f) / 20f)))
+        }
+        return points
     }
 
     @Test
@@ -164,10 +290,14 @@ class StrokeResamplerTest {
         assertTrue(distance(result.points.first().xy(), result.points.last().xy()) > 1e-3f)
     }
 
-    @Test
-    fun `spacingForBrush scales with brush width`() {
-        assertTrue(StrokeResampler.spacingForBrush(20f) > StrokeResampler.spacingForBrush(6f))
-        assertTrue(StrokeResampler.spacingForBrush(0.1f) >= 1f)
+    private fun distanceToPolyline(p: Vec2, polyline: List<StrokePoint>): Float {
+        if (polyline.isEmpty()) return Float.MAX_VALUE
+        if (polyline.size == 1) return distance(p, polyline[0].xy())
+        var best = Float.MAX_VALUE
+        for (i in 0 until polyline.size - 1) {
+            best = minOf(best, distanceToSegment(p, polyline[i].xy(), polyline[i + 1].xy()))
+        }
+        return best
     }
 
     private fun distance(a: Vec2, b: Vec2): Float {
