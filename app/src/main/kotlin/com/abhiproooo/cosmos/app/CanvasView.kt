@@ -15,7 +15,6 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.abhiproooo.cosmos.core.AirbrushParticleAccumulator
-import com.abhiproooo.cosmos.core.BezierFitter
 import com.abhiproooo.cosmos.core.CanvasPointerAction
 import com.abhiproooo.cosmos.core.CanvasPointerEvent
 import com.abhiproooo.cosmos.core.CanvasPointerRouter
@@ -30,6 +29,7 @@ import com.abhiproooo.cosmos.core.StrokeClose
 import com.abhiproooo.cosmos.core.StrokeMode
 import com.abhiproooo.cosmos.core.StrokePoint
 import com.abhiproooo.cosmos.core.StrokeSettings
+import com.abhiproooo.cosmos.core.StrokeResampler
 import com.abhiproooo.cosmos.core.StrokeSimplifier
 import com.abhiproooo.cosmos.core.Vec2
 import com.abhiproooo.cosmos.core.Vec3
@@ -1122,9 +1122,14 @@ class CanvasView(
         // the committed stroke before clearing the preview, so the released
         // stroke never blinks out while its smooth geometry is rebuilt.
         val simplified = StrokeSimplifier.simplify(toCommit, tolerance)
-        // Fit minimal editable cubic Bezier anchors/handles. The fitted stroke
-        // keeps its dense sampled cache for rendering, erasing, fill and trim.
-        val committed = BezierFitter.fit(simplified, tolerance)
+        // Keep editable control points about 24 screen pixels apart at the
+        // current zoom. The resampler follows the simplified smooth curve and
+        // preserves its smooth rendering flag, corners and end anchors.
+        val spacing = StrokeResampler.worldSpacingForScreenPixels(
+            StrokeResampler.FREEHAND_SCREEN_SPACING_PX,
+            camera.zoom,
+        )
+        val committed = StrokeResampler.resample(simplified, spacing)
         state.addStroke(committed)
         activeStroke = null
         activePoints.clear()

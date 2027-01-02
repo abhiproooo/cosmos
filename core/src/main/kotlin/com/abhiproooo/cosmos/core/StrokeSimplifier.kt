@@ -344,11 +344,8 @@ object StrokeSmoothing {
  * The renderable samples of this stroke. Simplified strokes are expanded from
  * their sparse control points; every other stroke keeps its stored points.
  */
-fun Stroke.expandedPoints(): List<StrokePoint> = when {
-    BezierFitter.isFitted(this) -> BezierFitter.expandFitted(this)
-    smooth && curve == null -> StrokeSmoothing.expand(points, closed)
-    else -> points
-}
+fun Stroke.expandedPoints(): List<StrokePoint> =
+    if (smooth && curve == null) StrokeSmoothing.expand(points, closed) else points
 
 /**
  * Expanded geometry paired with the control segment each sample belongs to.

@@ -612,11 +612,8 @@ private fun PointEditOverlay(state: EditorState, worldToScreen: (Vec2) -> Vec2) 
         val linePath = Path()
         var hasLines = false
         for (stroke in strokes) {
-            if (stroke.fillOnly) continue
-            // Fitted freehand Beziers use their dense sampled cache for the
-            // connecting line; legacy Curve-tool strokes are drawn by CurveOverlay.
-            if (stroke.curve != null && !stroke.smooth) continue
-            val pts = if (stroke.curve != null) stroke.expandedPoints() else stroke.points
+            if (stroke.curve != null || stroke.fillOnly) continue
+            val pts = stroke.points
             if (pts.size < 2) continue
             val first = worldToScreen(Vec2(pts[0].position.x, pts[0].position.y))
             linePath.moveTo(first.x, first.y)
@@ -661,35 +658,7 @@ private fun PointEditOverlay(state: EditorState, worldToScreen: (Vec2) -> Vec2) 
             }
         }
 
-        // ---- Bezier handles: only for selected fitted anchors ----
-        for (stroke in strokes) {
-            val curve = stroke.curve ?: continue
-            if (!stroke.smooth || stroke.id != editStrokeId) continue
-            for (i in curve.points.indices) {
-                if (i !in selected && i != pointIndex) continue
-                val anchor = curve.points[i]
-                val center = worldToScreen(anchor.position).toOffset()
-                val left = worldToScreen(anchor.left).toOffset()
-                val right = worldToScreen(anchor.right).toOffset()
-                val handleColor = orangeBright.copy(alpha = 0.75f)
-                drawLine(handleColor, center, left, 0.75.dp.toPx())
-                drawLine(handleColor, center, right, 0.75.dp.toPx())
-                drawCircle(
-                    color = Color.Black.copy(alpha = 0.45f),
-                    radius = 3.25.dp.toPx(),
-                    center = left,
-                )
-                drawCircle(color = orangeBright, radius = 2.25.dp.toPx(), center = left)
-                drawCircle(
-                    color = Color.Black.copy(alpha = 0.45f),
-                    radius = 3.25.dp.toPx(),
-                    center = right,
-                )
-                drawCircle(color = orangeBright, radius = 2.25.dp.toPx(), center = right)
-            }
-        }
-
-        // ---- dots on every anchor, with screen-space decluttering ----
+        // ---- dots on every point, with screen-space decluttering ----
         // Visual sizes are diameters: 3.5dp unselected and 6dp selected.
         val unselectedRadius = 1.75.dp.toPx()
         val selectedRadius = 3.dp.toPx()
@@ -698,22 +667,16 @@ private fun PointEditOverlay(state: EditorState, worldToScreen: (Vec2) -> Vec2) 
 
         val dots = ArrayList<EditOverlayDot>()
         for (stroke in strokes) {
-            if (stroke.fillOnly) continue
-            // Legacy Curve-tool strokes have their own CurveOverlay. Fitted
-            // freehand Beziers use Stroke.points as the minimal anchor list.
-            if (stroke.curve != null && !stroke.smooth) continue
-
+            if (stroke.curve != null || stroke.fillOnly) continue
+            val pts = stroke.points
             val isEdit = stroke.id == editStrokeId
-            val curveData = stroke.curve
-            val anchorCount = curveData?.points?.size ?: stroke.points.size
-            for (i in 0 until anchorCount) {
-                val position = curveData?.points?.get(i)?.position
-                    ?: stroke.points[i].xy()
-                val screen = worldToScreen(position)
+            for (i in pts.indices) {
+                val p = pts[i]
+                val screen = worldToScreen(Vec2(p.position.x, p.position.y))
                 val picked = isEdit && (i in selected || i == pointIndex)
                 // Endpoints are navigation anchors and stay visible even when
                 // zoomed out; selected points are explicit user targets.
-                val isEndpoint = i == 0 || i == anchorCount - 1
+                val isEndpoint = i == 0 || i == pts.lastIndex
                 dots.add(
                     EditOverlayDot(
                         center = Offset(screen.x, screen.y),
