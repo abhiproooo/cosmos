@@ -6,6 +6,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.abhiproooo.cosmos.core.BezierFitter
 import com.abhiproooo.cosmos.core.CurveEvaluator
 import com.abhiproooo.cosmos.core.CurveData
 import com.abhiproooo.cosmos.core.CurveFill
@@ -760,8 +761,9 @@ class EditorState(
             return false
         }
         var stroke = strokesOf(layer).firstOrNull { it.id == strokeId } ?: return false
-        if (stroke.curve != null) {
-            // A curve is edited as a curve, never as its sampled points.
+        if (stroke.curve != null && !stroke.smooth) {
+            // Legacy Curve-tool strokes are edited as curves. Fitted freehand
+            // Beziers expose their minimal anchors in Point Edit Mode.
             if (curve.hasCurve) commitCurve()
             if (!curve.load(stroke)) return false
             refreshCurveWeldTargets()
@@ -840,7 +842,10 @@ class EditorState(
      */
     fun beginPointEdit(strokeId: Long, pointIndex: Int, origin: Vec2): Boolean {
         val layer = activeLayer() ?: return false
-        if (strokesOf(layer).firstOrNull { it.id == strokeId }?.curve != null) return false
+        val targetStroke = strokesOf(layer).firstOrNull { it.id == strokeId }
+        // Legacy Curve-tool strokes are edited by the Curve tool; fitted
+        // freehand Beziers are edited as minimal anchors in Point Edit Mode.
+        if (targetStroke?.curve != null && !targetStroke.smooth) return false
         val alreadyOpen = editStrokeId == strokeId
         if (!alreadyOpen && !beginStrokeEdit(strokeId)) return false
         val stroke = editStroke() ?: return false
@@ -1072,6 +1077,7 @@ class EditorState(
         }
         document = base.editDrawing(layer.id, currentFrame) { list ->
             PointWeld.translateWeighted(list, strokeId, picks, weights, dx, dy)
+                .map(BezierFitter::syncEditedAnchors)
         }
         revision++
         updatePointWeldCue(strokeId)
@@ -1853,7 +1859,10 @@ class EditorState(
         if (layerLocked(layer)) return false
         val radiusSq = radius * radius
         val hit = strokesOf(layer).asReversed().firstOrNull { stroke ->
-            stroke.curve != null && stroke.points.any { p ->
+            // Fitted freehand Beziers stay in Point Edit Mode so their minimal
+            // anchors and selected handles can be edited there. Only the
+            // dedicated Curve tool's dense-sampled curve strokes open here.
+            stroke.curve != null && !stroke.smooth && stroke.points.any { p ->
                 val dx = p.position.x - world.x
                 val dy = p.position.y - world.y
                 dx * dx + dy * dy <= radiusSq
