@@ -258,6 +258,27 @@ private fun ObjectTab(state: EditorState) {
         CheckRow("Locked", checked = activeObject.locked) {
             state.toggleObjectLocked(activeObject.id)
         }
+        PropertyRow("Mirror") {
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                SmallAction(if (activeObject.mirror) "Apply Mirror" else "Live Mirror") {
+                    state.toggleObjectMirror()
+                }
+                Text(
+                    text = if (activeObject.mirror) "On · live copies" else "Off",
+                    fontSize = 9.sp,
+                    color = Blender.textFaint,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        }
+        if (activeObject.mirror) {
+            Text(
+                text = "New strokes and point edits reflect across X. Apply bakes the reflected copies into real strokes.",
+                fontSize = 9.sp,
+                color = Blender.textFaint,
+                modifier = Modifier.padding(bottom = 4.dp),
+            )
+        }
         val bounds = state.objectBounds(activeObject.id)
         if (bounds == null) {
             Text(

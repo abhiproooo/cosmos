@@ -22,7 +22,9 @@ import com.abhiproooo.cosmos.core.CanvasPointerTool
 import com.abhiproooo.cosmos.core.CanvasToolAction
 import com.abhiproooo.cosmos.core.CanvasGestureAction
 import com.abhiproooo.cosmos.core.Mat4
+import com.abhiproooo.cosmos.core.MirrorModifier
 import com.abhiproooo.cosmos.core.MultiFingerTapGestureDetector
+import com.abhiproooo.cosmos.core.mirrorStrokeX
 import com.abhiproooo.cosmos.core.CurveStroke
 import com.abhiproooo.cosmos.core.Stroke
 import com.abhiproooo.cosmos.core.StrokeClose
@@ -1760,10 +1762,28 @@ class CanvasView(
                 offsetY = camera.offsetY,
             )
             val cursor = if (state.activeTool == Tool.CURSOR) state.cursorWorld else null
+            val displayDocument = state.displayDocument
+            val activeLayer = state.activeLayer()
+            val active = activeStroke
+            val mirrorAxis = state.activeObject()?.takeIf { it.mirror }?.location?.x
+            val renderDocument = if (
+                active != null && activeLayer != null && mirrorAxis != null
+            ) {
+                // The in-progress stroke is owned by CanvasView, not EditorState.
+                // Add its reflected copy only to this frame's render document.
+                val reflectedActive = mirrorStrokeX(active, mirrorAxis).copy(
+                    id = MirrorModifier.liveMirrorId(active.id),
+                )
+                displayDocument.editDrawing(activeLayer.id, state.currentFrame) { strokes ->
+                    strokes + reflectedActive
+                }
+            } else {
+                displayDocument
+            }
             renderer.draw(
-                document = state.displayDocument,
+                document = renderDocument,
                 activeStroke = activeStroke,
-                activeLayer = state.activeLayer(),
+                activeLayer = activeLayer,
                 viewProj = viewProj.toFloatArray(),
                 frame = state.currentFrame,
                 selected = state.selectedStrokeIds,

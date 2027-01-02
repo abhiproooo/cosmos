@@ -1045,7 +1045,7 @@ private fun EditPointBar(state: EditorState) {
                             onClick = { state.flipSelectedStrokes(horizontal = false) },
                         )
                         EditBarButton(
-                            label = "Mirror",
+                            label = if (state.activeObject()?.mirror == true) "Apply M" else "Mirror",
                             active = state.activeObject()?.mirror == true,
                             onClick = { state.toggleObjectMirror() },
                         )

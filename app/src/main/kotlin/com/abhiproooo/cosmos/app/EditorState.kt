@@ -24,6 +24,7 @@ import com.abhiproooo.cosmos.core.LayerBlendMode
 import com.abhiproooo.cosmos.core.GpObject
 import com.abhiproooo.cosmos.core.LayerMask
 import com.abhiproooo.cosmos.core.MAX_LAYER_MASKS
+import com.abhiproooo.cosmos.core.MirrorModifier
 import com.abhiproooo.cosmos.core.LineType
 import com.abhiproooo.cosmos.core.FillBoundary
 import com.abhiproooo.cosmos.core.FillDirection
@@ -353,8 +354,31 @@ class EditorState(
     private var hiddenCacheSource: Document? = null
     private var hiddenCacheStroke: Long? = null
 
-    /** What the viewport and renderer should show right now. */
+    /** What the viewport and renderer should show right now, including live Mirror copies. */
     val displayDocument: Document
+        get() {
+            val base = baseDisplayDocument
+            return if (base.objects.any { it.mirror }) {
+                val cached = mirrorCache
+                if (mirrorCacheSource === base && cached != null) {
+                    cached
+                } else {
+                    MirrorModifier.liveDocument(base).also {
+                        mirrorCache = it
+                        mirrorCacheSource = base
+                    }
+                }
+            } else {
+                mirrorCache = null
+                mirrorCacheSource = null
+                base
+            }
+        }
+
+    private var mirrorCache: Document? = null
+    private var mirrorCacheSource: Document? = null
+
+    private val baseDisplayDocument: Document
         get() {
             previewDocument?.let { return it }
             // While a committed curve is open, the live preview is its only
@@ -3650,51 +3674,27 @@ class EditorState(
     }
 
     /**
-     * Toggles the object's Mirror modifier. Enabling it stores a mirrored
-     * copy of every stroke of the object's layers (each copy appended to
-     * its layer). Applying (toggling off) just clears the flag; the copies
-     * stay as real strokes.
+     * Blender-style Mirror modifier toggle.
+     *
+     * Enabling only sets the modifier flag; [displayDocument] derives live
+     * reflected copies without changing the source document. Toggling off is
+     * Apply: [MirrorModifier.apply] bakes reflected copies into every mirrored
+     * object layer/drawing in one undoable mutation and clears the flag.
      */
     fun toggleObjectMirror(): Boolean {
         val obj = activeObject() ?: return false
-        if (obj.mirror) {
-            val next = obj.copy(mirror = false)
+        return if (obj.mirror) {
+            mutate { doc -> MirrorModifier.apply(doc) { newStrokeId() } }
+            notice = "Mirror applied"
+            true
+        } else {
+            val next = obj.copy(mirror = true)
             mutate { doc ->
                 doc.copy(objects = doc.objects.map { if (it.id == obj.id) next else it })
             }
-            notice = "Mirror applied"
-            return true
+            notice = "Mirror on · draw on either side"
+            true
         }
-        val base = document
-        val axisX = obj.location.x
-        val objLayerIds = obj.layers.map { it.id }
-        val copiesByLayer = HashMap<Long, MutableList<Stroke>>()
-        for (layer in base.layers) {
-            if (layer.id !in objLayerIds) continue
-            for (stroke in layer.strokes) {
-                copiesByLayer.getOrPut(layer.id) { mutableListOf() }
-                    .add(duplicateStroke(mirrorStrokeX(stroke, axisX), newStrokeId()))
-            }
-            for (drawing in layer.drawings) {
-                for (stroke in drawing.strokes) {
-                    copiesByLayer.getOrPut(layer.id) { mutableListOf() }
-                        .add(duplicateStroke(mirrorStrokeX(stroke, axisX), newStrokeId()))
-                }
-            }
-        }
-        if (copiesByLayer.values.all { it.isEmpty() }) {
-            notice = "Object has no strokes to mirror"
-            return false
-        }
-        var next = base
-        for ((layerId, copies) in copiesByLayer) {
-            next = next.editDrawing(layerId, currentFrame) { list -> list + copies }
-        }
-        val nextObj = obj.copy(mirror = true)
-        next = next.copy(objects = next.objects.map { if (it.id == obj.id) nextObj else it })
-        mutate { next }
-        notice = "Mirror on"
-        return true
     }
 
     /**

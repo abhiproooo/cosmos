@@ -25,9 +25,9 @@ those start in Video 2.
 
 | Time | What the tutorial does | Cosmos status |
 |---|---|---|
-| 01:18 | Adds a **Mirror modifier** so each stroke is copied to the other side while sketching and drawing the final art | **partial** - object Mirror toggle duplicates every stroke of the object symmetrically; toggle off keeps the copies as real geometry (Blender's Apply Mirror). New strokes drawn while mirror is on are not auto-mirrored (no modifier framework); see Video 1 limits |
+| 01:18 | Adds a **Mirror modifier** so each stroke is copied to the other side while sketching and drawing the final art | **done** - object Mirror is now a live X modifier: new strokes and source-point edits show reflected copies immediately, while the source document keeps one editable stroke. Toggling off/Apply bakes the reflected copies into real strokes |
 | 01:49 | Uses **proportional editing** (`O` in Edit Mode) to move the eyebrows down smoothly, giving a bigger forehead | **done** - proportional falloff on Edit Mode point drags via the Edit bar "Prop" toggle (smoothstep, radius default 96 units) |
-| 02:07 | **Applies the Mirror modifier** to stop reflecting and add asymmetric parts | **done** - toggle Mirror off applies it; copies stay as real strokes, so asymmetric parts can be added after |
+| 02:07 | **Applies the Mirror modifier** to stop reflecting and add asymmetric parts | **done** - Object → Mirror → Apply Mirror (or the Edit-bar Apply M button) bakes the live reflected copies into ordinary strokes and clears the modifier, so asymmetric parts can be added after |
 | 02:34 | Stays organised: names objects and uses **collections** in the Outliner (`sketch` collection, Grease Pencil collection) | **done** - nested Outliner collections, Objects owning layers and pencil-button rename for layers/objects/collections |
 | 02:58 | Creates a Grease Pencil object `Head base` | **done** - Cosmos Objects own their layers, visibility, lock, slots and transform |
 | 03:09 | Creates material **Line**; picks brush **Ink Pen Rough** for irregular line width; sets muddy brown line colour | **partial** - materials, colour and 4 brush presets exist (Pencil, Ink, Bleeding Ink, Marker); no brush asset library/"Ink Pen Rough", though Bleeding Ink has roughness |
@@ -61,7 +61,7 @@ those start in Video 2.
 - [x] Collections / outliner organisation - **done** (nested collections holding Objects)
 - [x] Reference sketch placed and scaled on screen - **done**
 - [x] Hide an object/layer to see behind it - **done** (object eye + layer eye; no isolate)
-- [x] Mirror modifier (live mirrored strokes, then apply) - **done** (object Mirror toggle duplicates strokes symmetrically; toggle off applies; no live mirror while drawing new strokes)
+- [x] Mirror modifier (live mirrored strokes, then apply) - **done** (Object → Mirror → Live Mirror reflects in-progress and committed strokes without duplicating source data; Apply Mirror bakes real copies)
 - [x] Move/place a whole object in front/behind - **done** (object Position + layer order)
 - [x] Apply scale after flipping an object - **done** (Apply Transform bakes location/rotation/scale into stroke points)
 
@@ -92,7 +92,7 @@ those start in Video 2.
 - [x] Edit Mode point/segment/stroke selection and transforms - **partial**
 - [x] Flip drawing/scale X by -1 to check symmetry - **done** (negative scale X allowed; Flip Horizontal/Vertical buttons)
 - [x] Duplicate and flip a stroke (eyebrow/ear) - **done** (Edit bar Duplicate / Flip H / Flip V on selected strokes)
-- [x] Mirror modifier applied after symmetric sketching - **done** (toggle Mirror off keeps mirrored copies as real strokes)
+- [x] Mirror modifier applied after symmetric sketching - **done** (Apply Mirror creates the reflected strokes as real geometry in one undoable step)
 - [x] Proportional editing on points/strokes (eyebrow reshape) - **done** (Edit bar "Prop" toggle, smoothstep falloff)
 - [ ] Clean up / merge by distance - **partial** (Merge by Distance exists; broader clean-up options missing)
 - [ ] Transform box covers move/rotate/scale - **done** (no numeric/negative scale yet)
@@ -144,7 +144,7 @@ step table.
   their Materials view and never own copies.
 
 ### Video 1 drawing/editing limits
-- **Mirror modifier** - the object Mirror toggle duplicates strokes symmetrically and toggle-off keeps them as real geometry (Apply Mirror), but new strokes drawn while mirror is on are not auto-mirrored (no modifier framework). Edit Mode Mirror is also missing.
+- **Mirror modifier** - fixed for Video 1 parity: enabling Object → Mirror → Live Mirror derives reflected display copies from source strokes, including the in-progress brush stroke. Editing source points/strokes updates the reflected side automatically. Apply Mirror bakes the derived copies into real strokes and clears the modifier. A separate Edit Mode Mirror *operator* (which duplicates selected strokes and flips the selection) is still missing; the live modifier covers symmetric sketching and point editing.
 - **No proportional editing on Grease Pencil strokes** - now available via the Edit bar "Prop" toggle (smoothstep falloff, radius default 96 units). `O`-key parity is not meaningful on Android (menu-driven).
 - **No numeric/negative scale flip** - fixed: object Scale X may now be negative, so scale X by -1 flips the object; Flip Horizontal/Vertical buttons also exist.
 - **No stroke duplicate / flip / apply scale** - fixed: Edit bar Duplicate / Flip H / Flip V on selected strokes, and Apply Transform bakes location/rotation/scale into stroke points (Ctrl+A equivalent).
@@ -161,7 +161,7 @@ step table.
   mask entry in the Layer tab; dilation/erosion applied per mask entry).
 - Onion-skin extras: custom ghost colours, loop, frame-range mode.
 - Fill gradient and fill texture.
-- Edit Mode Mirror, Duplicate, Split, broader Clean Up, Set Start Point.
+- Separate Edit Mode Mirror operator, Split, broader Clean Up, Set Start Point (live object Mirror already covers symmetric drawing and source-point edits).
 - Rigging features (armature, lattices, constraints) are **intentionally not
   started** - they belong to Video 2, not a bug in Video 1 work.
 
