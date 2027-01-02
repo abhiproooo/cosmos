@@ -37,7 +37,6 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.PointMode
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.nativeCanvas
@@ -584,7 +583,12 @@ private fun BrushCursorOverlay(state: EditorState, canvasView: CanvasView) {
     }
 }
 
-private data class EditOverlayDot(val center: Offset, val radius: Float, val selected: Boolean)
+private data class EditOverlayDot(
+    val center: Offset,
+    val radius: Float,
+    val selected: Boolean,
+    val protected: Boolean,
+)
 
 @Composable
 private fun PointEditOverlay(state: EditorState, worldToScreen: (Vec2) -> Vec2) {
@@ -602,7 +606,7 @@ private fun PointEditOverlay(state: EditorState, worldToScreen: (Vec2) -> Vec2) 
     Canvas(modifier = Modifier.fillMaxSize()) {
         val orange = Color(0xFFFF9800)
         val orangeBright = Color(0xFFFFD27A)
-        val lineWidth = 1.dp.toPx()
+        val lineWidth = 0.75.dp.toPx()
 
         // ---- connecting lines: one batched path for the whole layer ----
         val linePath = Path()
@@ -654,9 +658,12 @@ private fun PointEditOverlay(state: EditorState, worldToScreen: (Vec2) -> Vec2) 
             }
         }
 
-        // ---- dots on every point, hidden when they would overlap on screen ----
-        val dotRadius = 3.dp.toPx()
-        val selectedRadius = 4.5.dp.toPx()
+        // ---- dots on every point, with screen-space decluttering ----
+        // Visual sizes are diameters: 3.5dp unselected and 6dp selected.
+        val unselectedRadius = 1.75.dp.toPx()
+        val selectedRadius = 3.dp.toPx()
+        val darkRingWidth = 0.5.dp.toPx()
+        val minCenterSpacing = 12.dp.toPx()
 
         val dots = ArrayList<EditOverlayDot>()
         for (stroke in strokes) {
@@ -665,89 +672,85 @@ private fun PointEditOverlay(state: EditorState, worldToScreen: (Vec2) -> Vec2) 
             val isEdit = stroke.id == editStrokeId
             for (i in pts.indices) {
                 val p = pts[i]
-                val s = worldToScreen(Vec2(p.position.x, p.position.y))
+                val screen = worldToScreen(Vec2(p.position.x, p.position.y))
                 val picked = isEdit && (i in selected || i == pointIndex)
+                // Endpoints are navigation anchors and stay visible even when
+                // zoomed out; selected points are explicit user targets.
+                val isEndpoint = i == 0 || i == pts.lastIndex
                 dots.add(
                     EditOverlayDot(
-                        center = Offset(s.x, s.y),
-                        radius = if (picked) selectedRadius else dotRadius,
+                        center = Offset(screen.x, screen.y),
+                        radius = if (picked) selectedRadius else unselectedRadius,
                         selected = picked,
+                        protected = picked || isEndpoint,
                     )
                 )
             }
         }
-        // Selected dots claim screen space first so an unselected neighbour
-        // cannot hide them when zoomed out.
-        dots.sortByDescending { if (it.selected) 1 else 0 }
 
-        val cell = (selectedRadius * 2f + 1f).coerceAtLeast(1f)
+        // Protected dots are always drawn and act as spacing anchors. Ordinary
+        // unselected dots are then accepted in stroke/index order only when
+        // they remain at least 12dp from every already accepted dot. Because
+        // this is screen-space, zooming in naturally reveals all points once
+        // their centres are farther apart than the threshold.
+        val cell = minCenterSpacing.coerceAtLeast(1f)
         val grid = HashMap<Long, ArrayList<EditOverlayDot>>()
-        val visibleUnselected = ArrayList<Offset>()
-        val visibleSelected = ArrayList<Offset>()
-        fun key(cx: Int, cy: Int): Long =
+        val visibleDots = ArrayList<EditOverlayDot>()
+        fun gridKey(cx: Int, cy: Int): Long =
             (cx.toLong() shl 32) xor (cy.toLong() and 0xffffffffL)
 
-        for (dot in dots) {
+        fun nearVisibleDot(dot: EditOverlayDot): Boolean {
             val cx = floor(dot.center.x / cell).toInt()
             val cy = floor(dot.center.y / cell).toInt()
-            var overlaps = false
-            var dx = -1
-            while (dx <= 1 && !overlaps) {
-                var dy = -1
-                while (dy <= 1 && !overlaps) {
-                    val bucket = grid[key(cx + dx, cy + dy)]
+            var gx = -1
+            while (gx <= 1) {
+                var gy = -1
+                while (gy <= 1) {
+                    val bucket = grid[gridKey(cx + gx, cy + gy)]
                     if (bucket != null) {
                         for (other in bucket) {
-                            val ddx = dot.center.x - other.center.x
-                            val ddy = dot.center.y - other.center.y
-                            val minDist = dot.radius + other.radius
-                            if (ddx * ddx + ddy * ddy < minDist * minDist) {
-                                overlaps = true
-                                break
+                            val dx = dot.center.x - other.center.x
+                            val dy = dot.center.y - other.center.y
+                            if (dx * dx + dy * dy < minCenterSpacing * minCenterSpacing) {
+                                return true
                             }
                         }
                     }
-                    dy++
+                    gy++
                 }
-                dx++
+                gx++
             }
-            if (overlaps) continue
-            grid.getOrPut(key(cx, cy)) { ArrayList() }.add(dot)
-            if (dot.selected) visibleSelected.add(dot.center) else visibleUnselected.add(dot.center)
+            return false
         }
 
-        val dotWidth = dotRadius * 2f
-        val selectedWidth = selectedRadius * 2f
-        if (visibleUnselected.isNotEmpty()) {
-            drawPoints(
-                points = visibleUnselected,
-                pointMode = PointMode.Points,
-                color = Color.Black.copy(alpha = 0.35f),
-                strokeWidth = dotWidth + 2.dp.toPx(),
-                cap = StrokeCap.Round,
-            )
-            drawPoints(
-                points = visibleUnselected,
-                pointMode = PointMode.Points,
-                color = orange,
-                strokeWidth = dotWidth,
-                cap = StrokeCap.Round,
-            )
+        fun addVisibleDot(dot: EditOverlayDot) {
+            visibleDots.add(dot)
+            val cx = floor(dot.center.x / cell).toInt()
+            val cy = floor(dot.center.y / cell).toInt()
+            grid.getOrPut(gridKey(cx, cy)) { ArrayList() }.add(dot)
         }
-        if (visibleSelected.isNotEmpty()) {
-            drawPoints(
-                points = visibleSelected,
-                pointMode = PointMode.Points,
-                color = Color.Black.copy(alpha = 0.35f),
-                strokeWidth = selectedWidth + 2.dp.toPx(),
-                cap = StrokeCap.Round,
+
+        for (dot in dots) {
+            if (dot.protected) addVisibleDot(dot)
+        }
+        for (dot in dots) {
+            if (!dot.protected && !nearVisibleDot(dot)) addVisibleDot(dot)
+        }
+
+        for (dot in visibleDots) {
+            val fillColor = if (dot.selected) orangeBright else orange
+            // A filled dark disc underneath the orange disc leaves a 0.5dp
+            // dark ring around unselected points and keeps selected points
+            // legible over both light and dark artwork.
+            drawCircle(
+                color = Color.Black.copy(alpha = 0.42f),
+                radius = dot.radius + darkRingWidth,
+                center = dot.center,
             )
-            drawPoints(
-                points = visibleSelected,
-                pointMode = PointMode.Points,
-                color = orangeBright,
-                strokeWidth = selectedWidth,
-                cap = StrokeCap.Round,
+            drawCircle(
+                color = fillColor,
+                radius = dot.radius,
+                center = dot.center,
             )
         }
 

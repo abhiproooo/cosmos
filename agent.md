@@ -1,5 +1,18 @@
 # Agent notes
 
+## Default delivery for every change request
+
+- When the user asks for any code, UI, test, documentation, or configuration
+  change, implement it completely, verify it as far as the local environment
+  allows, then commit and push it to GitHub `main` without waiting for a
+  separate "push" instruction.
+- After pushing, monitor the GitHub Actions run for that commit. If it fails,
+  inspect the failure, fix it, push again, and keep going until the workflow is
+  green or an external blocker (credentials, unavailable service, etc.) prevents
+  progress.
+- Report the commit SHA, Actions run URL/result, tests run, and anything that
+  could not be verified locally or on device.
+
 ## Build and APK handoff
 
 - The user builds/checks artifacts themselves. For APK work, get the GitHub
